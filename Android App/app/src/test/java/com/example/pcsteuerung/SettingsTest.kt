@@ -169,8 +169,8 @@ class SettingsTest {
         SettingsArea.entries.forEach { area ->
             settings = resetSettingsArea(settings, area)
         }
-        // update_install_method gehoert zu keinem Bereich und bleibt deshalb stehen.
-        assertEquals(AppSettings(updateInstallMethod = UpdateInstallMethod.SHIZUKU), settings)
+        // UPDATES setzt update_install_method ebenfalls auf den Standard.
+        assertEquals(AppSettings(), settings)
         // Jeder Bereich nennt genau seine Felder.
         assertEquals(
             listOf("theme_mode", "refresh_seconds", "accent_color", "tile_columns"),
@@ -183,6 +183,7 @@ class SettingsTest {
             listOf("live_downloads", "live_countdown", "live_warnings", "live_starting"),
             settingsAreaFields(SettingsArea.LIVE_CARD),
         )
+        assertEquals(listOf("update_install_method"), settingsAreaFields(SettingsArea.UPDATES))
     }
 
     // -----------------------------------------------------------------------
