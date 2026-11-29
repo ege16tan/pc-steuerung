@@ -117,6 +117,8 @@ object ProfileStore {
                     .put("mac", p.mac)
                     .put("broadcast", p.broadcast)
                     .put("defaultDelay", p.defaultDelay)
+                    .put("autoLogonUser", p.autoLogonUser)
+                    .put("autoLogonAllowInsecure", p.autoLogonAllowInsecure)
             )
         }
         return arr.toString()
@@ -139,6 +141,8 @@ object ProfileStore {
                     mac = o.optString("mac"),
                     broadcast = o.optString("broadcast", "255.255.255.255"),
                     defaultDelay = o.optInt("defaultDelay", 60),
+                    autoLogonUser = o.optString("autoLogonUser"),
+                    autoLogonAllowInsecure = o.optBoolean("autoLogonAllowInsecure", false),
                 )
             )
         }

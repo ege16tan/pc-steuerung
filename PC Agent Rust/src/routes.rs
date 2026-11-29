@@ -1422,15 +1422,6 @@ pub async fn downloads_ep(State(app): State<SharedApp>, _auth: Auth) -> Response
 
 // ---------------- Benutzer und Rollen (Phase 3) ----------------
 
-/// Body fuer `POST /unlock` (WoL-Flag setzen fuer Auto-Login).
-#[derive(Debug, Deserialize)]
-pub struct UnlockRequest {
-    #[serde(default)]
-    pub unlock: bool,
-    #[serde(default)]
-    pub token: String,
-}
-
 /// Body fuer `POST /users`.
 #[derive(Debug, Deserialize)]
 pub struct NewUserRequest {
@@ -1485,19 +1476,6 @@ pub async fn users_ep(State(app): State<SharedApp>, auth: Auth) -> Response {
         "cors_origins": app.live.origins(),
     }))
     .into_response()
-}
-
-/// POST /unlock — WoL-Flag setzen (fuer Auto-Login nach WoL, Methode C).
-/// Body: `{"unlock": true, "token": "..."}`. Admin-Recht erforderlich.
-pub async fn unlock(
-    State(app): State<SharedApp>,
-    WriteAuth(_auth): WriteAuth,
-    Json(body): Json<UnlockRequest>,
-) -> Response {
-    if body.unlock && !body.token.is_empty() {
-        app.set_wol_flag(&body.token);
-    }
-    Json(json!({ "ok": true, "unlock": body.unlock })).into_response()
 }
 
 /// POST /users — Benutzer anlegen oder (gleicher Name) Passwort/Rolle ersetzen.
@@ -1615,6 +1593,95 @@ pub async fn user_delete(
         true,
     );
     Json(json!({ "ok": true, "removed": user })).into_response()
+}
+
+// ---------------- Wake & Auto-Login (ADR-002) ----------------
+
+/// Body fuer `POST /auto-logon`. Das Windows-Passwort wird im Klartext
+/// erwartet (HKLM\Winlogon verlangt das) und liegt nach dem Import nur
+/// transient in einer temporaeren `.reg`-Datei. Der Aufruf verlangt die
+/// zusaetzliche Bestaetigungskopfzeile `X-Allow-Insecure-Autologon: 1`,
+/// damit das Frontend die Risiken explizit gemacht hat.
+#[derive(Debug, Deserialize)]
+pub struct AutoLogonRequest {
+    /// `true` = ARM (One-Shot-Registry setzen), `false` = DISARM.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Windows-Benutzername. Pflicht fuer ARM.
+    #[serde(default)]
+    pub user: String,
+    /// Windows-Passwort im Klartext. Pflicht fuer ARM. Wird ausschliesslich
+    /// fuer den `reg.exe import` benutzt und sofort wieder vergessen — der
+    /// Agent speichert **kein** Klartext, `credentials.json` enthaelt nur
+    /// PBKDF2-Hashes fuer den Agent-Login (siehe `auth::create_credentials`).
+    #[serde(default)]
+    pub password: String,
+}
+
+/// GET /auto-logon — Status aus HKLM lesen. Ohne Klartext-Passwort. Auch
+/// fuer `viewer` lesbar, weil der Inhalt keinen Geheimnis-Anteil hat.
+pub async fn auto_logon_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
+    let status = crate::winlogon::status(&app);
+    Json(json!({
+        "enabled": status.enabled,
+        "user": status.user,
+        "auto_logon_count": status.auto_logon_count,
+        // Steht der elevated Import-Task? Ohne ihn kann ARM nicht wirken.
+        "task_ready": status.task_ready,
+    }))
+    .into_response()
+}
+
+/// POST /auto-logon — ARM oder DISARM. Hintergruende zu `.reg` und Task
+/// siehe `winlogon` und `docs/decisions/ADR-002-windows-auto-logon.md`.
+pub async fn auto_logon_set(
+    State(app): State<SharedApp>,
+    WriteAuth(_auth): WriteAuth,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<AutoLogonRequest>,
+) -> Response {
+    let allowed = headers
+        .get(crate::winlogon::ALLOW_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if !allowed {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            format!(
+                "Auto-Login verlangt die Bestaetigung '{}: 1' \
+                 (Windows-Passwort wird im Klartext ueber LAN uebertragen)",
+                crate::winlogon::ALLOW_HEADER
+            ),
+        );
+    }
+    let result = if body.enabled {
+        crate::winlogon::apply_now(&app, &body.user, &body.password)
+    } else {
+        crate::winlogon::cancel(&app)
+    };
+    let (ok, detail) = match &result {
+        Ok(status) => (
+            true,
+            format!("AutoLogon: armed={} user={}", status.enabled, status.user),
+        ),
+        Err(error) => (false, format!("AutoLogon: {error}")),
+    };
+    {
+        let mut inner = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+        log_event(&app, &mut inner, "autologon", &detail, ok);
+    }
+    match result {
+        Ok(status) => Json(json!({
+            "ok": true,
+            "enabled": status.enabled,
+            "user": status.user,
+            "auto_logon_count": status.auto_logon_count,
+            "task_ready": status.task_ready,
+        }))
+        .into_response(),
+        Err(error) => error_response(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
 }
 
 // ---------------- Routinen (Phase 4, Phase E) ----------------

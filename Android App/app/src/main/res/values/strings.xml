@@ -490,4 +490,46 @@
     <string name="settings_about_github_sub">https://github.com/ege16tan/pc-steuerung</string>
     <string name="settings_about_permissions_title">Berechtigungen</string>
     <string name="settings_about_permissions">Internet, Netzwerk-Status, Kamera (QR-Scan), Benachrichtigungen (Dauerkarte), Autostart nach Boot</string>
+
+    <!-- Wake & Login (ADR-002): Auto-Login nach Wake-on-LAN -->
+    <string name="tile_wake_login">Wake &amp; Login</string>
+    <string name="tile_wake_login_armed">Vorgemerkt: %1$s</string>
+    <string name="tile_wake_login_off">Nicht vorgemerkt</string>
+    <string name="page_wake_login_title">Wake &amp; Login</string>
+    <string name="page_wake_login_subtitle">Nach dem Wecken automatisch anmelden</string>
+    <string name="autologon_state_armed">Vorgemerkt</string>
+    <string name="autologon_state_off">Nicht vorgemerkt</string>
+    <string name="autologon_state_unknown">Status unbekannt</string>
+    <string name="autologon_state_loading">Status wird gelesen …</string>
+    <string name="autologon_sub_armed">Der nächste Start meldet sich einmalig selbst an. Danach ist wieder der Sperrbildschirm dran.</string>
+    <string name="autologon_sub_off">Beim nächsten Start erscheint der normale Sperrbildschirm.</string>
+    <string name="autologon_user_label">Windows-Benutzer</string>
+    <string name="autologon_user_hint">z. B. NAME oder PC\NAME</string>
+    <string name="autologon_password_label">Windows-Passwort</string>
+    <string name="autologon_count">One-Shot-Zähler: %1$s</string>
+    <string name="autologon_count_none">nicht gesetzt</string>
+    <string name="autologon_remember">Kennwort auf dem Handy merken (verschlüsselt)</string>
+    <string name="autologon_remember_hint">Ohne Häkchen wird das Kennwort nur für diesen Vorgang benutzt und nirgends gespeichert.</string>
+    <string name="autologon_allow_insecure">Klartext über das LAN erlauben</string>
+    <string name="autologon_warning">Das Kennwort geht unverschlüsselt (http, kein TLS) an den Agenten und liegt bis zum Import kurz in einer .reg-Datei. Nur im vertrauenswürdigen Heimnetz und nur auf einem PC nutzen, den du allein benutzt.</string>
+    <string name="autologon_arm">Für nächsten Start vormerken</string>
+    <string name="autologon_disarm">Vormerkung aufheben</string>
+    <string name="autologon_wake">Jetzt wecken (WoL)</string>
+    <string name="autologon_flow">Vormerken (PC läuft) → herunterfahren → wecken → Windows meldet sich einmalig selbst an.</string>
+    <string name="autologon_wake_hint">Das Wecken hilft nur, wenn vorher vorgemerkt wurde. Nach dem Wecken ist der Agent erst erreichbar, wenn Windows schon angemeldet ist.</string>
+    <string name="autologon_need_pc">Der PC muss für das Vormerken laufen.</string>
+    <string name="autologon_need_user">Bitte Windows-Benutzer und Kennwort eintragen.</string>
+    <string name="autologon_need_allow">Bitte zuerst „Klartext über das LAN erlauben“ einschalten.</string>
+    <string name="autologon_ok_armed">Vorgemerkt. Jetzt herunterfahren und später wecken.</string>
+    <string name="autologon_ok_disarmed">Vormerkung aufgehoben, Kennwort aus der Registry entfernt.</string>
+    <string name="autologon_simulated">Simulation aktiv – es wurde nichts geschrieben.</string>
+    <string name="autologon_task_missing">Der Import-Task fehlt auf dem PC. Den Service einmalig als Administrator starten, damit der Agent ihn anlegen kann.</string>
+    <string name="autologon_not_supported">Dieser Agent kennt /auto-logon noch nicht (ältere Version).</string>
+    <string name="autologon_confirm_title">Auto-Login vormerken</string>
+    <string name="autologon_confirm_text">Windows-Kennwort im Klartext über das LAN senden und den PC beim nächsten Start einmalig automatisch anmelden?</string>
+    <string name="autologon_disarm_confirm">Auto-Login abschalten und das gespeicherte Kennwort aus der Registry löschen?</string>
+    <string name="autologon_section_status">STATUS</string>
+    <string name="autologon_section_arm">FÜR DEN NÄCHSTEN START</string>
+    <string name="autologon_section_wake">JETZT WECKEN</string>
+    <string name="autologon_section_risk">RISIKO</string>
 </resources>

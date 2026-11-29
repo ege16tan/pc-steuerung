@@ -96,6 +96,7 @@
   <!-- Tab-Navigation -->
   <nav class="tabs" role="tablist" aria-label="Bereiche">
     <button type="button" class="tab on" data-tab="overview" role="tab" aria-selected="true">Übersicht</button>
+    <button type="button" class="tab" data-tab="wake" role="tab" aria-selected="false">Wake &amp; Login</button>
     <button type="button" class="tab" data-tab="system" role="tab" aria-selected="false">Systemwerte</button>
     <button type="button" class="tab" data-tab="warnings" role="tab" aria-selected="false">Warnungen</button>
     <button type="button" class="tab" data-tab="routines" role="tab" aria-selected="false">Routinen</button>
@@ -136,6 +137,66 @@
       <div class="lab">Energieplan</div>
       <div class="big" style="font-size:22px" id="planName">…</div>
       <div class="plans" id="plans"></div>
+    </div>
+
+    <!-- Wake & Auto-Login (ADR-002): erst vormerken, dann wecken. Windows
+         meldet sich beim naechsten Hochfahren genau einmal selbst an
+         (AutoLogonCount = 1) und setzt den Zaehler danach zurueck. -->
+    <div class="tile w2 h2" data-tab="wake">
+      <div class="lab">Auto-Login</div>
+      <div class="big txt" id="autoLogonState">…</div>
+      <div class="mut" id="autoLogonSub">Status wird geladen …</div>
+      <div class="devlist" id="autoLogonFacts"></div>
+      <div class="btns" style="margin-top:10px">
+        <button type="button" class="ghost" id="btnAutoLogonRefresh">Status neu lesen</button>
+      </div>
+      <div class="lab" style="margin-top:16px">Technik</div>
+      <div class="mut"><code>AutoAdminLogon=1</code>, <code>AutoLogonCount=1</code>,
+        <code>DefaultUserName</code> und <code>DefaultPassword</code> unter
+        <code>HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon</code>.
+        Der Task <code>\PC Agent WoL</code> importiert die <code>.reg</code> und
+        löscht sie sofort wieder; das Kennwort steht nur bis zu diesem Import in
+        der Datei. Windows zählt den One-Shot-Zähler beim Anmelden herunter und
+        ist danach wieder im normalen Sperrbildschirm.</div>
+    </div>
+
+    <div class="tile w2" data-tab="wake">
+      <div class="lab">Für den nächsten Start vormerken</div>
+      <div class="mut">Der PC muss dabei laufen: Windows liest die Anmeldung beim
+        Hochfahren aus der Registry, deshalb muss sie <em>vor</em> dem
+        Herunterfahren gesetzt sein. Nach dem Wecken ist der Agent erst wieder
+        erreichbar, wenn Windows schon angemeldet ist.</div>
+      <div class="field">
+        <label for="autoLogonUser">Windows-Benutzer</label>
+        <input id="autoLogonUser" autocomplete="off" placeholder="z. B. NAME oder PC\NAME">
+      </div>
+      <div class="field">
+        <label for="autoLogonPass">Windows-Passwort</label>
+        <input id="autoLogonPass" type="password" autocomplete="off">
+      </div>
+      <div class="checkline">
+        <button type="button" class="switch" role="switch" aria-checked="false"
+                id="autoLogonSwitch" aria-label="Auto-Login für den nächsten Start"></button>
+        <label for="autoLogonSwitch">Beim nächsten Hochfahren einmalig anmelden</label>
+      </div>
+      <div class="btns" style="margin-top:10px">
+        <button type="button" class="go" id="btnAutoLogonArm">Vormerken</button>
+        <button type="button" class="ghost" id="btnAutoLogonDisarm">Vormerkung aufheben</button>
+      </div>
+      <p class="mut" id="autoLogonHint" style="margin:8px 0 0"></p>
+    </div>
+
+    <div class="tile w4" data-tab="wake">
+      <div class="lab">Ablauf und Risiko</div>
+      <div class="mut"><strong>Vormerken</strong> (PC läuft) → herunterfahren →
+        <strong>wecken</strong> → Windows meldet sich einmalig selbst an. Danach ist
+        wieder der Sperrbildschirm dran. Das Wecken übernimmt die Android-App; diese
+        Seite braucht dafür einen laufenden Agenten.</div>
+      <p class="mut" style="margin:10px 0 0"><strong>Risiko:</strong> Das
+        Windows-Kennwort geht im Klartext über das LAN (<code>http</code>, kein TLS)
+        und liegt bis zum Import kurz in einer <code>.reg</code>-Datei. Nur in einem
+        vertrauenswürdigen Heimnetz und nur auf einem PC benutzen, den du allein
+        nutzt. „Vormerkung aufheben“ löscht das Kennwort wieder aus der Registry.</p>
     </div>
 
     <!-- Routinen (Phase 4 + Phase E): Liste mit Verlauf, Vorlagen, erweitertes Formular -->

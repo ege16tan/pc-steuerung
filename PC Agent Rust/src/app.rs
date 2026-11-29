@@ -110,16 +110,6 @@ pub struct DeviceSettings {
     pub mac: String,
 }
 
-/// WoL-Flag: Wird vom Handy per `POST /unlock` gesetzt, damit der Agent beim
-/// naechsten Windows-Logon weiss, ob der PC per App gestartet wurde (Methode C).
-/// Datei: `<Datenordner>\wol-flag.json` mit Zeitstempel (Unix-Epoche) und Token.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WolFlag {
-    pub timestamp: f64,
-    pub token: String,
-}
-
 impl Credentials {
     /// Gueltig, wenn der Hauptbenutzer vollstaendig ist oder mindestens ein
     /// weiterer Benutzer; sonst muss die Einrichtung erneut laufen.
@@ -284,41 +274,6 @@ impl App {
             live: crate::live::LiveHub::new(crate::live::cors_origins_from_env()),
         }
     }
-
-    /// Pfad der WoL-Flag-Datei im gemeinsamen Datenordner.
-    pub fn wol_flag_path(&self) -> std::path::PathBuf {
-        self.data_dir.join("wol-flag.json")
-    }
-
-    /// Speichert das WoL-Flag (`POST /unlock` vom Handy).
-    pub fn set_wol_flag(&self, token: &str) {
-        let flag = WolFlag {
-            timestamp: now_epoch_value(),
-            token: token.to_string(),
-        };
-        let _ = std::fs::write(self.wol_flag_path(), serde_json::to_string(&flag).unwrap_or_default());
-    }
-
-    /// Loest das WoL-Flag (wird beim naechsten Logon-Pruefung von konsumiert).
-    pub fn clear_wol_flag(&self) -> bool {
-        std::fs::remove_file(self.wol_flag_path()).is_ok()
-    }
-
-    /// Ist das WoL-Flag innerhalb der Frist (Sekunden) gueltig?
-    pub fn wol_flag_is_recent(&self, within_secs: i64) -> bool {
-        let Some(text) = std::fs::read_to_string(self.wol_flag_path()).ok() else { return false; };
-        let Ok(flag) = serde_json::from_str::<WolFlag>(&text) else { return false; };
-        if flag.timestamp <= 0.0 || flag.token.is_empty() { return false; }
-        let age = now_epoch_value() - flag.timestamp;
-        age >= 0.0 && age < within_secs as f64
-    }
-}
-
-fn now_epoch_value() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
 }
 
 fn load_token_credentials(path: &Path) -> Option<TokenCredentials> {

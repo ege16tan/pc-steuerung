@@ -19,6 +19,9 @@ const LIVE_TIMEOUT_MS = 8000;
 const SENSORS_MS = 5000;
 const WARNINGS_MS = 30000;
 const WARN_RULES_MAX = 20;
+// Wake & Auto-Login (ADR-002): der Agent verlangt diese Kopfzeile, weil das
+// Windows-Kennwort im Klartext ueber die Leitung geht. Ohne sie antwortet er 403.
+const AUTOLOGON_ALLOW_HEADER = 'X-Allow-Insecure-Autologon';
 // Plugins (Phasen B1/B2): Ausgabe nur bei offener Detailansicht, dann alle 3 s.
 const PLUGIN_OUTPUT_MS = 3000;
 const PLUGIN_OUTPUT_LINES = 40;
@@ -106,6 +109,12 @@ const state = {
   routineTemplates: [],
   routineTemplatesLoaded: false,
   expandedRoutine: '',
+  // Wake & Auto-Login (ADR-002): Registry-Status, nur bei offenem Tab gelesen.
+  autoLogon: null,
+  autoLogonError: '',
+  autoLogonSignature: '',
+  autoLogonHint: '',
+  autoLogonHintError: false,
   // Log/Verlauf (Phase W2): Filter-Chip und Suchtext der Ereignisliste.
   logFilter: 'all',
   logQuery: '',
@@ -187,6 +196,8 @@ async function api(path, options) {
   const headers = { Accept: 'application/json' };
   if (method !== 'GET') headers[CSRF_HEADER] = '1';
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  // Zusatz-Kopfzeilen (z. B. X-Allow-Insecure-Autologon) ueberschreiben nichts.
+  if (opts.headers) Object.assign(headers, opts.headers);
 
   const response = await fetch(apiUrl(path), {
     method,
@@ -525,6 +536,16 @@ function mount() {
   renderRoutineSteps();
   updateRoutineTriggerForm();
 
+  // Wake & Auto-Login (ADR-002): Status lesen, ARM/DISARM nur nach Dialog.
+  $('btnAutoLogonRefresh').onclick = () => refreshAutoLogon();
+  $('btnAutoLogonArm').onclick = () => armAutoLogon();
+  $('btnAutoLogonDisarm').onclick = () => disarmAutoLogon();
+  $('autoLogonSwitch').onclick = () => {
+    if (autoLogonArmed()) disarmAutoLogon(); else armAutoLogon();
+  };
+  $('autoLogonPass').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); armAutoLogon(); }
+  });
   // Warnregeln (Phase C): nur `admin` darf speichern.
   $('btnAddWarning').onclick = addWarningRule;
 
@@ -691,7 +712,7 @@ const LOG_FILTERS = [
 ];
 
 /// Aktionen der Steuerung, Routinen, Plugins und Warnungen (Spiegel des Agenten).
-const LOG_CONTROL_ACTIONS = ['shutdown', 'abort', 'hibernate', 'power-plan', 'wake', 'mode'];
+const LOG_CONTROL_ACTIONS = ['shutdown', 'abort', 'hibernate', 'power-plan', 'wake', 'mode', 'autologon'];
 const LOG_ROUTINE_ACTIONS = ['routine'];
 const LOG_PLUGIN_ACTIONS = ['plugin', 'games-scan', 'game-config'];
 const LOG_WARNING_ACTIONS = ['warnung'];
@@ -2639,6 +2660,161 @@ async function refreshWarnings() {
   renderWarnings();
 }
 
+/* ---------------- Wake & Auto-Login (ADR-002) ----------------
+
+   Reihenfolge: am laufenden PC „vormerken“ (POST /auto-logon), dann
+   herunterfahren, dann per Handy wecken. Windows meldet sich beim naechsten
+   Hochfahren genau einmal selbst an (AutoLogonCount = 1) und setzt den
+   Zaehler danach zurueck. Umgekehrt geht es nicht: nach dem Wecken ist der
+   Agent erst erreichbar, wenn Windows bereits angemeldet ist.
+
+   Das Windows-Kennwort wird nicht gespeichert – es geht einmal per POST an
+   den Agenten, der es in eine kurzlebige `.reg` schreibt; der elevated Task
+   importiert sie und loescht sie sofort. Darum ist die Bestaetigungs-
+   Kopfzeile Pflicht und nicht abschaltbar. */
+
+/// Ist der One-Shot-Auto-Login laut Registry gesetzt?
+function autoLogonArmed() {
+  return !!(state.autoLogon && state.autoLogon.enabled);
+}
+
+function autoLogonFact(label, value) {
+  return '<div class="devrow"><div class="grow">' + esc(label) +
+    '<div class="sub">' + esc(value) + '</div></div></div>';
+}
+
+function renderAutoLogon() {
+  const box = $('autoLogonState');
+  if (!box) return;
+  const data = state.autoLogon;
+  const armed = autoLogonArmed();
+  const signature = (data ? JSON.stringify(data) : 'null') + '#' +
+    state.autoLogonError + '#' + canWrite() + '#' + state.autoLogonHint;
+  if (signature !== state.autoLogonSignature) {
+    state.autoLogonSignature = signature;
+    if (state.autoLogonError) {
+      box.textContent = 'Status unbekannt';
+      box.className = 'big txt';
+    } else if (!data) {
+      box.textContent = 'Wird geladen …';
+      box.className = 'big txt';
+    } else {
+      box.textContent = armed ? 'Vorgemerkt' : 'Nicht vorgemerkt';
+      box.className = 'big' + (armed ? '' : ' txt');
+    }
+    $('autoLogonFacts').innerHTML = data ? (
+      autoLogonFact('Windows-Benutzer', data.user || '—') +
+      autoLogonFact('One-Shot-Zähler', typeof data.auto_logon_count === 'number'
+        ? String(data.auto_logon_count)
+        : 'nicht gesetzt') +
+      autoLogonFact('Import-Task', data.task_ready === false
+        ? 'fehlt – Service einmalig als Administrator starten'
+        : (data.task_ready ? 'bereit' : 'unbekannt (älterer Agent)'))
+    ) : '';
+    $('autoLogonSub').textContent = state.autoLogonError
+      ? state.autoLogonError
+      : (armed
+        ? 'Der nächste Start meldet sich einmalig selbst an – danach ist wieder der Sperrbildschirm dran.'
+        : 'Beim nächsten Start erscheint der normale Sperrbildschirm.');
+  }
+
+  $('autoLogonSwitch').setAttribute('aria-checked', armed ? 'true' : 'false');
+  $('autoLogonSwitch').disabled = !canWrite();
+  $('btnAutoLogonArm').disabled = !canWrite();
+  $('btnAutoLogonDisarm').disabled = !canWrite() || !armed;
+  const hint = $('autoLogonHint');
+  hint.textContent = state.autoLogonHint || (canWrite()
+    ? 'Der Windows-Benutzer muss auf diesem PC schon einmal angemeldet gewesen sein. Das Kennwort wird nach dem Import nicht mehr gespeichert.'
+    : 'Diese Sitzung hat nur Lesezugriff.');
+  hint.className = 'mut' + (state.autoLogonHintError ? ' err' : '');
+}
+
+/// Status aus GET /auto-logon. Lesen ist auch fuer `viewer` erlaubt.
+async function refreshAutoLogon() {
+  try {
+    state.autoLogon = await api('/auto-logon') || null;
+    state.autoLogonError = '';
+  } catch (error) {
+    state.autoLogon = null;
+    state.autoLogonError = (error && error.status === 404)
+      ? 'Dieser Agent kennt /auto-logon noch nicht (aeltere Version).'
+      : 'Status nicht lesbar: ' + (error && error.message ? error.message : 'Netzwerkfehler');
+  }
+  renderAutoLogon();
+}
+
+/// ARM: One-Shot-Auto-Login fuer den naechsten Start setzen. Braucht den
+/// laufenden PC; das Kennwort geht einmal ueber die Leitung und wird nicht
+/// im Browser gespeichert.
+async function armAutoLogon() {
+  if (!guardWrite()) return;
+  const user = $('autoLogonUser').value.trim();
+  const password = $('autoLogonPass').value;
+  if (!user || !password) {
+    state.autoLogonHint = 'Benutzer und Kennwort sind fuer das Vormerken noetig.';
+    state.autoLogonHintError = true;
+    renderAutoLogon();
+    return;
+  }
+  const ok = await askConfirm({
+    title: 'Auto-Login vormerken',
+    text: 'Windows-Kennwort im Klartext ueber das LAN senden und den PC beim ' +
+      'naechsten Start einmalig automatisch anmelden?\n\n' +
+      'Die Verbindung ist http ohne TLS. Nur in einem vertrauenswuerdigen ' +
+      'Heimnetz und nur auf einem PC, den du allein nutzt.',
+    ok: 'Vormerken',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api('/auto-logon', {
+      method: 'POST',
+      headers: { [AUTOLOGON_ALLOW_HEADER]: '1' },
+      body: JSON.stringify({ enabled: true, user: user, password: password }),
+    });
+    $('autoLogonPass').value = '';
+    state.autoLogonHint = state.simulate
+      ? 'Simulation aktiv – es wurde nichts geschrieben. Erst den Echt-Modus einschalten, dann vormerken.'
+      : 'Vorgemerkt fuer den naechsten Start – jetzt herunterfahren, spaeter wecken.';
+    state.autoLogonHintError = false;
+    clearBanner();
+  } catch (error) {
+    state.autoLogonHint = 'Vormerken fehlgeschlagen: ' +
+      ((error && error.message) || 'unbekannter Fehler');
+    state.autoLogonHintError = true;
+  }
+  await refreshAutoLogon();
+}
+
+/// DISARM: Auto-Login aus und das Klartext-Kennwort aus HKLM entfernen.
+async function disarmAutoLogon() {
+  if (!guardWrite()) return;
+  const ok = await askConfirm({
+    title: 'Vormerkung aufheben',
+    text: 'Auto-Login abschalten und das gespeicherte Windows-Kennwort aus der ' +
+      'Registry loeschen?',
+    ok: 'Aufheben',
+  });
+  if (!ok) return;
+  try {
+    await api('/auto-logon', {
+      method: 'POST',
+      headers: { [AUTOLOGON_ALLOW_HEADER]: '1' },
+      body: JSON.stringify({ enabled: false, user: '', password: '' }),
+    });
+    state.autoLogonHint = state.simulate
+      ? 'Simulation aktiv – es wurde nichts geschrieben.'
+      : 'Vormerkung aufgehoben, Kennwort aus der Registry entfernt.';
+    state.autoLogonHintError = false;
+    clearBanner();
+  } catch (error) {
+    state.autoLogonHint = 'Aufheben fehlgeschlagen: ' +
+      ((error && error.message) || 'unbekannter Fehler');
+    state.autoLogonHintError = true;
+  }
+  await refreshAutoLogon();
+}
+
 /* ---------------- Tab-Wechsel steuert die Tab-Abfragen ---------------- */
 
 /// Startet/stoppt die Abfragen, die nur zum offenen Tab gehören (Regel D1).
@@ -2658,6 +2834,8 @@ function syncTabPolling() {
   }
   // Log (Phase W2): Ereignisse und Logdatei nur beim offenen Log-Tab, kein Takt.
   if (state.activeTab === 'log') refreshLogTab();
+  // Wake & Auto-Login (ADR-002): Status nur beim offenen Tab lesen, kein Takt.
+  if (state.activeTab === 'wake') refreshAutoLogon();
 }
 
 function selectTab(tab) {
@@ -3279,6 +3457,14 @@ function resetData() {
   statusSignature = '';
   eventsSignature = '';
   usersSignature = '';
+  // Wake & Auto-Login (ADR-002): Registry-Status gehört zum alten Agenten.
+  state.autoLogon = null;
+  state.autoLogonError = '';
+  state.autoLogonSignature = '';
+  state.autoLogonHint = '';
+  state.autoLogonHintError = false;
+  const autoLogonPass = $('autoLogonPass');
+  if (autoLogonPass) autoLogonPass.value = '';
   // Log/Verlauf (Phase W2): Filter und Suche gehören zum alten Agenten.
   state.logFilter = 'all';
   state.logQuery = '';

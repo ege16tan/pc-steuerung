@@ -14,7 +14,9 @@ Status).
 - `Android App/` – Kotlin/Jetpack Compose-Client, läuft auf dem Handy.
 - **Kein Autostart mehr:** Die PowerShell-Aufgaben in der Aufgabenplanung sind
   deaktiviert (`\PC Agent`, `\PC Steuerung Agent`, `\PC Steuerung Tray`); gestartet
-  wird über das Desktop-Symbol.
+  wird über das Desktop-Symbol. Einzige Ausnahme ist der schmale, in ADR-002
+  dokumentierte Task `\PC Agent WoL`: er startet **nicht** den Agenten, sondern
+  importiert on-demand eine kurzlebige `.reg` für den One-Shot-Auto-Login.
 - Die frühere Python-Version liegt archiviert unter
   https://github.com/ege16tan/pc-steuerung-python und wird nicht mehr gepflegt.
 
@@ -58,7 +60,8 @@ Status).
 
 - Endpunkte: `GET /status`, `GET /metrics`, `GET /sensors`, `POST /clean-memory`,
   `POST /shutdown?delay=`, `POST /abort`, `POST /hibernate`,
-  `POST /power-plan`, `POST /wake?mac=&port=`, `POST /unlock`, `GET /events`, `GET /log?lines=`,
+  `POST /power-plan`, `POST /wake?mac=&port=`, `GET /auto-logon`, `POST /auto-logon`,
+  `GET /events`, `GET /log?lines=`,
   `GET /events/stream` (SSE), `GET /users`, `POST /users`, `DELETE /users/{user}`,
   `GET /routines`, `POST /routines`, `DELETE /routines/{id}`, `POST /routines/{id}/run`,
   `GET /routine-templates`,
@@ -155,7 +158,8 @@ Status).
   zurück), Geräteliste im Browser (localStorage `pcDevices`/`pcActiveDevice`, fremde
   Agenten brauchen `PC_AGENT_CORS`), Rollen `admin`/`viewer` in `credentials.json`
   (`users`-Liste, `WriteAuth` → 403 für viewer; Kachel „Benutzer & Rechte“).
-- **Web-UI (23.11.2026, Kachel-Rework gespiegelt):** Tabs Übersicht, **Systemwerte**
+- **Web-UI (23.11.2026, Kachel-Rework gespiegelt):** Tabs Übersicht, **Wake & Login**
+  (ADR-002: Status, Vormerken/Aufheben, getrenntes „Jetzt wecken“), **Systemwerte**
   (`GET /sensors`, Takt 5 s nur bei offenem Tab), **Warnungen** (Regeln lesen,
   bearbeiten mit `POST /warnings`, aktive und ausgelöste Warnungen, Takt 30 s),
   Routinen (Ereignis-Auslöser, Bedingungen, Schritte mit Wartezeit, `next_run`,
@@ -233,15 +237,29 @@ Status).
   (Broadcast-Adresse in den Einstellungen, Default `255.255.255.255`); der Agent
   bietet zusätzlich `/wake` für Web-UI/Tests (`PC_WOL_BROADCAST`). Im
   Simulationsmodus loggt der Agent nur.
-- **WoL-Flag / Auto-Login (Sonderweg `POST /unlock`):** Dokumentierter Sonderweg
-  für einen automatischen Desktop-Login nach dem Aufwecken per WoL (Methode C).
-  Die App setzt per `POST /unlock` (Body `{"unlock": true, "token": "..."}`,
-  nur `admin`) ein kurzlebiges Flag im Agenten. Startet Windows den Agenten mit
-  `--check-wol-flag`, prüft dieser: ist das Flag frisch (Alter < 300 s), bleibt
-  der Desktop entsperrt und das Flag wird gelöscht; fehlt es oder ist es
-  abgelaufen, wird der PC nach 2 s über `LockWorkStation` gesperrt. So bleibt
-  der Sperrbildschirm der Normalfall und wird nur im bewusst freigegebenen
-  WoL-Fenster übersprungen. Token/Flag liegen nicht im Repo.
+- **Wake & Login / Auto-Login (ADR-002, `GET/POST /auto-logon`):** WoL weckt den
+  PC nur bis zum Sperrbildschirm, und der Agent laeuft erst **nach** der
+  Windows-Anmeldung. Deshalb wird der Login vorher vorgemerkt: `POST /auto-logon`
+  (`{"enabled":true,"user":"NAME","password":"..."}`, nur `admin`, Pflicht-
+  Kopfzeile `X-Allow-Insecure-Autologon: 1`, sonst 403) schreibt die
+  Winlogon-Werte `AutoAdminLogon=1`, `AutoLogonCount=1`, `DefaultUserName` und
+  `DefaultPassword` - einmalig: Windows meldet sich beim naechsten Start genau
+  einmal selbst an (`AutoLogonCount` zaehlt herunter). `{"enabled":false}` (DISARM)
+  setzt `AutoAdminLogon=0` und loescht `AutoLogonCount`/`DefaultPassword`.
+  `GET /auto-logon` liefert `{enabled,user,auto_logon_count,task_ready}` und nie
+  das Kennwort (`task_ready` = steht der elevated Task bereit?).
+  Elevation: Der Agent bleibt unelevated und legt beim Start einmalig den Task
+  `\PC Agent WoL` an (`ONLOGON`, `HIGHEST`, Aktion
+  `cmd /c if exist <Datenordner>\settings\auto-logon.reg reg import ... && del /f ...`);
+  `POST /auto-logon` schreibt die `.reg` (UTF-16 LE mit BOM) und loest on-demand
+  `schtasks /run` aus. Die Datei verschwindet nach dem Import bzw. bei Fehlern
+  durch den Agenten; der `ONLOGON`-Trigger ist ohne Datei ein No-Op. Im
+  Simulationsmodus wird nichts geschrieben. Reihenfolge ist Pflicht: vormerken
+  (PC laeuft) -> herunterfahren -> wecken; nach dem Wecken ist der Agent erst nach
+  der Anmeldung erreichbar. Clients: Web-UI-Tab „Wake & Login“, Android-Seite
+  „Wake & Login“ (Kennwort nur auf Wunsch, verschluesselt im Keystore, Speicher
+  `autologon`, ein Eintrag je Profil). Details:
+  `docs/decisions/ADR-002-windows-auto-logon.md`.
 - Plan-/Status-Quelle: `docs/planung.md`.
 - Android-Marktplatz (ab v0.6.0): Basis (An/Aus, Status, Ruhezustand, Energieplan)
   bleibt immer drin; Zusatz-Features sind Module (`Modules.kt`: Datenmodell, Katalog-Parsing,
@@ -262,6 +280,9 @@ Status).
   (vorher: `install-autostart.ps1 -WithTray`). Mutex dort: `Local\PCSteuerungTray`.
 - Agent läuft dauerhaft, solange die Desktop-App offen ist: deren Watchdog startet ihn
   (Checkbox „Service automatisch starten"). Es gibt bewusst **keinen** Autostart-Eintrag.
+- Der Task `\PC Agent WoL` (ADR-002) braucht **einmalig Admin-Rechte** zum Anlegen
+  (`HIGHEST`). Ohne Task antwortet `POST /auto-logon` mit Fehler und schreibt
+  nichts; der Agent loggt den fehlenden Task beim Start.
 - Debug: `scripts\start-agent-debug.bat` startet den Agenten in einer sichtbaren Konsole und
   zeigt `agent.log` live (Zwischeninfos, kein Hardcore-Debugging).
 - Credits: genutzte Fremdprojekte/Skills in `CREDITS.md` und im Vault (`Credits`) pflegen.
@@ -297,3 +318,10 @@ Status).
   `curl -X POST -H "X-PC-Steuerung: 1" "http://127.0.0.1:8000/shutdown?delay=60"`.
   Zugriffe aus dem LAN bleiben unverändert (dort greift Basic Auth);
   Tray und Web-UI senden die Kopfzeile selbst.
+- **Wake & Login (ADR-002):** `curl http://127.0.0.1:8000/auto-logon` zeigt den
+  Status (nie das Kennwort). Vormerken nur mit beiden Kopfzeilen:
+  `curl -X POST -H "X-PC-Steuerung: 1" -H "Content-Type: application/json" -H "X-Allow-Insecure-Autologon: 1" -d "{\"enabled\":true,\"user\":\"NAME\",\"password\":\"geheim\"}" http://127.0.0.1:8000/auto-logon`;
+  Aufheben mit `{"enabled":false}`. Im Simulationsmodus (Default der EXE)
+  passiert nichts, auch nicht in der Registry. Echt-Modus nur bewusst, danach
+  `reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"` und
+  `schtasks /query /tn "\PC Agent WoL"` pruefen und mit DISARM aufraeumen.

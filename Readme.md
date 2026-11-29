@@ -14,6 +14,7 @@
 | Funktion | Beschreibung |
 |---|---|
 | 🔌 **Einschalten** | Wake-on-LAN per Magic Packet – direkt vom Handy |
+| 🔓 **Wake & Login** | Auf Wunsch meldet sich Windows nach dem Wecken einmalig selbst an – Vormerken am laufenden PC, danach ist der Sperrbildschirm wieder normal (ADR-002) |
 | ⏻ **Herunterfahren** | Mit einstellbarer Verzögerung und Bestätigungsdialog |
 | ❌ **Abbrechen** | Ein geplantes Herunterfahren stoppen |
 | 🌙 **Ruhezustand** | PC in den Hibernate-Modus schicken |
@@ -144,6 +145,8 @@ Shizuku muss laufen und der App ausdrücklich autorisiert werden.
 | POST | `/hibernate` | Ruhezustand |
 | POST | `/power-plan?name=high\|balanced\|saver` | Energieplan wechseln |
 | POST | `/wake?mac=AA:BB:CC:DD:EE:FF&port=9` | Magic Packet senden |
+| GET | `/auto-logon` | Auto-Login-Status (nie das Passwort) |
+| POST | `/auto-logon` | Auto-Login vormerken/aufheben (`admin` + `X-Allow-Insecure-Autologon: 1`) |
 | GET | `/events` | letzte 50 Kommandos (mit Datum/Uhrzeit) |
 | GET | `/log?lines=200` | letzte Zeilen der Logdatei (Klartext) |
 | GET | `/setup-status` | ob Zugangsdaten noch fehlen |
@@ -159,6 +162,10 @@ Shizuku muss laufen und der App ausdrücklich autorisiert werden.
 - **Localhost** (PC selbst) ist ohne Login erreichbar – für Tray und Web-UI
 - Firewall-Regel auf `LocalSubnet` beschränken
 - **Nicht ins Internet freigeben** (HTTP, nur fürs Heimnetz gedacht)
+- **Wake & Login** (Auto-Login) gibt es nur bewusst: Das Windows-Passwort geht im
+  Klartext per HTTP an den Agenten (TLS = Phase 2) und liegt bis zum Import
+  kurzzeitig in einer `.reg`. Details in [SECURITY.md](SECURITY.md) und
+  [ADR-002](docs/decisions/ADR-002-windows-auto-logon.md)
 - **Simulationsmodus** `PC_AGENT_SIMULATE=1` (Standard) führt nichts aus,
   sondern loggt nur
 

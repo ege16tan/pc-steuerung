@@ -16,6 +16,12 @@ data class Profile(
     val mac: String = "",
     val broadcast: String = "255.255.255.255",
     val defaultDelay: Int = 60,
+    // Auto-Login nach Wake-on-LAN (ADR-002): Windows-Benutzer und die
+    // ausdrueckliche Freigabe, das Kennwort im Klartext ueber das LAN zu
+    // schicken. Das Kennwort selbst steht NICHT im Profil, sondern nur
+    // verschluesselt in AutoLogonStore (oder gar nicht).
+    val autoLogonUser: String = "",
+    val autoLogonAllowInsecure: Boolean = false,
 ) {
     val base: String get() = "http://$host:$port"
     val isComplete: Boolean get() = host.isNotBlank() && isValidPort(port)

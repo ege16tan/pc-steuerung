@@ -240,6 +240,7 @@ fun httpCall(
     auth: AuthHeader?,
     method: String = "GET",
     body: String? = null,
+    extraHeaders: Map<String, String> = emptyMap(),
 ): String {
     Log.d(TAG, "HTTP $method ${base + path}")
     val conn = URL(base + path).openConnection() as HttpURLConnection
@@ -248,6 +249,8 @@ fun httpCall(
         conn.connectTimeout = 5000
         conn.readTimeout = 5000
         if (auth != null) conn.setRequestProperty(auth.name, auth.value)
+        // Zusatz-Kopfzeilen, z. B. X-Allow-Insecure-Autologon (ADR-002).
+        extraHeaders.forEach { (name, value) -> conn.setRequestProperty(name, value) }
         if (body != null) {
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -1332,6 +1335,16 @@ fun MainApp(
     var warningsRefreshing by remember { mutableStateOf(false) }
     var warningsRefresh by remember { mutableIntStateOf(0) }
 
+    // Wake & Login (ADR-002): Status aus `GET /auto-logon`. Benutzer und die
+    // Klartext-Freigabe stehen im Profil; das Windows-Kennwort liegt nur
+    // verschluesselt im AutoLogonStore (oder gar nicht).
+    var autoLogonStatus by remember { mutableStateOf<AutoLogonStatus?>(null) }
+    var autoLogonLoading by remember { mutableStateOf(false) }
+    var autoLogonUser by remember { mutableStateOf(active.autoLogonUser) }
+    var autoLogonPass by remember { mutableStateOf("") }
+    var autoLogonRemember by remember { mutableStateOf(false) }
+    var autoLogonAllow by remember { mutableStateOf(active.autoLogonAllowInsecure) }
+
     // Plugin-Detailseite: Ausgabe der letzten Zeilen (`GET /plugins/{id}/output`).
     var pluginOutput by remember { mutableStateOf("") }
 
@@ -1932,6 +1945,143 @@ fun MainApp(
         }
     }
 
+    /**
+     * `GET /auto-logon`: Registry-Status ohne Kennwort. null = Agent kennt die
+     * Route nicht oder ist nicht erreichbar.
+     */
+    fun loadAutoLogon() {
+        scope.launch {
+            autoLogonLoading = true
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    try {
+                        httpCall(active.base, "/auto-logon", active.authHeader())
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Auto-Login-Status fehlgeschlagen", e)
+                        null
+                    }
+                }
+                if (raw != null) autoLogonStatus = parseAutoLogon(raw)
+            } finally {
+                autoLogonLoading = false
+            }
+        }
+    }
+
+    /**
+     * ARM: One-Shot-Auto-Login fuer den naechsten Start setzen. Geht nur am
+     * laufenden PC, weil der Agent die `.reg` sofort importieren muss; nach
+     * einem kalten WoL-Start ist er erst nach der Windows-Anmeldung erreichbar.
+     */
+    fun armAutoLogon() {
+        if (busy) return
+        val user = autoLogonUser.trim()
+        val password = autoLogonPass
+        if (user.isBlank() || password.isBlank()) {
+            message = context.getString(R.string.autologon_need_user)
+            return
+        }
+        if (!autoLogonAllow) {
+            message = context.getString(R.string.autologon_need_allow)
+            return
+        }
+        if (state.status != PcStatus.ONLINE) {
+            message = context.getString(R.string.autologon_need_pc)
+            return
+        }
+        scope.launch {
+            busy = true
+            try {
+                val body = autoLogonBody(true, user, password)
+                val raw = withContext(Dispatchers.IO) {
+                    try {
+                        httpCall(
+                            active.base, "/auto-logon", active.authHeader(), "POST", body,
+                            mapOf(AUTOLOGON_ALLOW_HEADER to "1"),
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Auto-Login vormerken fehlgeschlagen", e)
+                        "Nicht erreichbar: ${e.message ?: "Fehler"}"
+                    }
+                }
+                if (raw.startsWith("HTTP ") || raw.startsWith("Nicht")) {
+                    message = raw
+                } else {
+                    val parsed = parseAutoLogon(raw)
+                    autoLogonStatus = parsed
+                    // Benutzer und Freigabe gehoeren ins Profil, das Kennwort
+                    // nur auf Wunsch (verschluesselt) auf das Geraet.
+                    onProfilesChange(
+                        profiles.map {
+                            if (it.id == active.id) {
+                                it.copy(autoLogonUser = user, autoLogonAllowInsecure = true)
+                            } else {
+                                it
+                            }
+                        },
+                        active.id,
+                    )
+                    if (autoLogonRemember) {
+                        AutoLogonStore.remember(context, active.id, password)
+                    } else {
+                        AutoLogonStore.forget(context, active.id)
+                    }
+                    autoLogonPass = ""
+                    message = context.getString(
+                        if (parsed?.enabled == true) {
+                            R.string.autologon_ok_armed
+                        } else {
+                            R.string.autologon_simulated
+                        },
+                    )
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /**
+     * DISARM: Auto-Login aus und das Klartext-Kennwort aus der Registry
+     * loeschen. Der AutoLogonStore wird dabei ebenfalls geleert.
+     */
+    fun disarmAutoLogon() {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    try {
+                        httpCall(
+                            active.base, "/auto-logon", active.authHeader(), "POST",
+                            autoLogonBody(false, "", ""),
+                            mapOf(AUTOLOGON_ALLOW_HEADER to "1"),
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Auto-Login aufheben fehlgeschlagen", e)
+                        "Nicht erreichbar: ${e.message ?: "Fehler"}"
+                    }
+                }
+                if (raw.startsWith("HTTP ") || raw.startsWith("Nicht")) {
+                    message = raw
+                } else {
+                    autoLogonStatus = parseAutoLogon(raw)
+                    AutoLogonStore.forget(context, active.id)
+                    autoLogonPass = ""
+                    message = context.getString(
+                        if (state.simulate == true) {
+                            R.string.autologon_simulated
+                        } else {
+                            R.string.autologon_ok_disarmed
+                        },
+                    )
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     // Nachladen abhaengig von der sichtbaren Seite. Die Startseite braucht die
     // Kurzstatus, die Aktionsseiten ihre vollen Listen.
     LaunchedEffect(active, route, pluginRefresh, refresh, gamesRefresh) {
@@ -1944,6 +2094,7 @@ fun MainApp(
                 loadSteam()
                 loadSensors()
                 loadWarnings()
+                loadAutoLogon()
             }
 
             Route.Plugins -> {
@@ -1974,6 +2125,10 @@ fun MainApp(
                 loadEvents()
                 logText = fetchLogText().trim().ifBlank { "Noch keine Einträge." }
             }
+
+            // Status einmal lesen; kein Takt, weil jeder Aufruf `reg query`
+            // als Prozess startet (das ist nichts fuer den Hintergrund).
+            Route.WakeLogin -> loadAutoLogon()
 
             else -> Unit
         }
@@ -2019,6 +2174,19 @@ fun MainApp(
         }
     }
 
+    // Wake & Login: Werte gehoeren zum Profil. Beim Profilwechsel Benutzer und
+    // Freigabe uebernehmen; ein gemerktes Kennwort wird entschluesselt (das
+    // passiert auf Dispatchers.IO), sonst startet die Seite mit leerem Feld.
+    LaunchedEffect(active.id) {
+        autoLogonUser = active.autoLogonUser
+        autoLogonAllow = active.autoLogonAllowInsecure
+        autoLogonRemember = AutoLogonStore.remembered(context, active.id)
+        autoLogonPass = withContext(Dispatchers.IO) {
+            AutoLogonStore.password(context, active.id)
+        }.orEmpty()
+        autoLogonStatus = null
+    }
+
     LaunchedEffect(startWithShutdownConfirm) {
         if (startWithShutdownConfirm) {
             route = Route.Control
@@ -2048,8 +2216,8 @@ fun MainApp(
                 busy = false
             }
         }
-}
-    
+    }
+
     fun doWake() {
         if (busy) return
         if (active.mac.isBlank()) {
@@ -2256,6 +2424,7 @@ fun MainApp(
                         routines = routines,
                         events = events,
                         warnings = warnings,
+                        autoLogon = autoLogonStatus,
                         steam = steam,
                         steamLoading = steamLoading,
                         sensors = sensors,
@@ -2515,6 +2684,35 @@ fun MainApp(
                                 state = state.copy(plan = key)
                                 runAction("/power-plan?name=$key", "Energieplan: $label")
                             },
+                        )
+                    }
+
+                    Route.WakeLogin -> ActionPage(
+                        title = stringResource(R.string.page_wake_login_title),
+                        subtitle = stringResource(R.string.page_wake_login_subtitle),
+                        onBack = { route = Route.Home },
+                    ) {
+                        WakeLoginPage(
+                            status = autoLogonStatus,
+                            loading = autoLogonLoading,
+                            busy = busy,
+                            simulate = state.simulate,
+                            user = autoLogonUser,
+                            onUserChange = { autoLogonUser = it },
+                            password = autoLogonPass,
+                            onPasswordChange = { autoLogonPass = it },
+                            remember = autoLogonRemember,
+                            onRememberChange = { checked ->
+                                autoLogonRemember = checked
+                                // Abwaehlen loescht ein gemerktes Kennwort sofort.
+                                if (!checked) AutoLogonStore.forget(context, active.id)
+                            },
+                            allowInsecure = autoLogonAllow,
+                            onAllowInsecureChange = { autoLogonAllow = it },
+                            onRefresh = { loadAutoLogon() },
+                            onArm = { armAutoLogon() },
+                            onDisarm = { disarmAutoLogon() },
+                            onWake = { doWake() },
                         )
                     }
 
@@ -5708,6 +5906,9 @@ sealed interface Route {
     data object History : Route
     data object Energy : Route
     data object Warnings : Route
+
+    /** Wake & Login: Auto-Login fuer den naechsten Start vormerken (ADR-002). */
+    data object WakeLogin : Route
     data object Settings : Route
 }
 
@@ -5868,6 +6069,7 @@ private fun HomeScreen(
     routines: List<RoutineInfo>,
     events: List<AgentEvent>,
     warnings: WarningsStatus?,
+    autoLogon: AutoLogonStatus?,
     steam: SteamStatus?,
     steamLoading: Boolean,
     sensors: SensorsStatus?,
@@ -5935,6 +6137,20 @@ private fun HomeScreen(
             icon = Icons.Default.Home,
             dotColor = statusColor(state.status),
             pulsing = state.status == PcStatus.ONLINE,
+        ),
+        // Wake & Login: Kurzstatus aus dem zuletzt gelesenen Registry-Stand.
+        HomeTileSpec(
+            route = Route.WakeLogin,
+            title = stringResource(R.string.tile_wake_login),
+            status = if (autoLogon?.enabled == true) {
+                stringResource(
+                    R.string.tile_wake_login_armed,
+                    autoLogon.user.ifBlank { active.name },
+                )
+            } else {
+                stringResource(R.string.tile_wake_login_off)
+            },
+            icon = Icons.Default.PlayArrow,
         ),
         HomeTileSpec(
             route = Route.Steam,

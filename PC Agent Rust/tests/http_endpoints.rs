@@ -674,3 +674,106 @@ fn unbekannter_pfad_ist_404() {
         "404 ohne detail 'Not Found': {body}"
     );
 }
+
+/// 9) GET /auto-logon: liefert Status aus HKLM als JSON ohne Klartext.
+#[test]
+fn auto_logon_get_liefert_status() {
+    let Some(agent) = Agent::start() else { return };
+
+    let response = agent.get("/auto-logon");
+    expect_status(&response, 200, "GET /auto-logon");
+    let body = response.json();
+    assert!(
+        body["enabled"].is_boolean(),
+        "enabled fehlt oder ist kein Wahrheitswert: {body}"
+    );
+    // user darf null oder string sein; auto_logon_count darf fehlen.
+    if let Some(user) = body.get("user") {
+        assert!(
+            user.is_null() || user.is_string(),
+            "user muss null oder string sein: {body}"
+        );
+    }
+    // task_ready sagt der UI vorab, ob der elevated Task existiert.
+    assert!(
+        body["task_ready"].is_boolean(),
+        "task_ready fehlt oder ist kein Wahrheitswert: {body}"
+    );
+    // Das Kennwort darf nie im Status auftauchen.
+    assert!(
+        !body.to_string().contains("password") && !body.to_string().contains("default_password"),
+        "GET /auto-logon darf kein Kennwort liefern: {body}"
+    );
+}
+
+/// 10) POST /auto-logon ohne `X-Allow-Insecure-Autologon` -> 403.
+/// Die Bestaetigung ist nicht nur UX-Vorgabe, sondern erzwungen.
+#[test]
+fn auto_logon_post_braucht_bestaetigungs_kopfzeile() {
+    let Some(agent) = Agent::start() else { return };
+
+    let body = json!({
+        "enabled": true,
+        "user": "test",
+        "password": "secret1234"
+    })
+    .to_string();
+    let headers: Vec<(&str, &str)> = vec![("Content-Type", "application/json")];
+    // bewusst ohne X-Allow-Insecure-Autologon
+    let response = request(
+        agent.port,
+        "POST",
+        "/auto-logon",
+        &headers,
+        Some(&body),
+        IO_TIMEOUT,
+    )
+    .expect("POST /auto-logon ohne Bestaetigung");
+    assert_eq!(
+        response.status, 403,
+        "POST /auto-logon ohne Bestaetigungs-Kopfzeile muss 403 liefern, \
+         bekommen Status {}: {}",
+        response.status,
+        response.preview()
+    );
+}
+
+/// 11) POST /auto-logon im Simulationsmodus -> 200, "simulated":true,
+/// **kein** Schreiben einer `.reg`-Datei und kein reales Registry-Effekt.
+/// Verifiziert, dass Tests die echte Registry nicht beruehren.
+#[test]
+fn auto_logon_post_simulate_modus_schreibt_nichts() {
+    let Some(agent) = Agent::start() else { return };
+
+    let body = json!({
+        "enabled": true,
+        "user": "test",
+        "password": "secret1234"
+    })
+    .to_string();
+    let headers: Vec<(&str, &str)> = vec![
+        ("Content-Type", "application/json"),
+        CSRF_HEADER,
+        ("X-Allow-Insecure-Autologon", "1"),
+    ];
+    let response = request(
+        agent.port,
+        "POST",
+        "/auto-logon",
+        &headers,
+        Some(&body),
+        IO_TIMEOUT,
+    )
+    .expect("POST /auto-logon mit Bestaetigung");
+    expect_status(&response, 200, "POST /auto-logon (Bestaetigung)");
+    let body = response.json();
+    assert_eq!(body["ok"], json!(true), "Antwort ohne ok: {body}");
+
+    // Im Simulationsmodus darf die temporaere `.reg`-Datei nicht entstanden sein.
+    let reg_path = agent.data_dir.join("settings").join("auto-logon.reg");
+    assert!(
+        !reg_path.exists(),
+        "Simulationsmodus darf keine .reg-Datei schreiben, gefunden: {}",
+        reg_path.display()
+    );
+}

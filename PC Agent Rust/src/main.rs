@@ -34,6 +34,7 @@ mod routes;
 mod sensors;
 mod steam;
 mod warnings;
+mod winlogon;
 mod wol;
 
 use std::net::SocketAddr;
@@ -42,7 +43,6 @@ use std::path::{Path, PathBuf};
 use routes::SharedApp;
 
 fn main() {
-    let check_wol_flag = std::env::args().any(|arg| arg == "--check-wol-flag");
     let token = std::env::var("PC_AGENT_TOKEN").unwrap_or_default();
     // Binary-Default ist Simulation = true (nur Loggen, keine echte Aktion).
     // Der Desktop-Manager startet den Agenten bewusst mit PC_AGENT_SIMULATE=0
@@ -90,18 +90,11 @@ fn main() {
         println!("Beim ersten Start die Web-Oberflaeche oeffnen: http://localhost:{port}/");
     }
 
-    // --- Check für Auto-Login nach WoL (Methode C) ---
-    if check_wol_flag {
-        if !shared.wol_flag_is_recent(300) {
-            println!("Kein WoL-Flag erkannt (oder abgelaufen); PC wird in 2 s gesperrt.");
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            let _ = std::process::Command::new("rundll32.exe")
-                .args(["user32.dll,LockWorkStation"])
-                .spawn();
-        } else {
-            let _ = shared.clear_wol_flag();
-            println!("WoL-Flag gefunden: Desktop bleibt entsperrt (Auto-Login via App).");
-        }
+    // Wake & Auto-Login (ADR-002): den elevated Import-Task einmalig
+    // registrieren. Im Simulationsmodus uebersprungen, damit Tests die
+    // echte Aufgabenplanung nicht beruehren.
+    if let Err(error) = winlogon::prepare_elevated_import(shared.as_ref()) {
+        eprintln!("Hinweis: elevated Task fuer AutoLogon-Import: {error}");
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -196,7 +189,12 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
         .route("/hibernate", axum::routing::post(routes::hibernate_ep))
         .route("/power-plan", axum::routing::post(routes::power_plan_ep))
         .route("/wake", axum::routing::post(routes::wake_ep))
-        .route("/unlock", axum::routing::post(routes::unlock))
+        // Wake & Auto-Login (ADR-002): Status lesen, ARM/DISARM setzen.
+        // Schreibender Zugriff verlangt `X-Allow-Insecure-Autologon: 1`.
+        .route(
+            "/auto-logon",
+            axum::routing::get(routes::auto_logon_ep).post(routes::auto_logon_set),
+        )
         .route("/ping", axum::routing::get(routes::ping_ep).post(routes::ping_ep))
         .route("/events", axum::routing::get(routes::events_ep))
         .route("/events/stream", axum::routing::get(routes::events_stream))

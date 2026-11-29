@@ -11,6 +11,7 @@ widersprüchlichen Doku-Stände gibt.
 | `planung-kachel-rework.md` | Checkliste der Kachel-Rework-Phasen A–G (Android/Agent) |
 | `planung-webui.md` | **aktuelle** Web-UI-Checkliste: erledigt + offene Phasen W1–W5 |
 | `decisions/ADR-001-desktop-app.md` | Entscheidung: Desktop-App (Fenster + Tray), kein Autostart |
+| `decisions/ADR-002-windows-auto-logon.md` | Entscheidung: One-Shot-Auto-Login nach Wake-on-LAN (Winlogon, Task `\PC Agent WoL`) |
 | `planung.md` | große Planung/Spezifikation (Status-Quelle im Repo) |
 | `releases/` | Release-Notizen je Version |
 | `projektstruktur.md` | Vorschlag zur Projekt-/Vault-Struktur (nicht verbindlich) |
