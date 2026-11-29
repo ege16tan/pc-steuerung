@@ -36,10 +36,11 @@ Source: "..\assets\PC Steuerung.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\PC Steuerung"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\PC Steuerung.ico"
-Name: "{commondesktop}\PC Steuerung"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\PC Steuerung.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "PC Steuerung starten"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{app}\{#AppExeName}"; Parameters: ""; Flags: runhidden; RunOnceId: "StopService"
+; Vor dem Entfernen der Dateien den Service beenden, sonst ist pc-agent.exe
+; gesperrt. Frueher stand hier der Start der Desktop-App (Parameters: "").
+Filename: "cmd"; Parameters: "/c taskkill /f /im pc-agent.exe"; Flags: runhidden; RunOnceId: "StopService"

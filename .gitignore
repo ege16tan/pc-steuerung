@@ -24,7 +24,7 @@ Thumbs.db
 *.log
 dist/
 
-# Lokal gebauter Launcher (Quelle liegt in launcher/)
+# Lokal gebauter Launcher (Quelle liegt in Desktop App/)
 PC Steuerung.exe
 
 # Desktop App: Build-Ausgaben (Quelle liegt in "Desktop App/")

@@ -55,11 +55,11 @@ Heute: einfache Ereignisliste + Logdatei-Text, keine Filter.
 
 ## Offen – Phase W3: Spiele- und Plugin-Feinschliff
 
-- [ ] Eigene **Suchordner** (`scan_paths`) im Spiele-Detail hinzufügen/entfernen
+- [x] Eigene **Suchordner** (`scan_paths`) im Spiele-Detail hinzufügen/entfernen
       (Teil von `POST /game-config`, heute nur über die API möglich)
-- [ ] Anzeige, ob ein Plugin per Idle-Timeout gestoppt wurde (`idle_timeout_s`,
+- [x] Anzeige, ob ein Plugin per Idle-Timeout gestoppt wurde (`idle_timeout_s`,
       letzte Ausgabezeile/Status reicht)
-- [ ] „Automatisch"/`auto`-Schalter der Spiel-Optimierung sichtbar machen
+- [x] „Automatisch"/`auto`-Schalter der Spiel-Optimierung sichtbar machen
       (`game-config.auto`)
 
 ## Offen – Phase W4: Feinschliff, Barrierefreiheit, Bilder

@@ -120,7 +120,7 @@ Die APK liegt danach unter `app/build/outputs/apk/debug/app-debug.apk`.
 
 In der App eintragen:
 
-- IP des PCs (z. B. `192.168.1.100`)
+- IP des PCs (z. B. `192.168.x.x`)
 - Port (`8000`)
 - Benutzername + Passwort (wie in der Web-Oberfläche angelegt)
 - Wake-on-LAN ist optional: Die MAC-Adresse kann aus dem QR-Code übernommen,

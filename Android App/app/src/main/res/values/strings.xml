@@ -192,6 +192,7 @@
     <string name="tile_steam_not_detected">Nicht erkannt</string>
     <string name="tile_steam_no_downloads">Keine Downloads</string>
     <string name="tile_steam_download_count">%1$d Downloads</string>
+    <string name="tile_steam_downloading">%1$s wird geladen</string>
 
     <!-- Aktionsseiten: Kopfzeilen -->
     <string name="page_control_title">Steuerung</string>
@@ -244,15 +245,6 @@
     <string name="steam_not_running">Steam ist aus</string>
     <string name="steam_downloads_title">DOWNLOADS</string>
     <string name="steam_no_downloads">Keine Downloads</string>
-    <string name="steam_speed">%1$s pro Sekunde</string>
-    <string name="steam_of">%1$s von %2$s</string>
-    <!-- Download-Kachel: Prozent, Spiel und Tempo in einer Zeile. -->
-    <string name="steam_progress_speed">%1$s – %2$s · %3$s</string>
-    <string name="steam_staged">Platte %1$s %%</string>
-    <string name="steam_eta_seconds">noch %1$d s</string>
-    <string name="steam_eta_minutes">noch %1$d Min.</string>
-    <string name="steam_eta_hours">noch %1$d Std. %2$d Min.</string>
-    <string name="steam_progress">%1$s – %2$s</string>
 
     <!-- Aktionsseite Routinen -->
     <string name="routines_loading">Lade Routinen …</string>
@@ -330,6 +322,8 @@
     <string name="warnings_new_rule">Neue Regel</string>
     <string name="warnings_no_rules">Keine Regeln. Lege eine an, um Schwellen zu überwachen.</string>
     <string name="warnings_no_active">Keine aktiven Warnungen.</string>
+    <string name="warnings_active_count">%1$d aktiv</string>
+    <string name="warnings_ok">Alle im Normalbereich</string>
     <string name="warnings_no_history">Keine Ereignisse im Verlauf.</string>
     <string name="warnings_add_rule">Regel anlegen</string>
     <string name="warnings_rule_active">Aktiv</string>

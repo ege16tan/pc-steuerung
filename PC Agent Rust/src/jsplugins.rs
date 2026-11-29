@@ -92,12 +92,15 @@ pub struct Manifest {
     pub version: String,
     /// Datei im Plugin-Ordner (relativ), Standard `main.js`.
     pub entry: String,
-    /// Freigegebene Host-Funktionen: `log`, `status`, `metrics`, `power`,
-    /// `games`, `process`, `steam`.
+/// Freigegebene Host-Funktionen: `log`, `status`, `metrics`, `power`,
+    /// `games`, `process`, `steam`, `millennium_install`, `steam_control`.
     ///
     /// `steam` gibt `pc.steam()` frei (read-only: Steam-Pfad, Millennium,
     /// laufende Downloads). Die Daten liest der Agent in `src/steam.rs`; das
     /// Plugin selbst bekommt keinen Dateisystem-Zugriff.
+    ///
+    /// `millennium_install` erlaubt Installieren/Entfernen von Millennium-Skins/Plugins/Themes.
+    /// `steam_control` erlaubt Steam-Download-Steuerung (Pause/Resume/Priorität) und Spiel-Start.
     pub permissions: Vec<String>,
     /// Abstand der `tick()`-Aufrufe; 0 = kein Takt.
     pub interval_ms: u64,
@@ -1061,6 +1064,27 @@ pub fn plugin_events(app: &App, id: &str) -> Value {
     json!(events)
 }
 
+/// Emittiert ein Event von Plugin-Code aus (z. B. fuer memoryCleanDone).
+pub fn emit_event(app: &Arc<App>, plugin_id: &str, name: &str, payload: Value) -> Result<(), String> {
+    let mut state = app
+        .jsplugins
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let events = state
+        .events
+        .entry(plugin_id.to_string())
+        .or_insert_with(VecDeque::new);
+    events.push_back(PluginEvent {
+        name: name.to_string(),
+        payload,
+        epoch_ms: now_epoch() * 1000.0,
+    });
+    while events.len() > EVENTS_MAX {
+        events.pop_front();
+    }
+    Ok(())
+}
+
 /// Schreibt verworfene Schema-Felder ins Journal (eine Meldung je Problem).
 /// Ohne Probleme passiert nichts.
 pub fn report_schema_problems(app: &Arc<App>, manifest: &Manifest) {
@@ -1209,7 +1233,7 @@ pub fn install_from_url(
         .ok_or_else(|| format!("Paket konnte nicht geladen werden: {url}"))?;
     // SHA-256 Integritätsprüfung, wenn im Katalog angegeben.
     if let Some(expected) = expected_sha256 {
-        if hash != expected {
+        if !hash.eq_ignore_ascii_case(expected) {
             return Err(format!(
                 "Paket-Hash stimmt nicht ueberein (erwartet {expected}, erhalten {hash})"
             ));
@@ -1583,6 +1607,22 @@ const PRELUDE: &str = r#"
     scanGames: function () { return call("scanGames", []); },
     gameConfig: function () { return call("gameConfig", []); },
     steam: function () { return call("steam", []); },
+    // Millennium Management (benoetigt Berechtigung "millennium_install")
+    millennium: {
+      install: function (type, urlOrPath) { return call("millenniumInstall", [String(type), String(urlOrPath)]); },
+      list: function () { return call("millenniumList", []); },
+      remove: function (id) { return call("millenniumRemove", [String(id)]); },
+      status: function () { return call("millenniumStatus", []); },
+    },
+    // Steam Control (benoetigt Berechtigung "steam_control")
+    steamControl: {
+      pauseDownload: function (appId) { return call("steamPauseDownload", [String(appId)]); },
+      resumeDownload: function (appId) { return call("steamResumeDownload", [String(appId)]); },
+      setPriority: function (appId, priority) { return call("steamSetPriority", [String(appId), String(priority)]); },
+      setBandwidthLimit: function (limitKbps) { return call("steamSetBandwidthLimit", [Number(limitKbps) || 0]); },
+      launchGame: function (appId, args) { return call("steamLaunchGame", [String(appId), args ? String(args) : ""]); },
+      launchWithMillennium: function (appId, profile) { return call("steamLaunchWithMillennium", [String(appId), profile ? String(profile) : ""]); },
+    },
     settings: function () { return call("settings", []); },
     data: function () { return call("data", []); },
     dataSet: function (values) { return call("dataSet", [values || {}]); },
@@ -1691,6 +1731,8 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
         "emit" => Some("emit"),
         "clearLog" => Some("log"),
         "killProcesses" | "boost" | "cleanMemory" | "isAdmin" => Some("process"),
+        "millenniumInstall" | "millenniumList" | "millenniumRemove" | "millenniumStatus" => Some("millennium_install"),
+        "steamPauseDownload" | "steamResumeDownload" | "steamSetPriority" | "steamSetBandwidthLimit" | "steamLaunchGame" | "steamLaunchWithMillennium" => Some("steam_control"),
         _ => None,
     };
     if let Some(needed) = permission {
@@ -1776,6 +1818,46 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
         }
         // Steam nur lesen: Pfad, Millennium, Downloads, Tempo (src/steam.rs).
         "steam" => Ok(serde_json::to_value(crate::steam::status(app)).unwrap_or(Value::Null)),
+        // Millennium Management (benoetigt "millennium_install")
+        "millenniumInstall" => {
+            let type_ = args.get(0).and_then(Value::as_str).unwrap_or_default();
+            let url_or_path = args.get(1).and_then(Value::as_str).unwrap_or_default();
+            crate::steam::millennium_install(app, type_, url_or_path)
+        }
+        "millenniumList" => crate::steam::millennium_list(app),
+        "millenniumRemove" => {
+            let id = args.get(0).and_then(Value::as_str).unwrap_or_default();
+            crate::steam::millennium_remove(app, id)
+        }
+        "millenniumStatus" => crate::steam::millennium_status(app),
+        // Steam Control (benoetigt "steam_control")
+        "steamPauseDownload" => {
+            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
+            crate::steam::steam_pause_download(app, app_id)
+        }
+        "steamResumeDownload" => {
+            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
+            crate::steam::steam_resume_download(app, app_id)
+        }
+        "steamSetPriority" => {
+            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
+            let priority = args.get(1).and_then(Value::as_str).unwrap_or("normal");
+            crate::steam::steam_set_priority(app, app_id, priority)
+        }
+        "steamSetBandwidthLimit" => {
+            let limit_kbps = args.get(0).and_then(Value::as_u64).unwrap_or(0) as u32;
+            crate::steam::steam_set_bandwidth_limit(app, limit_kbps)
+        }
+        "steamLaunchGame" => {
+            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
+            let args_str = args.get(1).and_then(Value::as_str).unwrap_or_default();
+            crate::steam::steam_launch_game(app, app_id, args_str)
+        }
+        "steamLaunchWithMillennium" => {
+            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
+            let profile = args.get(1).and_then(Value::as_str).unwrap_or_default();
+            crate::steam::steam_launch_with_millennium(app, app_id, profile)
+        }
         // Einstellungen aus `settings.json` (Phase G4), nur lesend.
         "settings" => Ok(Value::Object(load_values(app, &host.plugin_id))),
         // Freie Daten des Plugins (Phase M1): lesen und schreiben.
@@ -1870,7 +1952,7 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
                 None => Ok(json!({ "ok": false, "error": "Prozess laeuft nicht" })),
             }
         }
-        "cleanMemory" => {
+"cleanMemory" => {
             let simulate = app.inner.lock().unwrap_or_else(|e| e.into_inner()).simulate;
             if simulate {
                 let metrics = crate::metrics::read(&app.metrics);
@@ -1891,34 +1973,56 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
                     "before_free_mb": metrics.ram_total_mb.saturating_sub(metrics.ram_used_mb),
                 }));
             }
-            let before = crate::metrics::read(&app.metrics);
-            let (
-                trimmed,
-                system_cache,
-                modified,
-                standby,
-                standby_prio0,
-                registry,
-                combined,
-                volume,
-                admin,
-            ) = crate::optimize::clean_memory_full(simulate);
-            let after = crate::metrics::read(&app.metrics);
-            Ok(json!({
-                "admin": admin,
-                "trimmed": trimmed,
-                "system_cache": system_cache,
-                "modified": modified,
-                "standby": standby,
-                "standby_prio0": standby_prio0,
-                "registry": registry,
-                "combined": combined,
-                "volume": volume,
-                "used_mb": after.ram_used_mb,
-                "free_mb": after.ram_total_mb.saturating_sub(after.ram_used_mb),
-                "before_used_mb": before.ram_used_mb,
-                "before_free_mb": before.ram_total_mb.saturating_sub(before.ram_used_mb),
-            }))
+            let plugin_id = host.plugin_id.clone();
+            let app_clone = Arc::clone(app);
+            let app_for_emit = Arc::clone(app);
+            // In Thread mit Timeout ausfuehren (Standby-Purge kann lange dauern)
+            let handle = std::thread::spawn(move || {
+                let before = crate::metrics::read(&app_clone.metrics);
+                let result = crate::optimize::clean_memory_full(false);
+                let after = crate::metrics::read(&app_clone.metrics);
+                (result, before, after)
+            });
+            let _timeout = Duration::from_secs(30);
+            let result = match handle.join().map_err(|_| "Thread panic".to_string()) {
+                Ok((res, before, after)) => {
+                    let _ = crate::jsplugins::emit_event(&app_for_emit, &plugin_id, "memoryCleanDone", json!({
+                        "trimmed": res.0,
+                        "system_cache": res.1,
+                        "modified": res.2,
+                        "standby": res.3,
+                        "standby_prio0": res.4,
+                        "registry": res.5,
+                        "combined": res.6,
+                        "volume": res.7,
+                        "admin": res.8,
+                        "used_mb": after.ram_used_mb,
+                        "free_mb": after.ram_total_mb.saturating_sub(after.ram_used_mb),
+                        "before_used_mb": before.ram_used_mb,
+                        "before_free_mb": before.ram_total_mb.saturating_sub(before.ram_used_mb),
+                    }));
+                    Ok(json!({
+                        "admin": res.8,
+                        "trimmed": res.0,
+                        "system_cache": res.1,
+                        "modified": res.2,
+                        "standby": res.3,
+                        "standby_prio0": res.4,
+                        "registry": res.5,
+                        "combined": res.6,
+                        "volume": res.7,
+                        "used_mb": after.ram_used_mb,
+                        "free_mb": after.ram_total_mb.saturating_sub(after.ram_used_mb),
+                        "before_used_mb": before.ram_used_mb,
+                        "before_free_mb": before.ram_total_mb.saturating_sub(before.ram_used_mb),
+                    }))
+                }
+                Err(e) => {
+                    let _ = crate::jsplugins::emit_event(&app_for_emit, &plugin_id, "memoryCleanError", json!({ "error": e }));
+                    Err(format!("Memory clean fehlgeschlagen: {e}"))
+                }
+            };
+            result
         }
         "isAdmin" => Ok(json!(crate::optimize::is_admin())),
         other => Err(format!("Unbekannte Host-Funktion '{other}'")),

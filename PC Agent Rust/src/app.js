@@ -633,15 +633,10 @@ function renderSteam() {
     host.innerHTML = '<div class="mut">Kein Download aktiv' + (s.running ? ' · Steam läuft' : '') + '.</div>';
     return;
   }
-  const pct = (s.progress_percent || 0).toFixed(1);
-  const speed = s.speed_bps ? (s.speed_bps / 1048576).toFixed(1) + ' MB/s' : '–';
-  const eta = s.eta_seconds ? Math.round(s.eta_seconds / 60) + ' min' : '–';
-  host.innerHTML =
-    '<div class="row" style="gap:8px;align-items:center">' +
-    '<div style="flex:1;height:8px;background:var(--line);border-radius:4px;overflow:hidden">' +
-    '<div style="width:' + pct + '%;height:100%;background:var(--primary)"></div></div>' +
-    '<span>' + pct + '%</span></div>' +
-    '<div class="mut" style="margin-top:4px">' + speed + ' · Restzeit ' + eta + '</div>';
+  const name = s.app_name || 'Download';
+  const count = Array.isArray(s.downloads) ? s.downloads.length : 0;
+  const title = count > 1 ? count + ' Downloads' : 'Steam lädt ' + name + ' herunter';
+  host.innerHTML = '<div>' + esc(title) + '</div>';
 }
 
 function renderStatusActions() {
@@ -1183,7 +1178,9 @@ function pluginTiles() {
     name: 'Steam',
     stateText: !steam ? 'wird geladen …'
       : (!steam.detected ? 'nicht erkannt'
-        : (steam.downloading ? downloads + (downloads === 1 ? ' Download' : ' Downloads') : 'bereit')),
+        : (steam.downloading
+          ? (downloads > 1 ? downloads + ' Downloads' : 'lädt ' + (steam.app_name || 'Download') + ' herunter')
+          : 'bereit')),
     active: !!(steam && steam.detected && steam.downloading),
   });
 
@@ -1790,22 +1787,8 @@ async function refreshSteamDetail() {
 }
 
 function steamDownloadRow(download) {
-  const percent = typeof download.percent === 'number' ? download.percent : 0;
-  const staged = typeof download.percent_staged === 'number' ? download.percent_staged : null;
-  const speed = (typeof download.speed_bps === 'number' && download.speed_bps > 0)
-    ? rateText(download.speed_bps) : '–';
-  const eta = (typeof download.eta_seconds === 'number' && download.eta_seconds > 0)
-    ? fmtTime(download.eta_seconds) : '–';
   return '<div class="devrow cols">' +
-    '<div class="grow">' + esc(download.name || 'Download') +
-    '<div class="sub">' + num1(percent) + ' % · Tempo ' + esc(speed) +
-    ' · Restzeit ' + esc(eta) + '</div>' +
-    '<div class="meter"><span style="width:' + Math.max(0, Math.min(100, percent)).toFixed(1) +
-    '%"></span></div>' +
-    (staged !== null && staged > 0 && staged < 100
-      ? '<div class="sub">auf der Platte ' + num1(staged) + ' %</div>' : '') +
-    '</div>' +
-    '<span class="chip">' + num1(percent) + ' %</span>' +
+    '<div class="grow">' + esc(download.name || 'Download') + '</div>' +
     '</div>';
 }
 

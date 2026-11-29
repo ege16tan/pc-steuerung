@@ -22,10 +22,10 @@
     {
       "id": "steam-millennium",
       "name": "Steam + Millennium",
-      "description": "Zeigt Steam-Installation, Millennium-Status und laufende Downloads mit Tempo und Restzeit (nur Lesen).",
-      "version": "2",
+      "description": "Zeigt Steam-Installation, Millennium-Status und laufende Downloads (nur Lesen).",
+      "version": "3",
       "url": "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/steam-millennium.json",
-      "sha256": "FF23413FD2D91A6C452F749D989751ED6D9F648DE2D5FA913CC65A6469E73F80"
+      "sha256": "6E0E37E94C234ABBDA25093A70A076A473EA1D5802751DCCE35B5920964AAB20"
     },
     {
       "id": "millennium-live",

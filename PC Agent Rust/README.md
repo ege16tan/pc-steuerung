@@ -79,7 +79,7 @@ eines PCs einen anderen Agenten lesen darf, muss der **andere** Agent die
 Origin freischalten:
 
 ```
-PC_AGENT_CORS=http://192.168.1.10:8000
+PC_AGENT_CORS=http://192.168.x.x:8000
 ```
 
 Komma-getrennt, nur vollstaendige Origins mit Schema; `*` gibt es bewusst
@@ -162,7 +162,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1 -WithTray
 - `PC_AGENT_PORT`            Optionaler Port (Standard 8000), z. B. fuer Tests.
 - `PC_AGENT_DATA`            Optionaler Datenordner (absolut oder relativ zur EXE).
 - `PC_AGENT_CORS`            Komma-getrennte Origins, die die Geräteliste im
-                             Browser lesen darf (z. B. `http://192.168.1.10:8000`).
+                              Browser lesen darf (z. B. `http://192.168.x.x:8000`).
                              Leer = kein CORS (Standard).
 
 ## Hinweise

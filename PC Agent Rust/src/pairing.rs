@@ -35,6 +35,19 @@ pub fn payload_json(host: &str, port: u16, name: &str, mac: Option<&str>) -> Str
     payload.to_string()
 }
 
+/// Ermittelt das erste aktive LAN-Adapter mit IPv4-Adresse (fuer QR/Setup).
+/// Nutzt `Get-NetAdapter` (wie vom Benutzer vorgegeben) statt `Get-NetIPConfiguration`.
+pub fn default_adapter() -> Option<NetworkAdapter> {
+    let script = r#"$items = @(Get-NetAdapter | Where-Object Status -eq "Up" | ForEach-Object { $ips = @(Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue); if ($ips.Count -gt 0) { [pscustomobject]@{ name = $_.InterfaceAlias; ip = $ips[0].IPAddress; mac = $_.MacAddress; is_default = [bool]$true } } }); ConvertTo-Json -InputObject $items -Compress"#;
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output();
+    let Ok(output) = output else { return None; };
+    if !output.status.success() { return None; }
+    let adapters: Vec<NetworkAdapter> = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    adapters.into_iter().next()
+}
+
 /// Ermittelt LAN-Adapter über die integrierte Windows-Netzwerkverwaltung.
 pub fn network_adapters() -> Vec<NetworkAdapter> {
     let script = r#"$items = @(Get-NetIPConfiguration -ErrorAction SilentlyContinue | ForEach-Object { $c = $_; $a = $c.NetAdapter; $ips = @($c.IPv4Address | ForEach-Object { $_.IPAddress } | Where-Object { $_ -and $_ -notlike '127.*' }); if ($a -and $a.Status -eq 'Up' -and $ips.Count -gt 0 -and $a.MacAddress) { [pscustomobject]@{ name = $c.InterfaceAlias; ip = $ips[0]; mac = $a.MacAddress; is_default = [bool]$c.IPv4DefaultGateway } } }); ConvertTo-Json -InputObject $items -Compress"#;

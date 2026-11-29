@@ -45,7 +45,7 @@ Status).
   Simulation nur bewusst einschalten; destruktive Aufrufe (Shutdown) immer mit Countdown testen.
 - `PC_WOL_BROADCAST` (Default `192.168.1.255`) = Broadcast-Ziel für `/wake`.
 - `PC_AGENT_CORS` (Default leer) = Komma-getrennte Origins, die die Geräteliste im
-  Browser lesen dürfen (z. B. `http://192.168.1.10:8000`). Leer = kein CORS; `*`
+  Browser lesen dürfen (z. B. `http://192.168.x.x:8000`). Leer = kein CORS; `*`
   gibt es bewusst nicht.
 - Tray-Steuerung: `scripts\start-tray.bat` (Web-UI öffnen, Agent starten/stoppen).
   Nur eine Tray-Instanz gleichzeitig (Mutex `Local\PCSteuerungTray`).
@@ -56,15 +56,19 @@ Status).
 
 ## Architektur / Wichtige Fakten
 
-- Endpunkte: `GET /status`, `GET /metrics`, `GET /sensors`, `POST /shutdown?delay=`, `POST /abort`, `POST /hibernate`,
-  `POST /power-plan`, `POST /wake?mac=&port=`, `GET /events`, `GET /log?lines=`,
+- Endpunkte: `GET /status`, `GET /metrics`, `GET /sensors`, `POST /clean-memory`,
+  `POST /shutdown?delay=`, `POST /abort`, `POST /hibernate`,
+  `POST /power-plan`, `POST /wake?mac=&port=`, `POST /unlock`, `GET /events`, `GET /log?lines=`,
   `GET /events/stream` (SSE), `GET /users`, `POST /users`, `DELETE /users/{user}`,
   `GET /routines`, `POST /routines`, `DELETE /routines/{id}`, `POST /routines/{id}/run`,
+  `GET /routine-templates`,
   `GET /ping`, `GET /setup-status`, `GET /pairing-info`, `GET /pairing-qr.svg`,
   `POST /setup`, `POST /mode?simulate=`, `GET /` (Web-UI-Gerüst),
   `GET /app.css`, `GET /app.js`,
   `GET /plugins`, `POST /plugins/{id}/start?game=&auto=`, `POST /plugins/{id}/stop`,
   `GET /plugins/{id}/output?lines=`, `GET /plugins/{id}/bundle`,
+  `GET /plugins/{id}/events`, `GET /plugins/{id}/data`,
+  `GET /plugins/{id}/update`, `POST /plugins/{id}/update`,
   `GET /plugins/{id}/settings`, `POST /plugins/{id}/settings`,
   `GET /plugin-catalog`, `POST /plugins/{id}/install`, `DELETE /plugins/{id}`,
   `GET /games`, `POST /games/scan`, `GET /game-config`, `POST /game-config`,
@@ -93,16 +97,16 @@ Status).
   `plugin-catalog/plugins.json` im Repo (URL `CATALOG_URL` in `jsplugins.rs`),
   Download per `curl.exe`. Ausgabe-Ringpuffer 300 Zeilen, Ergebniszeilen mit `>`
   landen zusätzlich im Journal.
-- **Steam + Millennium (18.11.2026, Feinschliff 19.11.2026):** `src/steam.rs` liest
-  read-only die Steam-Installation (Registry `HKCU\Software\Valve\Steam`, Fallback-Pfade),
-  `steamapps\libraryfolders.vdf` und `steamapps\appmanifest_*.acf`
-  (`StateFlags`, `BytesDownloaded`/`BytesToDownload`, `BytesStaged`/`BytesToStage`,
-  Tempo und Restzeit **je Download** aus zwei Messungen; `tasklist`-Prüfung 10 s
-  gecacht). `percent` bleibt der Download-Wert, `percent_staged` steht getrennt im JSON.
+- **Steam + Millennium (18.11.2026, Feinschliff 19.11.2026, Vereinfachung 29.11.2026):**
+  `src/steam.rs` liest read-only die Steam-Installation (Registry
+  `HKCU\Software\Valve\Steam`, Fallback-Pfade), `steamapps\libraryfolders.vdf` und
+  `steamapps\appmanifest_*.acf` (`StateFlags`, `Name`). Die Anzeige ist **minimal**:
+  nur `downloading` + `app_name` bzw. `downloads[].name` – Tempo, Restzeit,
+  Fortschritt und Byte-Werte sind entfernt. `tasklist`-Prüfung 10 s gecacht.
   Millennium wird nur **erkannt** (`<Steam>\millennium` bzw. `<Steam>\plugins\*.json`),
   nichts installiert. Neue Endpunkte `GET /steam`, `GET /downloads`; neue
   Plugin-Freigabe `steam` → `pc.steam()`. Marktplatz-Paket
-  `plugin-catalog/steam-millennium.json` (v2, bewusst nicht eingebaut), Doku
+  `plugin-catalog/steam-millennium.json` (v3, bewusst nicht eingebaut), Doku
   `plugin-catalog/README.md`, Vorlage `scripts/new-plugin.ps1`.
 - **Android-UI (18.11.2026):** Start ist ein Kachel-Raster (`HomeScreen`,
   `LazyVerticalGrid` 2 Spalten), jede Kachel öffnet eine Aktionsseite (eigener
@@ -229,6 +233,15 @@ Status).
   (Broadcast-Adresse in den Einstellungen, Default `255.255.255.255`); der Agent
   bietet zusätzlich `/wake` für Web-UI/Tests (`PC_WOL_BROADCAST`). Im
   Simulationsmodus loggt der Agent nur.
+- **WoL-Flag / Auto-Login (Sonderweg `POST /unlock`):** Dokumentierter Sonderweg
+  für einen automatischen Desktop-Login nach dem Aufwecken per WoL (Methode C).
+  Die App setzt per `POST /unlock` (Body `{"unlock": true, "token": "..."}`,
+  nur `admin`) ein kurzlebiges Flag im Agenten. Startet Windows den Agenten mit
+  `--check-wol-flag`, prüft dieser: ist das Flag frisch (Alter < 300 s), bleibt
+  der Desktop entsperrt und das Flag wird gelöscht; fehlt es oder ist es
+  abgelaufen, wird der PC nach 2 s über `LockWorkStation` gesperrt. So bleibt
+  der Sperrbildschirm der Normalfall und wird nur im bewusst freigegebenen
+  WoL-Fenster übersprungen. Token/Flag liegen nicht im Repo.
 - Plan-/Status-Quelle: `docs/planung.md`.
 - Android-Marktplatz (ab v0.6.0): Basis (An/Aus, Status, Ruhezustand, Energieplan)
   bleibt immer drin; Zusatz-Features sind Module (`Modules.kt`: Datenmodell, Katalog-Parsing,

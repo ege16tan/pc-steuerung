@@ -23,6 +23,9 @@ if (-not (Test-Path -LiteralPath $agentExe)) {
     try { & cargo build --release } finally { Pop-Location }
 }
 if (Test-Path -LiteralPath $agentExe) {
+    $distParent = Split-Path -Parent $dist
+    if (-not (Test-Path -LiteralPath $distParent)) { New-Item -ItemType Directory -Force -Path $distParent | Out-Null }
+    if (-not (Test-Path -LiteralPath $dist)) { New-Item -ItemType Directory -Force -Path $dist | Out-Null }
     Copy-Item -LiteralPath $agentExe -Destination (Join-Path $dist 'pc-agent.exe') -Force
     Write-Host "pc-agent.exe nach dist\ kopiert."
 }

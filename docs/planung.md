@@ -36,7 +36,9 @@
   localhost ohne Login. Alter Token-Schutz über `X-Token` bleibt als Fallback.
 - Datenordner: `%LOCALAPPDATA%\PC Steuerung`.
 - **Firewall:** Port 8000 nur für `LocalSubnet` erlaubt.
-- **Autostart:** Aufgabenplanung, Auslöser "Bei Anmeldung", Start von `pc-agent.exe`.
+- **Autostart:** Aufgabenplanung deaktiviert (`\PC Agent`, `\PC Steuerung Agent`,
+  `\PC Steuerung Tray`); gestartet über das Desktop-Symbol (Watchdog-Checkbox in der
+  Desktop-App).
 - Eingebaute Tools, die aufgerufen werden: `shutdown`, `powercfg`.
 
 ### Android-App
@@ -96,7 +98,8 @@ Kein Ping, da Windows Ping oft blockiert. Stattdessen Verbindungsversuch auf Por
 - [ ] Energiepläne auf dem PC geprüft (`powercfg /list`), falls ein Plan fehlt
 - [ ] Android-App: Ein/Aus, Status, Energieplan, Bestätigungsdialog
 - [ ] Timer serverseitig umgesetzt
-- [ ] Routinen statt Zeitplan (Auslöser + Aktionen, PC bleibt wach/entsperrt)
+- [x] Routinen statt Zeitplan (Auslöser + Aktionen, PC bleibt wach/entsperrt,
+      umgesetzt v0.14.0)
 - [ ] Name und Design der App
 
 ---

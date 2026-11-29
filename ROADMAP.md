@@ -78,12 +78,13 @@
   (Herunterfahren, Ruhezustand, Energieplan); PC muss dafür wach/entsperrt bleiben
 - [x] Routinen erweitern: Ereignis-Auslöser (Spiel beendet, Download fertig, Idle),
       Bedingungen, Aktionsketten, Vorlagen, Verlauf (v0.14.0); eigene Android-Kachel
-      bleibt offen
+      umgesetzt
 - [ ] Plugin-Katalog per GitHub Release befüllen (Pakete liegen unter `plugin-catalog/`)
 - [ ] Web-UI: Plugin-Liste für alle Plugins (statt nur Game-Optimization-Kachel)
 
 - [ ] Finales Design (Restpolitur)
-- [ ] Automatisierte Tests für den Rust-Agenten (HTTP-Endpunkte)
+- [x] Automatisierte Tests für den Rust-Agenten (HTTP-Endpunkte,
+      `tests/http_endpoints.rs` existiert)
 - [ ] CI über GitHub Actions
 - [ ] Screenshots fürs README
 - [ ] Home-Assistant-/Tasker-Integration

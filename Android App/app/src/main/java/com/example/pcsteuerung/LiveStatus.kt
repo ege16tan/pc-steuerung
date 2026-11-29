@@ -28,8 +28,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * Live-Anzeige fuer die Statusleiste / Samsung "Now Bar".
@@ -241,7 +239,7 @@ class LiveStatusService : Service() {
         // Nur fragen, wenn der Agent ueberhaupt antwortet. 404 = Route fehlt
         // (aeltere Agent-Version) -> Steam-Zustand ehrlich ueberspringen.
         val downloads = if (reachable) readDownloads(active, auth) else emptyList()
-        val running = if (liveDownloads) downloads.filter { !it.isFinished } else emptyList()
+        val running = if (liveDownloads) downloads else emptyList()
 
         val remaining = status?.pendingRemaining ?: 0
         val total = status?.pendingTotal ?: 0
@@ -743,64 +741,25 @@ class LiveStatusService : Service() {
 
     private fun notificationDownload(running: List<LiveDownload>): Notification {
         val single = running.singleOrNull()
-        val title: String
-        val percent: Double
-        val downloaded: Long
-        val total: Long
-
-        if (single != null) {
-            percent = single.percent.coerceIn(0.0, 100.0)
-            downloaded = single.downloaded
-            total = single.total
-            title = if (single.name.isBlank()) {
+        val title: String = if (single != null) {
+            if (single.name.isBlank()) {
                 getString(R.string.live_title_download_plain)
             } else {
                 getString(R.string.live_title_download_one, single.name)
             }
         } else {
-            percent = overallPercent(running)
-            downloaded = running.sumOf { it.downloaded }
-            total = running.sumOf { it.total }
-            title = resources.getQuantityString(
+            resources.getQuantityString(
                 R.plurals.live_title_download_many,
                 running.size,
                 running.size,
             )
         }
-
-        // Tempo/Restzeit: bei einem Download direkt, bei mehreren als Summe.
-        val speedBps = if (single != null) single.speedBps else running.sumOf { it.speedBps }
-        val etaSeconds = if (single != null) {
-            single.etaSeconds
-        } else {
-            overallEta(running, speedBps)
-        }
-
-        val percentText = String.format(Locale.US, "%.1f %%", percent)
-        val parts = ArrayList<String>(4)
-        parts.add(percentText)
-        if (speedBps > 0L) {
-            parts.add(speedText(speedBps))
-            if (etaSeconds > 0L) parts.add(etaText(etaSeconds))
-        } else if (total > 0L) {
-            parts.add(sizesText(downloaded, total))
-        }
-        val text = parts.joinToString(" \u00b7 ")
-
-        val permille = (percent * 10.0).roundToInt().coerceIn(0, 1000)
-        val known = total > 0L || percent > 0.0
         return buildNotification(
             LiveCard(
                 title = title,
-                text = text,
-                permille = if (known) permille else null,
-                // Chip nur mit echtem Wert - "0 %" waere bei unbekanntem
-                // Fortschritt eine Falschangabe.
-                shortCritical = if (known) {
-                    getString(R.string.live_short_percent, percent.roundToInt())
-                } else {
-                    null
-                },
+                text = "",
+                // Reine Statuskarte ohne Fortschrittsbalken: es gibt nur den Namen.
+                progress = false,
             )
         )
     }
@@ -808,55 +767,6 @@ class LiveStatusService : Service() {
     // -----------------------------------------------------------------------
     // Kleine Helfer
     // -----------------------------------------------------------------------
-
-    /** "12.3 / 29.0 MB" (bzw. GB ab 1 GiB). */
-    private fun sizesText(downloaded: Long, total: Long): String {
-        val useGib = total >= 1_073_741_824L
-        val scale = if (useGib) 1024.0 * 1024.0 * 1024.0 else 1024.0 * 1024.0
-        val unit = if (useGib) "GB" else "MB"
-        val done = String.format(Locale.US, "%.1f", downloaded.coerceAtLeast(0L) / scale)
-        val all = String.format(Locale.US, "%.1f", total / scale)
-        return getString(R.string.live_sizes, done, all, unit)
-    }
-
-    private fun overallPercent(downloads: List<LiveDownload>): Double {
-        if (downloads.isEmpty()) return 0.0
-        val done = downloads.sumOf { it.downloaded }
-        val total = downloads.sumOf { it.total }
-        if (total > 0L) return (done.toDouble() / total.toDouble() * 100.0).coerceIn(0.0, 100.0)
-        val average = downloads.map { it.percent.coerceIn(0.0, 100.0) }.average()
-        return if (average.isNaN()) 0.0 else average
-    }
-
-    /** "4.2 MB/s" (KB/s und GB/s mit passender Einheit, dezimal wie Steam). */
-    private fun speedText(bps: Long): String = when {
-        bps >= 1_000_000_000L -> String.format(Locale.US, "%.1f GB/s", bps / 1_000_000_000.0)
-        bps >= 1_000_000L -> String.format(Locale.US, "%.1f MB/s", bps / 1_000_000.0)
-        bps >= 1_000L -> String.format(Locale.US, "%.0f KB/s", bps / 1_000.0)
-        else -> "$bps B/s"
-    }
-
-    /** "noch 12 Min." / "noch 40 s" / "noch 1 Std. 5 Min." */
-    private fun etaText(seconds: Long): String {
-        val value = seconds.coerceAtLeast(0L)
-        return when {
-            value < 60L -> getString(R.string.live_eta_seconds, value.toInt())
-            value < 3600L -> getString(R.string.live_eta_minutes, (value / 60L).toInt())
-            else -> getString(
-                R.string.live_eta_hours,
-                (value / 3600L).toInt(),
-                ((value % 3600L) / 60L).toInt(),
-            )
-        }
-    }
-
-    /** Restzeit fuer mehrere Downloads: Restbytes geteilt durch Summe der Tempi. */
-    private fun overallEta(downloads: List<LiveDownload>, speedBps: Long): Long {
-        if (speedBps <= 0L) return 0L
-        val remaining = downloads.sumOf { (it.total - it.downloaded).coerceAtLeast(0L) }
-        if (remaining <= 0L) return 0L
-        return remaining / speedBps
-    }
 
     private fun readProfile(intent: Intent, context: Context): Profile? {
         val profileId = intent.getStringExtra(EXTRA_PROFILE_ID)?.trim().orEmpty()
@@ -988,17 +898,7 @@ fun liveShutdownPath(delaySeconds: Int): String =
 /** Ein laufender Download aus `GET /steam` bzw. `GET /downloads`. */
 data class LiveDownload(
     val name: String = "",
-    val percent: Double = 0.0,
-    val downloaded: Long = 0L,
-    val total: Long = 0L,
-    /** Tempo aus zwei Messungen des Agenten (0 = noch unbekannt). */
-    val speedBps: Long = 0L,
-    /** Restzeit in Sekunden laut Agent (0 = unbekannt/fertig). */
-    val etaSeconds: Long = 0L,
-) {
-    val isFinished: Boolean
-        get() = (total > 0L && downloaded >= total) || percent >= 100.0
-}
+)
 
 /** Was `GET /status` fuer die Live-Karte hergibt. */
 data class LiveStatusSnapshot(
@@ -1041,20 +941,9 @@ fun parseLiveDownloads(body: String): List<LiveDownload>? {
             if (list.isNotEmpty()) {
                 list
             } else {
-                // Einzeldownload: /steam liefert die Werte auch auf oberster Ebene.
-                val total = json.optLong("bytes_total", 0L)
-                val percent = json.optDouble("progress_percent", 0.0)
-                if (json.optBoolean("downloading", false) && (total > 0L || percent > 0.0)) {
-                    listOf(
-                        LiveDownload(
-                            name = json.optString("app_name").trim(),
-                            percent = percent,
-                            downloaded = json.optLong("bytes_downloaded", 0L),
-                            total = total,
-                            speedBps = json.optLong("speed_bps", 0L),
-                            etaSeconds = json.optLong("eta_seconds", 0L),
-                        )
-                    )
+                // Einzeldownload: /steam liefert den Namen auch auf oberster Ebene.
+                if (json.optBoolean("downloading", false)) {
+                    listOf(LiveDownload(name = json.optString("app_name").trim()))
                 } else {
                     emptyList()
                 }
@@ -1069,16 +958,7 @@ private fun liveDownloadsFrom(array: JSONArray?): List<LiveDownload> {
     for (index in 0 until array.length()) {
         val item = array.optJSONObject(index) ?: continue
         val name = item.optString("name").trim().ifBlank { item.optString("app_name").trim() }
-        out.add(
-            LiveDownload(
-                name = name,
-                percent = item.optDouble("percent", 0.0),
-                downloaded = item.optLong("bytes_downloaded", 0L),
-                total = item.optLong("bytes_total", 0L),
-                speedBps = item.optLong("speed_bps", 0L),
-                etaSeconds = item.optLong("eta_seconds", 0L),
-            )
-        )
+        out.add(LiveDownload(name = name))
     }
     return out
 }

@@ -199,8 +199,8 @@ private fun JSONObject.routineConditions(): RoutineConditions {
         plugin = json.routineText("plugin"),
         powerPlan = json.routineText("power_plan"),
         pluginEvent = json.routineText("plugin_event"),
-        dataKey = json.routineText("data_key"),
-        dataValue = json.routineText("data_value"),
+        dataKey = json.routineText("plugin_data_key"),
+        dataValue = json.routineText("plugin_data_value"),
     )
 }
 
@@ -321,8 +321,8 @@ fun routineJson(routine: RoutineInfo): String {
                 .put("plugin", routine.trigger.conditions.plugin)
                 .put("power_plan", routine.trigger.conditions.powerPlan)
                 .put("plugin_event", routine.trigger.conditions.pluginEvent)
-                .put("data_key", routine.trigger.conditions.dataKey)
-                .put("data_value", routine.trigger.conditions.dataValue)
+                .put("plugin_data_key", routine.trigger.conditions.dataKey)
+                .put("plugin_data_value", routine.trigger.conditions.dataValue)
         )
     val actions = JSONArray()
     routine.actions.forEach { action ->

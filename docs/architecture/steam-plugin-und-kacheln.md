@@ -42,28 +42,18 @@ GET /downloads                  -> Downloads-Liste (read-only, MVP)
   "millennium": false,
   "running": true,
   "downloading": true,
-  "progress_percent": 42.5,
-  "bytes_downloaded": 12345678,
-  "bytes_total": 29000000,
-  "speed_bps": 4200000,
-  "eta_seconds": 300,
   "app_id": "730",
   "app_name": "Counter-Strike 2",
   "downloads": [
-    { "app_id": "730", "name": "Counter-Strike 2", "percent": 42.5,
-      "percent_staged": 55.0,
-      "bytes_downloaded": 12345678, "bytes_total": 29000000,
-      "bytes_staged": 15950000, "bytes_to_stage": 29000000,
-      "speed_bps": 4200000, "eta_seconds": 300 }
+    { "app_id": "730", "name": "Counter-Strike 2" }
   ]
 }
 ```
 
-`percent` = `BytesDownloaded / BytesToDownload` (Download-Wert), `percent_staged`
-= `BytesStaged / BytesToStage` (Platte). Beide weichen bei Updates bewusst ab;
-`speed_bps`/`eta_seconds` sind beim ersten Aufruf 0 (zwei Messungen noetig).
-Die Kopfzeile (`app_*`, `progress_percent`, `speed_bps`, `eta_seconds`) beschreibt
-den **am weitesten fortgeschrittenen** Download.
+Die Anzeige ist bewusst minimal: nur **ob** geladen wird (`downloading`) und
+**welches** Spiel (`app_name` bzw. `downloads[].name`). Tempo, Restzeit,
+Fortschritt und Byte-Werte entfallen (siehe Abschnitt 10). Die Kopfzeile
+(`app_*`) beschreibt den ersten Download der Liste.
 
 Neue Plugin-Freigabe: `steam` → `pc.steam()`. Neue Datei
 `PC Agent Rust/src/steam.rs`, Route in `routes.rs`, Host-Funktion in
@@ -200,3 +190,19 @@ GET /steam -> detected:true, steam_path:"c:\\steam", millennium:true,
 - [x] Marktplatz-Paket (`plugin-catalog/steam-millennium.json`, Version 2) und
       `plugins.json` aktualisiert; Verhalten mit `node` gegen einen `pc`-Stub
       geprueft.
+
+## 10. Vereinfachung 29.11.2026 (nur Name + „laedt")
+
+Der Steam-Downloader zeigt nur noch, **ob** geladen wird und **welches** Spiel.
+Entfernt wurden Tempo, Restzeit, Fortschritt und Byte-/Staging-Werte aus Agent,
+Web-UI, Android und dem Plugin `steam-millennium` (Version 3).
+
+- [x] Agent `src/steam.rs`: `SteamDownload` nur `app_id`+`name`, `SteamStatus`
+      ohne `progress_percent`/`bytes_*`/`speed_bps`/`eta_seconds`; Speed-Maschinerie
+      (`with_speed`, `SPEED`-Cache, Priming) entfernt.
+- [x] `GET /downloads` liefert nur `app_id`/`name` + Kopfzeile `app_name`/`downloading`.
+- [x] Web-UI: `renderSteam`/`steamDownloadRow` zeigen nur den Namen bzw. die Anzahl.
+- [x] Android: `LiveDownload`/`SteamDownload` nur `name`; Live-Karte und Kachel
+      zeigen „PC laedt <Name>" / „<Name> wird geladen".
+- [x] Plugin `steam-millennium` v3: Statuszeile nur mit Name/Anzahl.
+- [x] Steuerungs-/Millennium-/Launch-Endpunkte bleiben unveraendert.

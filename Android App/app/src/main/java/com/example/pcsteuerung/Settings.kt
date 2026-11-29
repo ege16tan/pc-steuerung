@@ -81,7 +81,7 @@ fun searchSettings(
  * Bereiche mit eigenem "Zuruecksetzen". Welche Felder dazugehoeren, steht in
  * [settingsAreaFields]; alles andere bleibt beim Reset unberuehrt.
  */
-enum class SettingsArea { APPEARANCE, CONTROL, HISTORY, PLUGINS, LIVE_CARD }
+enum class SettingsArea { APPEARANCE, CONTROL, HISTORY, PLUGINS, LIVE_CARD, UPDATES }
 
 /** Felder eines Bereichs (Schluessel wie im Export, `settingsToJson`). */
 fun settingsAreaFields(area: SettingsArea): List<String> = when (area) {
@@ -90,6 +90,7 @@ fun settingsAreaFields(area: SettingsArea): List<String> = when (area) {
     SettingsArea.HISTORY -> listOf("history_lines")
     SettingsArea.PLUGINS -> listOf("plugin_auto_close")
     SettingsArea.LIVE_CARD -> listOf("live_downloads", "live_countdown", "live_warnings", "live_starting")
+    SettingsArea.UPDATES -> listOf("update_install_method")
 }
 
 /**
@@ -116,6 +117,7 @@ fun resetSettingsArea(current: AppSettings, area: SettingsArea): AppSettings {
             liveWarnings = defaults.liveWarnings,
             liveStarting = defaults.liveStarting,
         )
+        SettingsArea.UPDATES -> current.copy(updateInstallMethod = defaults.updateInstallMethod)
     }
 }
 

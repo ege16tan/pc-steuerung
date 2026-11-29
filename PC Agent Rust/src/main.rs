@@ -44,6 +44,9 @@ use routes::SharedApp;
 fn main() {
     let check_wol_flag = std::env::args().any(|arg| arg == "--check-wol-flag");
     let token = std::env::var("PC_AGENT_TOKEN").unwrap_or_default();
+    // Binary-Default ist Simulation = true (nur Loggen, keine echte Aktion).
+    // Der Desktop-Manager startet den Agenten bewusst mit PC_AGENT_SIMULATE=0
+    // und überschreibt diesen Default -> echter Betrieb.
     let simulate = std::env::var("PC_AGENT_SIMULATE")
         .map(|value| value != "0")
         .unwrap_or(true);

@@ -281,19 +281,10 @@ private fun statusColor(status: PcStatus): Color = when (status) {
 data class SteamDownload(
     val appId: String = "",
     val name: String = "",
-    val percent: Double = 0.0,
-    val downloaded: Long = 0L,
-    val total: Long = 0L,
-    /** Tempo laut Agent (0 = noch unbekannt, der Agent braucht zwei Messungen). */
-    val speedBps: Long = 0L,
-    /** Restzeit in Sekunden laut Agent (0 = unbekannt/fertig). */
-    val etaSeconds: Long = 0L,
-    /** Fortschritt auf der Platte (`BytesStaged`), 0 ohne Staging-Angaben. */
-    val percentStaged: Double = 0.0,
 )
 
 /**
- * Antwort von `GET /steam` (Vertrag: docs/steam-plugin-und-kacheln.md).
+ * Antwort von `GET /steam` (Vertrag: docs/architecture/steam-plugin-und-kacheln.md).
  * Alles optional, damit auch ein halbfertiger Agent die App nicht stoert.
  */
 data class SteamStatus(
@@ -301,9 +292,6 @@ data class SteamStatus(
     val millennium: Boolean = false,
     val running: Boolean = false,
     val downloading: Boolean = false,
-    val progressPercent: Double = 0.0,
-    val speedBps: Long = 0L,
-    val etaSeconds: Long = 0L,
     val appName: String = "",
     val downloads: List<SteamDownload> = emptyList(),
 )
@@ -324,12 +312,6 @@ private fun parseDownloadArray(array: JSONArray?): List<SteamDownload> {
             SteamDownload(
                 appId = item.optString("app_id"),
                 name = name,
-                percent = item.optDouble("percent", 0.0),
-                downloaded = item.optLong("bytes_downloaded", 0L),
-                total = item.optLong("bytes_total", 0L),
-                speedBps = item.optLong("speed_bps", 0L),
-                etaSeconds = item.optLong("eta_seconds", 0L),
-                percentStaged = item.optDouble("percent_staged", 0.0),
             )
         )
     }
@@ -347,12 +329,6 @@ fun parseSteam(body: String): SteamStatus? {
             millennium = json.optBoolean("millennium", false),
             running = json.optBoolean("running", false),
             downloading = json.optBoolean("downloading", downloads.isNotEmpty()),
-            progressPercent = json.optDouble(
-                "progress_percent",
-                downloads.firstOrNull()?.percent ?: 0.0
-            ),
-            speedBps = json.optLong("speed_bps", 0L),
-            etaSeconds = json.optLong("eta_seconds", downloads.firstOrNull()?.etaSeconds ?: 0L),
             appName = json.optText("app_name").ifBlank { downloads.firstOrNull()?.name.orEmpty() },
             downloads = downloads,
         )
@@ -376,19 +352,6 @@ fun parseDownloads(body: String): List<SteamDownload> {
 
 // Ereignis-Modell (`AgentEvent`), Parser (`parseEvents`), Filter, Suche,
 // Zeitgruppen und Export-Text liegen in `History.kt` (Phase F).
-
-/** Prozentwert ohne Nachkommastellen ("43"). */
-private fun fmtPercent(value: Double): String =
-    String.format(Locale.GERMANY, "%.0f", value.coerceIn(0.0, 100.0))
-
-/** Grobe Groesse in B/KB/MB/GB fuer Download-Zeilen. */
-private fun fmtBytes(bytes: Long): String = when {
-    bytes <= 0L -> "0 MB"
-    bytes >= 1_000_000_000L -> String.format(Locale.GERMANY, "%.1f GB", bytes / 1_000_000_000.0)
-    bytes >= 1_000_000L -> String.format(Locale.GERMANY, "%.0f MB", bytes / 1_000_000.0)
-    bytes >= 1_000L -> String.format(Locale.GERMANY, "%.0f KB", bytes / 1_000.0)
-    else -> "$bytes B"
-}
 
 /**
  * Animiert einen Theme-Wechsel: jede Farbe des Zielschemas blendet einzeln ueber
@@ -1773,9 +1736,6 @@ fun MainApp(
                             millennium = false,
                             running = list.isNotEmpty(),
                             downloading = list.isNotEmpty(),
-                            progressPercent = list.firstOrNull()?.percent ?: 0.0,
-                            speedBps = list.firstOrNull()?.speedBps ?: 0L,
-                            etaSeconds = list.firstOrNull()?.etaSeconds ?: 0L,
                             appName = list.firstOrNull()?.name.orEmpty(),
                             downloads = list,
                         )
@@ -2295,10 +2255,12 @@ fun MainApp(
                         moduleCount = catalogModules.size,
                         routines = routines,
                         events = events,
+                        warnings = warnings,
                         steam = steam,
                         steamLoading = steamLoading,
                         sensors = sensors,
                         games = games,
+                        tileColumns = settings.tileColumns,
                         onRefresh = {
                             refreshing = true
                             refresh++
@@ -5287,6 +5249,12 @@ private fun SettingsOverview(
         SettingsArea.PLUGINS to SettingsSearchSection(
             title = pluginsSection,
             entries = listOf(
+                searchEntry(
+                    "plugins",
+                    "Plugins",
+                    "Plugin-Verwaltung",
+                    pluginsSection,
+                ),
             ),
         ),
         SettingsArea.HISTORY to SettingsSearchSection(
@@ -5303,6 +5271,9 @@ private fun SettingsOverview(
         null to SettingsSearchSection(
             title = dataSection,
             entries = listOf(
+                searchEntry("data_export", "Export", "Einstellungen exportieren", dataSection),
+                searchEntry("data_import", "Import", "Einstellungen importieren", dataSection),
+                searchEntry("data_reset", "Zuruecksetzen", "Alle Einstellungen zuruecksetzen", dataSection),
             ),
         ),
         null to SettingsSearchSection(
@@ -5440,6 +5411,19 @@ private fun SettingsOverview(
 
                         "about" -> SettingsOverviewRow(
                             icon = Icons.Default.Info,
+                            title = item.title,
+                            subtitle = item.subtitle,
+                            onClick = { onOpenPage(SettingsDestination.ABOUT) },
+                        )
+
+                        "updates" -> AppUpdaterPanel(
+                            versionName = versionName,
+                            settings = settings,
+                            onSettingsChange = onSettingsChange,
+                        )
+
+                        "plugins" -> SettingsOverviewRow(
+                            icon = Icons.Default.Build,
                             title = item.title,
                             subtitle = item.subtitle,
                             onClick = { onOpenPage(SettingsDestination.ABOUT) },
@@ -5617,6 +5601,7 @@ private fun settingsAreaLabel(area: SettingsArea): String = when (area) {
     SettingsArea.HISTORY -> stringResource(R.string.settings_area_history)
     SettingsArea.PLUGINS -> stringResource(R.string.settings_area_plugins)
     SettingsArea.LIVE_CARD -> stringResource(R.string.settings_area_live_card)
+    SettingsArea.UPDATES -> "Updates"
 }
 
 @Composable
@@ -5882,10 +5867,12 @@ private fun HomeScreen(
     moduleCount: Int,
     routines: List<RoutineInfo>,
     events: List<AgentEvent>,
+    warnings: WarningsStatus?,
     steam: SteamStatus?,
     steamLoading: Boolean,
     sensors: SensorsStatus?,
     games: List<GameEntry>,
+    tileColumns: Int,
     onRefresh: () -> Unit,
     onOpen: (Route) -> Unit,
 ) {
@@ -5904,19 +5891,8 @@ private fun HomeScreen(
     val steamStatus = when {
         steam == null && steamLoading -> stringResource(R.string.tile_steam_checking)
         steam == null -> stringResource(R.string.tile_steam_unavailable)
-        steam.downloading && steam.appName.isNotBlank() -> {
-            val percent = "${fmtPercent(steam.progressPercent)} %"
-            if (steam.speedBps > 0L) {
-                stringResource(
-                    R.string.steam_progress_speed,
-                    percent,
-                    steam.appName,
-                    "${fmtBytes(steam.speedBps)}/s",
-                )
-            } else {
-                stringResource(R.string.steam_progress, percent, steam.appName)
-            }
-        }
+        steam.downloading && steam.appName.isNotBlank() ->
+            stringResource(R.string.tile_steam_downloading, steam.appName)
         steam.downloading -> stringResource(R.string.tile_steam_download_count, steam.downloads.size)
         !steam.detected -> stringResource(R.string.tile_steam_not_detected)
         else -> stringResource(R.string.tile_steam_no_downloads)
@@ -6001,6 +5977,17 @@ private fun HomeScreen(
             icon = Icons.Default.Build,
         ),
         HomeTileSpec(
+            route = Route.Warnings,
+            title = stringResource(R.string.page_warnings_title),
+            status = when {
+                warnings == null -> stringResource(R.string.warnings_unavailable)
+                warnings?.isEmpty == true -> stringResource(R.string.warnings_no_rules)
+                warnings?.active?.isNotEmpty() == true -> stringResource(R.string.warnings_active_count, warnings?.active?.size ?: 0)
+                else -> stringResource(R.string.warnings_ok)
+            },
+            icon = Icons.Default.Warning,
+        ),
+        HomeTileSpec(
             route = Route.Market,
             title = stringResource(R.string.tile_market),
             status = marketStatus,
@@ -6026,7 +6013,7 @@ private fun HomeScreen(
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(tileColumns.coerceIn(2, 3)),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -6885,21 +6872,6 @@ private fun SteamDetails(steam: SteamStatus) {
         }
     }
 
-    if (steam.speedBps > 0L || steam.etaSeconds > 0L) {
-        val parts = ArrayList<String>(2)
-        if (steam.speedBps > 0L) {
-            parts.add(stringResource(R.string.steam_speed, fmtBytes(steam.speedBps)))
-        }
-        if (steam.etaSeconds > 0L) {
-            parts.add(etaLabel(steam.etaSeconds))
-        }
-        Text(
-            text = parts.joinToString(" · "),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-
     Text(
         text = stringResource(R.string.steam_downloads_title),
         fontSize = 11.sp,
@@ -6921,73 +6893,20 @@ private fun SteamDetails(steam: SteamStatus) {
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = download.name,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "${fmtPercent(download.percent)} %",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { (download.percent / 100.0).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val details = ArrayList<String>(4)
-                details.add(
-                    stringResource(
-                        R.string.steam_of,
-                        fmtBytes(download.downloaded),
-                        fmtBytes(download.total),
-                    )
-                )
-                if (download.speedBps > 0L) {
-                    details.add("${fmtBytes(download.speedBps)}/s")
-                }
-                if (download.etaSeconds > 0L) {
-                    details.add(etaLabel(download.etaSeconds))
-                }
-                // Updates: der Plattenstand weicht vom Download ab (Steam staged
-                // in Bloecken) - nur zeigen, wenn der Unterschied sichtbar ist.
-                if (download.percentStaged > 0.0 &&
-                    kotlin.math.abs(download.percentStaged - download.percent) >= 1.0
-                ) {
-                    details.add(stringResource(R.string.steam_staged, fmtPercent(download.percentStaged)))
-                }
                 Text(
-                    text = details.joinToString(" · "),
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.outline,
+                    text = download.name,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
-    }
-}
-
-/** "noch 12 Min." fuer Download-Restzeiten (0 = unbekannt). */
-@Composable
-private fun etaLabel(seconds: Long): String {
-    val value = seconds.coerceAtLeast(0L)
-    return when {
-        value < 60L -> stringResource(R.string.steam_eta_seconds, value.toInt())
-        value < 3600L -> stringResource(R.string.steam_eta_minutes, (value / 60L).toInt())
-        else -> stringResource(
-            R.string.steam_eta_hours,
-            (value / 3600L).toInt(),
-            ((value % 3600L) / 60L).toInt(),
-        )
     }
 }
 
