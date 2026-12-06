@@ -208,7 +208,8 @@ pub struct App {
     pub device_settings: Mutex<DeviceSettings>,
     /// Ordner der laufenden EXE (dort liegen Plugins und das Manifest-Verzeichnis).
     pub exe_dir: PathBuf,
-    /// Zentraler Datenordner (`%LOCALAPPDATA%\PC Steuerung`).
+    /// Zentraler Datenordner (Windows: `%LOCALAPPDATA%\PC Steuerung`,
+    /// Linux: `~/.local/share/pc-steuerung`).
     pub data_dir: PathBuf,
     /// Laufende Plugins und deren Ausgabe (siehe `plugins`).
     pub plugins: Mutex<crate::plugins::PluginState>,

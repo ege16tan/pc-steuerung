@@ -112,8 +112,13 @@ fn read_impl(state: &mut MetricsState) -> Metrics {
 }
 
 #[cfg(not(windows))]
-fn read_impl(_state: &mut MetricsState) -> Metrics {
-    Metrics::default()
+fn read_impl(state: &mut MetricsState) -> Metrics {
+    // Linux-Messwerte (proc/stat, proc/meminfo) folgen in Meilenstein M3.
+    // Die Prozessorkerne kennt die Standardbibliothek aber schon jetzt.
+    Metrics {
+        cpu_cores: state.cpu_cores,
+        ..Default::default()
+    }
 }
 
 #[cfg(windows)]

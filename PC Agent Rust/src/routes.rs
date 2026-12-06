@@ -97,7 +97,7 @@ fn snapshot(app: &App) -> Snapshot {
 fn device_name(app: &App) -> String {
     let settings = app.device_settings.lock().unwrap_or_else(|e| e.into_inner());
     if settings.name.trim().is_empty() {
-        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".to_string())
+        crate::platform::hostname()
     } else {
         settings.name.clone()
     }
@@ -345,7 +345,7 @@ pub async fn pairing_info(State(app): State<SharedApp>) -> Response {
     };
     let settings = app.device_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let name = if settings.name.trim().is_empty() {
-        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".to_string())
+        crate::platform::hostname()
     } else { settings.name.clone() };
     let mac = if settings.wol_enabled { Some(settings.mac.as_str()) } else { None };
     let payload = payload_json(&host, app.port, &name, mac);
@@ -371,7 +371,7 @@ pub async fn pairing_qr(State(app): State<SharedApp>) -> Response {
     };
     let settings = app.device_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let name = if settings.name.trim().is_empty() {
-        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".to_string())
+        crate::platform::hostname()
     } else { settings.name.clone() };
     let mac = if settings.wol_enabled { Some(settings.mac.as_str()) } else { None };
     let payload = payload_json(&host, app.port, &name, mac);
@@ -582,7 +582,7 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
         .await
         .unwrap_or_else(|_| "unbekannt".to_string())
     };
-    let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "?".to_string());
+    let host = crate::platform::hostname();
     let name = device_name(app);
     let wol = configured_mac(app).is_some();
     json!({

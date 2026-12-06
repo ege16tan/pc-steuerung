@@ -28,8 +28,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-/// Dateiname der Agent-EXE.
+/// Dateiname der Agent-EXE (Windows: `.exe`, Linux ohne Endung).
+#[cfg(windows)]
 const EXE_NAME: &str = "pc-agent.exe";
+#[cfg(not(windows))]
+const EXE_NAME: &str = "pc-agent";
 /// Portbereich der Testinstanzen (bewusst weg von 8000).
 const PORT_FIRST: u16 = 18300;
 const PORT_LAST: u16 = 18400;

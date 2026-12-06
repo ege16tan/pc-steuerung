@@ -594,6 +594,26 @@ fn query_nvidia_smi() -> Gpu {
         .unwrap_or_else(|| Gpu::unavailable("nvidia-smi lieferte keine verwertbare Ausgabe"))
 }
 
+// ---------------- Linux: noch nicht unterstuetzt ----------------
+
+/// Linux-Messwerte kommen erst mit Meilenstein M3 (proc/sysfs). Bis dahin
+/// melden die Bloecke das ehrlich als "nicht unterstuetzt", statt Nullwerte
+/// als echte Messung auszugeben.
+#[cfg(not(windows))]
+fn network_now(_state: &Mutex<SensorsState>) -> Network {
+    Network::unavailable("Netzwerkmessung unter Linux noch nicht unterstuetzt (M3)")
+}
+
+#[cfg(not(windows))]
+fn read_disks() -> Vec<Disk> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+fn gpu_cached(_state: &Mutex<SensorsState>) -> Gpu {
+    Gpu::unavailable("GPU-Messung unter Linux noch nicht unterstuetzt (M3)")
+}
+
 // ---------------- Win32 ----------------
 
 #[cfg(windows)]

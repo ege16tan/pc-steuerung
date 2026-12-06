@@ -28,6 +28,7 @@ mod metrics;
 mod optimize;
 mod page;
 mod pairing;
+mod platform;
 mod plugins;
 mod routines;
 mod routes;
@@ -59,7 +60,8 @@ fn main() {
         .unwrap_or(8000);
 
     // Zugangsdaten, Token, Geraeteeinstellungen und Log liegen zentral unter
-    // %LOCALAPPDATA%\PC Steuerung. `PC_AGENT_DATA` erlaubt einen eigenen Ordner.
+    // %LOCALAPPDATA%\PC Steuerung (Windows) bzw. ~/.local/share/pc-steuerung
+    // (Linux). `PC_AGENT_DATA` erlaubt einen eigenen Ordner.
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(PathBuf::from))
@@ -111,7 +113,8 @@ fn main() {
     runtime.block_on(run_server(shared, simulate, port));
 }
 
-/// Zentraler Datenordner: `%LOCALAPPDATA%\PC Steuerung`.
+/// Zentraler Datenordner: `%LOCALAPPDATA%\PC Steuerung` (Windows) bzw.
+/// `~/.local/share/pc-steuerung` (Linux).
 /// `PC_AGENT_DATA` (absolut oder relativ zur EXE) hat Vorrang.
 fn app_data_dir(exe_dir: &Path) -> PathBuf {
     if let Some(custom) = std::env::var_os("PC_AGENT_DATA") {
@@ -122,10 +125,7 @@ fn app_data_dir(exe_dir: &Path) -> PathBuf {
             exe_dir.join(path)
         };
     }
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .map(|local| local.join("PC Steuerung"))
-        .unwrap_or_else(|| exe_dir.to_path_buf())
+    crate::platform::default_data_dir(exe_dir)
 }
 
 /// Uebernimmt Daten aus alten Ablageorten (`PC App/`, neben der EXE) einmalig.
