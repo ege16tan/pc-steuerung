@@ -123,6 +123,7 @@ mod tests {
         let app = App::new(String::new(), true, &dir, 8000);
         let mut inner = InnerApp {
             simulate: true,
+            webui_enabled: true,
             sim_plan: None,
             pending_at: None,
             pending_seconds: 0,

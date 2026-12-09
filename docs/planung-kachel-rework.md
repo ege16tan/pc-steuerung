@@ -3,7 +3,7 @@
 Stand: 22.11.2026 · Quelle: Auftrag des Nutzers (Startseite, Systemwerte, Plugins als
 Kachelraster, Warnungen, Dauerpruefung, Routinen, Verlauf, Einstellungen).
 
-Diese Datei ist die **verbindliche Checkliste**. Abgehakt wird erst, wenn es
+Diese Datei ist die abgeschlossene technische Checkliste und dient als Historie. Urspruenglich galt: erst abhaken, wenn es
 nachweisbar laeuft: `cargo test`, `gradlew.bat assembleDebug` und ein Live-Test gegen
 den lokalen Agenten (`http://127.0.0.1:8000/`).
 
@@ -54,7 +54,7 @@ Regeln: `available: false` immer mit `reason`; fehlende Einzelwerte als `null`
 
 - [x] **B1** Plugin-Seite: Kacheln mit Status (aktiv/bereit/fehlt); Tippen oeffnet eine
       Detailseite (keine Knopf-Liste).
-- [x] **B2** Steam-Detail: „aktiv“/„an“, laufende Downloads mit Name, Prozent, Tempo,
+- [x] **B2 (historisch)** Steam-Detail: „aktiv“/„an“, laufende Downloads mit Name, Prozent, Tempo,
       Restzeit; ohne Downloads „Keine Downloads“ (Quelle `GET /steam`).
 - [x] **B3** Game-Optimization-Detail: Scan (Steam/Epic/GOG/eigene Ordner), manuell
       hinzufuegen (EXE/Pfad), Eintraege loeschen oder ausblenden (ausgeblendete bleiben
@@ -176,3 +176,6 @@ Messwerte: `cpu_percent`, `ram_percent`, `gpu_percent`, `disk_free_percent`
 - [x] **G2** Zuruecksetzen je Bereich.
 - [x] **G3** Export/Import als JSON, ohne Passwoerter und Tokens.
 - [x] **G4** Plugin-Einstellungen aus dem Manifest-Schema (Text, Zahl, Schalter, Auswahl).
+
+
+**Aktueller Hinweis:** Die Steam-Prozent-, Tempo- und Restzeitanzeige wurde am 29.11.2026 bewusst entfernt. Das aktuelle Verhalten ist in docs/architecture/steam-plugin-und-kacheln.md dokumentiert.

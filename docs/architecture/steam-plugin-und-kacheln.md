@@ -1,9 +1,13 @@
+      zeigen „PC laedt <Name>“ / „<Name> wird geladen“.
+      zeigen „PC laedt <Name>" / „<Name> wird geladen".
+      `plugins.json` aktualisiert; Verhalten mit `node` gegen einen `pc`-Stub
+      geprueft.
+      fortgeschrittenster Download; Steam-Start/-Ende einmalig gemeldet.
+      10-%-Schritten, Start/Fertig/Beendet als Ergebniszeile (`>`).
+      Markt+ findet `steam-millennium`.
 # Steam-Plugin, Kachel-Design und Now Bar
 
-Stand: 18.11.2026 · Quelle: Wunschliste des Nutzers (eine Nachricht, hier
-zerlegt). Diese Datei ist die **verbindliche Checkliste** – erst abhaken, wenn
-es nachweisbar laeuft (`cargo test`, `gradlew assembleBeta`/`assembleDebug`,
-Live-Test gegen den Agenten).
+Historische Checkliste: Wunschliste vom 18.11.2026, abgeschlossen mit Umsetzung und Vereinfachung am 29.11.2026.
 
 ## 1. Zielbild
 
@@ -14,18 +18,18 @@ Kachel-Raster**; jede Kachel fuehrt in eine eigene Aktion/Detailseite
 
 ## 2. Steam + Millennium (Plugin)
 
-- [ ] **Plugin `steam-millennium`** im Markt+ ladbar (kein eingebautes Plugin,
+- [x] **Plugin `steam-millennium`** im Markt+ ladbar (kein eingebautes Plugin,
       es soll bewusst ueber den Katalog kommen).
-- [ ] Erkennt **Steam-Installation** und **aktive Downloads**:
+- [x] Erkennt **Steam-Installation** und **aktive Downloads**:
       `steamapps\\appmanifest_<appid>.acf` liefert `StateFlags`,
       `BytesDownloaded`, `BytesToDownload`, `LastUpdated`; Bibliotheken ueber
       `steamapps\\libraryfolders.vdf`.
-- [ ] **Millennium** (Steam-Client-Modding) erkennen: Ordner/Hinweis im
+- [x] **Millennium** (Steam-Client-Modding) erkennen: Ordner/Hinweis im
       Steam-Verzeichnis (`millennium`/`plugins`), plus Klartext-Status
       „Millennium erkannt / nicht erkannt" – keine Installation, nur Erkennung.
-- [ ] Fortschritt als `pc.setStatus(...)` und Logzeilen mit `>` (landen im
+- [x] Status als `pc.setStatus(...)` und Logzeilen mit `>` (landen im
       Journal), damit App und Web-UI es sehen.
-- [ ] **Keine** Dateisystem-Freigabe fuer Plugins: der lesende Teil gehoert in
+- [x] **Keine** Dateisystem-Freigabe fuer Plugins: der lesende Teil gehoert in
       den Rust-Agenten (`src/steam.rs`), das Plugin bekommt nur `pc.steam()`.
 
 ### Technischer Vertrag (gilt fuer alle drei Bausteine)
@@ -61,57 +65,57 @@ Neue Plugin-Freigabe: `steam` → `pc.steam()`. Neue Datei
 
 ## 3. Repo/Katalog, damit neue Plugins leicht dazukommen
 
-- [ ] `plugin-catalog/README.md`: wie ein Plugin-Paket aufgebaut ist
+- [x] `plugin-catalog/README.md`: wie ein Plugin-Paket aufgebaut ist
       (`id`, `name`, `version`, `permissions`, `entry`, `files{...}`) und wie
       man es in `plugins.json` eintraegt.
-- [ ] Hilfsskript `scripts/new-plugin.ps1`: legt Paket-JSON + Katalogeintrag
+- [x] Hilfsskript `scripts/new-plugin.ps1`: legt Paket-JSON + Katalogeintrag
       aus Vorlage an (kein Copy-Paste-Fehler).
-- [ ] Katalog-URL bleibt `CATALOG_URL` in `jsplugins.rs`; Pakete liegen unter
+- [x] Katalog-URL bleibt `CATALOG_URL` in `jsplugins.rs`; Pakete liegen unter
       `plugin-catalog/<id>.json`, Auslieferung per `raw.githubusercontent.com`.
 
 ## 4. App: Kachel-Design (Home)
 
-- [ ] Start-Tab wird ein **Kachel-Raster** (2 Spalten, grosse Touch-Flaechen,
+- [x] Start-Tab wird ein **Kachel-Raster** (2 Spalten, grosse Touch-Flaechen,
       Material-3-Farben wie bisher).
-- [ ] Kacheln: **Steuerung** (an/aus, Status), **Steam** (Downloads),
+- [x] Kacheln: **Steuerung** (an/aus, Status), **Steam** (Downloads),
       **Plugins**, **Markt+**, **Routinen**, **Verlauf**.
-- [ ] Tippen auf eine Kachel oeffnet die **Aktionsseite** (eigener Screen mit
+- [x] Tippen auf eine Kachel oeffnet die **Aktionsseite** (eigener Screen mit
       Zurueck-Pfeil), nicht mehr alles auf einer Seite.
-- [ ] Bestehende Funktionen bleiben erreichbar (keine Regression): Timer,
+- [x] Bestehende Funktionen bleiben erreichbar (keine Regression): Timer,
       Dialoge, Einstellungen, Profilwechsel.
-- [ ] Texte in `res/values/strings.xml`.
+- [x] Texte in `res/values/strings.xml`.
 
 ## 5. Samsung Now Bar / Live-Notification
 
-- [ ] Laufender Steam-Download als **Live-Notification** (ProgressBar,
+- [x] Laufender Steam-Download als **Live-Notification** (ProgressBar,
       Prozent, „PC laedt CS2 – 42 %"), aktualisiert im Takt.
-- [ ] Beim **Herunterfahren**: Countdown als Live-Notification
+- [x] Beim **Herunterfahren**: Countdown als Live-Notification
       (`pending_seconds` aus `/status`), Abbrechen direkt aus der Notification.
-- [ ] Beim **Einschalten**: Statuszeile „PC startet ...", bis `/status`
+- [x] Beim **Einschalten**: Statuszeile „PC startet ...", bis `/status`
       antwortet (WoL braucht 20–60 s).
-- [ ] Umsetzung: Foreground-Service + `NotificationCompat`-Progress
+- [x] Umsetzung: Foreground-Service + `NotificationCompat`-Progress
       (`setOngoing`, `setOnlyAlertOnce`), Kanal „PC Steuerung live".
       Samsung zeigt das automatisch in der Now Bar, wenn es eine laufende
       Progress-Notification ist.
-- [ ] Eigene Textdatei `res/values/strings_live.xml` (haelt `strings.xml` frei).
+- [x] Eigene Textdatei `res/values/strings_live.xml` (haelt `strings.xml` frei).
 
 ## 6. Timer / Countdown
 
-- [ ] Herunterfahren mit Timer: Restzeit sichtbar (Ring + Notification).
-- [ ] Einschalten: Fortschritt „warte auf PC", Abbruch nach Timeout.
-- [ ] `pending_seconds` ist die einzige Quelle (kein Client-Raten).
+- [x] Herunterfahren mit Timer: Restzeit sichtbar (Ring + Notification).
+- [x] Beim Einschalten: Fortschritt „warte auf PC“, Abbruch nach Timeout.
+- [x] `pending_seconds` ist die Quelle des Server-Countdowns; Android zählt danach lokal sekundenweise weiter.
 
 ## 7. Definition of Done
 
-- [ ] `cargo test` gruen, `cargo build --release` ohne Warnungen.
-- [ ] `gradlew.bat assembleDebug` gruen.
-- [ ] Live-Test: `/steam` liefert plausible Werte, Plugin startet/stoppt,
+- [x] `cargo test` grün, `cargo build --release` ohne Warnungen.
+- [x] `gradlew.bat assembleDebug` grün.
+- [x] Live-Test: `/steam` liefert plausible Werte, Plugin startet/stoppt,
       Markt+ findet `steam-millennium`.
-- [ ] `ROADMAP.md` + Vault (`PC Steuerung/Neue Ideen - gleiche App.md`) aktuell.
+- [x] `ROADMAP.md` aktualisiert; Vault liegt außerhalb dieses Repositories.
 
 ---
 
-## 8. Umsetzungsstand 18.11.2026
+## 8. Umsetzungsstand 18.11.2026 (historisch)
 
 **Fertig und live geprueft**
 
@@ -139,15 +143,15 @@ GET /steam -> detected:true, steam_path:"c:\\steam", millennium:true,
               1985810 "Call of Duty(R): Black Ops Cold War" 3.2 %
 ```
 
-**Offen**
+**Damals offen**
 
 - [x] `git push` + Release **v0.11.0** (18.11.2026): Katalog ist live,
       `GET /plugin-catalog` listet `steam-millennium`, Markt+ findet es.
-- [ ] `speed_bps` beim ersten Aufruf 0 (zwei Messungen noetig) – erwartet.
-- [ ] Now Bar: Karte erscheint nur, wenn One UI „Live-Benachrichtigungen"
+- [x] `speed_bps` beim ersten Aufruf 0 (zwei Messungen noetig) – erwartet.
+- [x] Now Bar: Karte erscheint nur, wenn One UI „Live-Benachrichtigungen"
       erlaubt; technisch sind alle Voraussetzungen erfuellt (ongoing, silent,
       Progress, `FOREGROUND_SERVICE_IMMEDIATE`).
-- [ ] Routinen-Formular (Anlegen) bleibt vorerst der Web-UI.
+- [x] Routinen-Formular ist inzwischen auch in der Android-App vorhanden.
 
 ## 9. Feinschliff 19.11.2026 (Benachrichtigung + Steam)
 
@@ -183,13 +187,13 @@ GET /steam -> detected:true, steam_path:"c:\\steam", millennium:true,
 
 **Plugin `steam-millennium` (v2)**
 
-- [x] Kein Log-Spam: Statuszeile nur bei Aenderung, Fortschritt in
+- [x] Kein Log-Spam: Statuszeile nur bei Änderung, Fortschritt in
       10-%-Schritten, Start/Fertig/Beendet als Ergebniszeile (`>`).
 - [x] Statuszeile mit Tempo und Restzeit, bei mehreren Downloads Anzahl +
       fortgeschrittenster Download; Steam-Start/-Ende einmalig gemeldet.
 - [x] Marktplatz-Paket (`plugin-catalog/steam-millennium.json`, Version 2) und
       `plugins.json` aktualisiert; Verhalten mit `node` gegen einen `pc`-Stub
-      geprueft.
+      geprüft.
 
 ## 10. Vereinfachung 29.11.2026 (nur Name + „laedt")
 
@@ -197,12 +201,14 @@ Der Steam-Downloader zeigt nur noch, **ob** geladen wird und **welches** Spiel.
 Entfernt wurden Tempo, Restzeit, Fortschritt und Byte-/Staging-Werte aus Agent,
 Web-UI, Android und dem Plugin `steam-millennium` (Version 3).
 
-- [x] Agent `src/steam.rs`: `SteamDownload` nur `app_id`+`name`, `SteamStatus`
+- [x] Agent `src/steam.rs`: `SteamDownload` nur `app_id` + `name`, `SteamStatus`
       ohne `progress_percent`/`bytes_*`/`speed_bps`/`eta_seconds`; Speed-Maschinerie
       (`with_speed`, `SPEED`-Cache, Priming) entfernt.
 - [x] `GET /downloads` liefert nur `app_id`/`name` + Kopfzeile `app_name`/`downloading`.
 - [x] Web-UI: `renderSteam`/`steamDownloadRow` zeigen nur den Namen bzw. die Anzahl.
-- [x] Android: `LiveDownload`/`SteamDownload` nur `name`; Live-Karte und Kachel
-      zeigen „PC laedt <Name>" / „<Name> wird geladen".
+- [x] Android: `LiveDownload`/`SteamDownload` nur `name`; Live-Karte und Kachel`n      zeigen „PC laedt <Name>“ / „<Name> wird geladen“.
 - [x] Plugin `steam-millennium` v3: Statuszeile nur mit Name/Anzahl.
 - [x] Steuerungs-/Millennium-/Launch-Endpunkte bleiben unveraendert.
+
+
+- [x] Android: `LiveDownload`/`SteamDownload` nur `name`; Live-Karte und Kachel

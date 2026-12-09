@@ -15,19 +15,26 @@ $repo = Split-Path -Parent $here
 $dist = Join-Path $repo 'dist'
 $agentSrc = Join-Path $repo 'PC Agent Rust'
 
-# Rust-Agent bauen (falls noetig), damit pc-agent.exe in dist\ liegt.
+# Rust-Agenten bauen (falls noetig), damit pc-agent.exe und pc-mini-agent.exe
+# in dist\ liegen. Der Mini-Agent laeuft dauerhaft, der grosse Agent nur auf
+# Anforderung.
 $agentExe = Join-Path $agentSrc 'target\release\pc-agent.exe'
-if (-not (Test-Path -LiteralPath $agentExe)) {
-    Write-Host "Baue Rust-Agent..."
+$miniExe = Join-Path $agentSrc 'target\release\pc-mini-agent.exe'
+if (-not (Test-Path -LiteralPath $agentExe) -or -not (Test-Path -LiteralPath $miniExe)) {
+    Write-Host "Baue Rust-Agenten..."
     Push-Location $agentSrc
-    try { & cargo build --release } finally { Pop-Location }
+    try { & cargo build --release --bins } finally { Pop-Location }
 }
-if (Test-Path -LiteralPath $agentExe) {
-    $distParent = Split-Path -Parent $dist
-    if (-not (Test-Path -LiteralPath $distParent)) { New-Item -ItemType Directory -Force -Path $distParent | Out-Null }
-    if (-not (Test-Path -LiteralPath $dist)) { New-Item -ItemType Directory -Force -Path $dist | Out-Null }
-    Copy-Item -LiteralPath $agentExe -Destination (Join-Path $dist 'pc-agent.exe') -Force
-    Write-Host "pc-agent.exe nach dist\ kopiert."
+$distParent = Split-Path -Parent $dist
+if (-not (Test-Path -LiteralPath $distParent)) { New-Item -ItemType Directory -Force -Path $distParent | Out-Null }
+if (-not (Test-Path -LiteralPath $dist)) { New-Item -ItemType Directory -Force -Path $dist | Out-Null }
+foreach ($pair in @(@($agentExe, 'pc-agent.exe'), @($miniExe, 'pc-mini-agent.exe'))) {
+    if (Test-Path -LiteralPath $pair[0]) {
+        Copy-Item -LiteralPath $pair[0] -Destination (Join-Path $dist $pair[1]) -Force
+        Write-Host "$($pair[1]) nach dist\ kopiert."
+    } else {
+        throw "Rust-Binary fehlt: $($pair[0])"
+    }
 }
 
 Push-Location $here

@@ -77,6 +77,17 @@ fun parseWarnings(body: String): WarningsStatus {
     return runCatching { readWarnings(json) }.getOrDefault(WarningsStatus())
 }
 
+/** Gibt bei HTTP- oder unlesbarer Antwort eine Fehlermeldung statt leerem Status zurueck. */
+fun warningsLoadError(body: String): String? {
+    val text = body.trim()
+    if (text.startsWith("HTTP ")) return text
+    val json = runCatching { JSONObject(text) }.getOrNull() ?: return "Ungültige Antwort vom Agenten"
+    if (!json.has("rules") || json.opt("rules") !is JSONArray) {
+        return "Ungültige Antwort vom Agenten"
+    }
+    return null
+}
+
 /** Liest nur die Warn-Alerts (active + triggered) aus dem JSON. */
 fun parseWarningAlerts(body: String): List<WarningAlert> {
     val text = body.trim()

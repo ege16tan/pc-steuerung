@@ -80,6 +80,7 @@ struct Snapshot {
     pending_at: Option<f64>,
     pending_seconds: i64,
     credentials: Option<crate::app::Credentials>,
+    webui_enabled: bool,
 }
 
 fn snapshot(app: &App) -> Snapshot {
@@ -90,6 +91,7 @@ fn snapshot(app: &App) -> Snapshot {
         pending_at: guard.pending_at,
         pending_seconds: guard.pending_seconds,
         credentials: guard.credentials.clone(),
+        webui_enabled: guard.webui_enabled,
     }
 }
 
@@ -146,7 +148,28 @@ pub fn parse_query_bool(value: &str) -> Option<bool> {
 
 // ---------------- Endpunkte ohne Anmeldung ----------------
 
-pub async fn index() -> Response {
+/// `true`, solange die Web-UI-Routen (`/`, `/app.css`, `/app.js`) ausgeliefert werden.
+/// Der Agent selbst (API, Handy, Desktop) bleibt davon unberuehrt.
+fn webui_enabled(app: &App) -> bool {
+    app.inner
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .webui_enabled
+}
+
+/// Einheitliche Antwort, wenn die Web-UI per `POST /webui?enabled=0` aus ist.
+fn webui_disabled() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Web-UI ist ausgeschaltet. Einschalten mit POST /webui?enabled=1.",
+    )
+        .into_response()
+}
+
+pub async fn index(State(app): State<SharedApp>) -> Response {
+    if !webui_enabled(&app) {
+        return webui_disabled();
+    }
     let mut response = Html(PAGE).into_response();
     response.headers_mut().insert(
         CACHE_CONTROL,
@@ -156,13 +179,51 @@ pub async fn index() -> Response {
 }
 
 /// GET /app.css — Stylesheet der Web-Oberfläche (ohne Login, wie `/`).
-pub async fn app_css() -> Response {
+pub async fn app_css(State(app): State<SharedApp>) -> Response {
+    if !webui_enabled(&app) {
+        return webui_disabled();
+    }
     static_asset(APP_CSS, "text/css; charset=utf-8")
 }
 
 /// GET /app.js — Skript der Web-Oberfläche (ohne Login, wie `/`).
-pub async fn app_js() -> Response {
+pub async fn app_js(State(app): State<SharedApp>) -> Response {
+    if !webui_enabled(&app) {
+        return webui_disabled();
+    }
     static_asset(APP_JS, "application/javascript; charset=utf-8")
+}
+
+/// POST /webui?enabled=0|1 — schaltet nur die Web-UI, nicht den Service.
+///
+/// Der Agent (API, Handy, Desktop) laeuft weiter; `/`, `/app.css` und `/app.js`
+/// liefern dann 503. Vor der Ersteinrichtung ist Abschalten gesperrt, weil die
+/// Web-UI die Setup-Seite ist.
+pub async fn webui_set(
+    State(app): State<SharedApp>,
+    _auth: WriteAuth,
+    Query(params): Query<Vec<(String, String)>>,
+) -> Response {
+    let requested = first_query(&params, "enabled")
+        .and_then(parse_query_bool)
+        .unwrap_or(true);
+    if !requested {
+        let setup_required = {
+            let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.credentials.is_none()
+        };
+        if setup_required {
+            return error_response(
+                StatusCode::CONFLICT,
+                "Web-UI ist die Einrichtungsseite und kann vor der Ersteinrichtung nicht ausgeschaltet werden.".to_string(),
+            );
+        }
+    }
+    {
+        let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.webui_enabled = requested;
+    }
+    Json(json!({ "webui_enabled": requested })).into_response()
 }
 
 fn static_asset(body: &'static str, mime: &'static str) -> Response {
@@ -593,6 +654,8 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
         "power_plan": power_plan,
         "pending_shutdown": seconds,
         "pending_seconds": snap.pending_seconds,
+        "bind_address": app.bind_host,
+        "webui_enabled": snap.webui_enabled,
         "wol_enabled": wol,
         "setup_required": snap.credentials.is_none(),
         "cors_origins": app.live.origins(),

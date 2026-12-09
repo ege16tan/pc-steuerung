@@ -43,3 +43,19 @@ Bedienung war auf PowerShell-Menüs verteilt.
 - Der Agent bleibt unabhängig startbar (Debug-Skript, Web-UI, später Handy/WoL).
 - `.bat`/`tray.ps1` bleiben als Notfallweg. Der Installer (`installer\pc-steuerung.iss`)
   ist auf die neue Ablage umgestellt, installiert aber weiterhin den `.bat`-Weg.
+
+## Nachtrag 2026-12-07: Mini-Agent mit opt-in-Autostart
+
+Die Entscheidung „kein Autostart" gilt weiterhin fuer **App und grossen Agenten**.
+Fuer den Wunsch „Mini-Agent laeuft immer, startet den Service auf Anforderung" gilt:
+
+- `pc-mini-agent.exe` ist ein eigenes, schlankes Binary (Port 8001, standardmaessig
+  nur `127.0.0.1`) und startet `pc-agent.exe` erst, wenn die Desktop-App es ueber
+  `POST /mini/start-main` verlangt.
+- Der Autostart ist **opt-in** und liegt als HKCU-Run-Eintrag
+  (`PCMiniAgent`) im Benutzerprofil, nicht in der Aufgabenplanung und nicht in
+  `HKLM`. Kein Admin noetig; die Checkbox in der App ist standardmaessig aus.
+- Der Installer legt keinen Autostart an. Er installiert nur beide EXEs.
+- Die Web-UI ist zusaetzlich getrennt vom Service schaltbar
+  (`PC_AGENT_WEBUI`, `POST /webui`); das war nicht Teil des urspruenglichen ADR,
+  aendert aber die Grundentscheidung nicht.

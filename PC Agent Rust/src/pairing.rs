@@ -37,6 +37,7 @@ pub fn payload_json(host: &str, port: u16, name: &str, mac: Option<&str>) -> Str
 
 /// Ermittelt das erste aktive LAN-Adapter mit IPv4-Adresse (fuer QR/Setup).
 /// Nutzt `Get-NetAdapter` (wie vom Benutzer vorgegeben) statt `Get-NetIPConfiguration`.
+#[allow(dead_code)]
 pub fn default_adapter() -> Option<NetworkAdapter> {
     let script = r#"$items = @(Get-NetAdapter | Where-Object Status -eq "Up" | ForEach-Object { $ips = @(Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue); if ($ips.Count -gt 0) { [pscustomobject]@{ name = $_.InterfaceAlias; ip = $ips[0].IPAddress; mac = $_.MacAddress; is_default = [bool]$true } } }); ConvertTo-Json -InputObject $items -Compress"#;
     let output = Command::new("powershell.exe")

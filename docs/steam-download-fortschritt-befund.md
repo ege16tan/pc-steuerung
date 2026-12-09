@@ -5,7 +5,7 @@
 > wird und welches Spiel. Dieses Dokument bleibt als historische Notiz erhalten.
 
 **Datum:** 28.11.2026
-**Status:** Fix im Code (`steam.rs`), Verifikation ausstehend
+**Status:** Historischer Befund; die damalige Prozent-/Tempo-/Restzeit-Anzeige wurde später bewusst entfernt.
 **Betroffen:** Agent `%LOCALAPPDATA%\PC Steuerung`, Endpunkt `GET /steam`,
 Android-Dauerkarte + `millennium-live`-Plugin
 

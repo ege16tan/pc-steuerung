@@ -10,28 +10,33 @@ Die frühere Python-Version ist archiviert und wird nicht mehr gepflegt.
 |---|---|
 | Start | `pc-agent.exe` |
 | Abhängigkeiten | keine (alles im Binary) |
-| Bindung | 0.0.0.0:8000 (`PC_AGENT_PORT` optional) |
+| Bindung | `0.0.0.0:8000` für Geräte im LAN (`PC_AGENT_PORT` optional) |
 | Datenordner | `%LOCALAPPDATA%\PC Steuerung` (`PC_AGENT_DATA` optional) |
 | Zugangsdaten | `credentials.json` im Datenordner |
 | Log | `agent.log` (+Rotation `.log.1`) im Datenordner |
 | Routinen | `routines.json` im Datenordner |
 | PBKDF2 | sha256, 200000 Iterationen |
 | Web-Oberfläche | `src/page.html` |
-| Tray | gemeinsame Tray-Steuerung im Projektstamm |
+| Bedienung | Desktop-App mit Fenster und Tray-Symbol; PowerShell-Tray bleibt Notfallweg |
 
 Alte Daten aus `PC App/` oder neben der EXE werden beim Start einmalig
 übernommen; vorhandene Zieldateien werden nur ersetzt, wenn die Quelle neuer ist.
 
 ## API-Endpunkte
 
-`GET /`, `GET /setup-status`, `GET /pairing-info`, `GET /pairing-qr.svg`,
-`POST /setup`, `POST /mode?simulate=`,
-`GET /status`, `POST /shutdown?delay=`, `POST /abort`, `POST /hibernate`,
-`POST /power-plan?name=`, `POST /wake?mac=&port=`, `POST /ping`,
-`GET /events`, `GET /events/stream`, `GET /log?lines=`,
-`GET /users`, `POST /users`, `DELETE /users/{user}`,
-`GET /routines`, `POST /routines`, `DELETE /routines/{id}`,
-`POST /routines/{id}/run`.
+Die wichtigsten Endpunkte sind `GET /status`, `GET /metrics`, `GET /sensors`,
+`GET/POST /warnings`, `POST /shutdown`, `/abort`, `/hibernate`, `/power-plan`,
+`/wake` und `/clean-memory`; außerdem `GET/POST /routines`,
+`GET /routine-templates`, `GET/POST /plugins`-Funktionen, `GET /games`,
+`GET /steam`, `GET /downloads`, `GET /events`, `GET /events/stream` und
+`GET /log`. Benutzerverwaltung läuft über `GET/POST /users` und
+`DELETE /users/{user}`. Einrichtung und Pairing: `/setup-status`,
+`/network-adapters`, `/pairing-info`, `/pairing-qr.svg`, `/device-setup` und
+`POST /setup`. Wake & Login: `GET/POST /auto-logon`.
+
+Die Plugin-Routen umfassen zusätzlich Katalog, Installation, Entfernung,
+Start/Stopp, Ausgabe, Einstellungen, Events, Daten, Update und Bundle.
+Die vollständige Route-Registrierung steht in `src/main.rs`.
 
 `GET /events/stream` ist ein Server-Sent-Events-Strom: alle zwei Sekunden ein
 `state`-Ereignis (Status, Messwerte, letzte Ereignisse), neue Log-Einträge sofort
@@ -55,17 +60,18 @@ Alte Dateien ohne `role`/`users` bleiben gueltig (Hauptbenutzer = `admin`).
 Benutzer anlegen/entfernen ueber `POST /users` bzw. `DELETE /users/{user}`
 oder in der Web-UI (Kachel „Benutzer & Rechte“).
 
-## Routinen (Phase 4)
+## Routinen
 
-Routinen liegen in `routines.json` und werden in der Web-UI (Kachel
-„Routinen“) verwaltet. Ein Auslöser ist entweder eine Uhrzeit (`HH:MM`,
-optional mit Wochentagen Mo–So) oder „nur manuell“.
+Routinen liegen in `routines.json` (Version 2) und werden in Web-UI und
+Android-App verwaltet. Auslöser sind Uhrzeit (`HH:MM`, optional Wochentage),
+manuell oder Ereignisse (`game_stopped`, `download_done`, `idle`). Bedingungen
+können Wochentage, Plugin-Status/Ereignisse/Daten und Energieplan prüfen.
 
-Aktionen: Herunterfahren (mit Verzögerung), Ruhezustand, Energieplan – bis zu
-drei je Routine, hoechstens 20 Routinen. Der Agent prueft alle 10 s, ob eine
-Routine faellig ist, und speichert `last_run` **vor** dem Ausfuehren: dadurch
-feuert eine Shutdown-Routine nach einem Neustart nicht erneut. Verpasste
-Zeiten (PC war aus) werden bewusst nicht nachgeholt.
+Aktionsketten mit Herunterfahren (mit Verzögerung), Ruhezustand, Energieplan
+und Wartezeiten (maximal drei Aktionen, höchstens 20 Routinen). Herunterfahren
+muss der letzte Schritt sein. Der Agent prüft alle 10 s und speichert
+`last_run` vor der Ausführung. Verpasste Uhrzeiten werden nicht nachgeholt;
+der Verlauf speichert die letzten fünf Läufe.
 
 `admin` darf Routinen anlegen, ausfuehren und loeschen; `viewer` sieht sie nur.
 Im Simulationsmodus wird auch bei Routinen nur geloggt. Ein „Einschalten“ per
@@ -119,7 +125,11 @@ Build-Ordner an. Das ist nur fuer `x86_64-pc-windows-gnu` aktiv.
 ## Installer und Handy-Setup
 
 Der Inno-Setup-Installer wird pro Benutzer installiert und braucht keine
-Administratorrechte. Er kann Agent und Tray bei der Windows-Anmeldung starten.
+Administratorrechte. Er installiert `pc-agent.exe` **und** `pc-mini-agent.exe`;
+der Agent wird regulär über die Desktop-App gestartet. Der grosse Agent und die
+App haben keinen Autostart-Eintrag. Der Mini-Agent kann optional in der App für
+die Windows-Anmeldung eingetragen werden (HKCU-Run); der Installer selbst legt
+keinen Autostart an.
 
 Mit Inno Setup 6/7:
 
@@ -127,7 +137,7 @@ Mit Inno Setup 6/7:
 powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
 ```
 
-Der Build erstellt `dist\PC-Steuerung-Setup-0.9.4.exe`. Nach der Installation
+Der Build erstellt den Installer gemäß den Versionsangaben des Projekts. Nach der Installation
 oeffnet der Assistent die Web-Einrichtung. Der QR-Code uebertraegt PC-Name,
 LAN-IP, Port und – falls im PC-Setup hinterlegt – die WoL-MAC; Zugangsdaten
 bleiben ausserhalb des Codes. In der Android-App `QR-Code vom PC scannen`
@@ -140,37 +150,54 @@ bringt ihr eigenes Tray-Symbol mit). Doppelklick oeffnet die Web-UI;
 das Kontextmenue kann den Agenten starten oder stoppen und den Browser
 oeffnen. Gruen = laeuft, grau = gestoppt, orange = Port belegt.
 
-## Autostart
+## Start bei der Anmeldung
 
-```
-powershell -ExecutionPolicy Bypass -File .\install-autostart.ps1
-powershell -ExecutionPolicy Bypass -File .\install-autostart.ps1 -WithTray
-```
+Der grosse Agent und die Desktop-App starten weiterhin **nicht** automatisch mit
+Windows. Die frühere Aufgabe `\\PC Steuerung Tray` bleibt deaktiviert.
 
-Die Aufgabe heisst `PC Steuerung Agent` und (mit `-WithTray`)
-`PC Steuerung Tray`. Entfernen:
-
-```
-powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1 -WithTray
-```
+Optional kann die Desktop-App den schlanken **Mini-Agenten** beim Anmelden
+starten (Checkbox „Mini-Agent mit Windows starten"; HKCU-Run, kein Admin). Der
+Mini-Agent lauscht standardmässig nur auf `127.0.0.1:8001` und startet
+`pc-agent.exe` erst auf Anforderung der App. `scripts\start-agent.bat` und
+`scripts\start-tray.bat` bleiben Notfallwege. Die schmale Aufgabe
+`\PC Agent WoL` dient ausschliesslich dem One-Shot-Auto-Login nach Wake-on-LAN
+(siehe ADR-002), nicht dem Agent-Autostart.
 
 ## Umgebungsvariablen
 
 - `PC_AGENT_TOKEN`           Fallback-Schutz, wenn keine Zugangsdaten existieren.
-- `PC_AGENT_SIMULATE=1`      Standard: Simulation (nur Log). `0` = echt.
+- `PC_AGENT_SIMULATE`        Standard im Agent-Binary: `1` (Simulation); `0` = echt.
+                              Die Desktop-App startet den Agenten mit `0`.
 - `PC_WOL_BROADCAST`         Broadcast-Ziel fuer `/wake` (Standard 192.168.1.255).
 - `PC_AGENT_PORT`            Optionaler Port (Standard 8000), z. B. fuer Tests.
+- `PC_AGENT_BIND`            Bind-Adresse (Standard `0.0.0.0`): `127.0.0.1` = nur PC,
+                              eigene IP = nur dieses Interface.
+- `PC_AGENT_WEBUI`           `0` startet mit ausgeschalteter Web-UI; die API bleibt
+                              aktiv. Laufzeit: `POST /webui?enabled=0|1` (admin).
+- `PC_AGENT_MINI_PORT`       Port des Mini-Agenten (Standard 8001).
+- `PC_AGENT_MINI_BIND`       Bind-Adresse des Mini-Agenten (Standard `127.0.0.1`;
+                              `0.0.0.0` nur bewusst fuer LAN-Zugriff).
 - `PC_AGENT_DATA`            Optionaler Datenordner (absolut oder relativ zur EXE).
 - `PC_AGENT_CORS`            Komma-getrennte Origins, die die Geräteliste im
                               Browser lesen darf (z. B. `http://192.168.x.x:8000`).
                              Leer = kein CORS (Standard).
 
+## Wake & Login (One-Shot-Auto-Login)
+
+`GET/POST /auto-logon` ermöglicht optional einen einmaligen Windows-Login nach
+Wake-on-LAN. Das Vormerken erfordert Admin-Rechte, die Kopfzeile
+`X-Allow-Insecure-Autologon: 1` und den eingerichteten Task `\\PC Agent WoL`.
+Im Simulationsmodus werden weder Registry noch Datei geändert. Das Kennwort
+wird unverschlüsselt über HTTP im LAN übertragen; Details und Grenzen stehen
+in `SECURITY.md` und `docs/decisions/ADR-002-windows-auto-logon.md`.
+
 ## Hinweise
 
 - Windows-Firewall: beim ersten Start einmalig Netzwerkzugriff erlauben
   (private Netzwerke), damit das Handy den Agent erreicht.
-- Sicherheitsschalter: `PC_AGENT_SIMULATE` bleibt standardmaessig `1`.
-  Erst mit `0` bzw. `POST /mode?simulate=false` werden Befehle ausgefuehrt.
+- Sicherheitsschalter: Das Agent-Binary startet standardmaessig im
+  Simulationsmodus. Die Desktop-App startet fuer den normalen Betrieb mit
+  `PC_AGENT_SIMULATE=0`; der Modus kann danach ueber `POST /mode` umgeschaltet werden.
 - `target/`, `agent.log*`, `token.json`, `device.json` und `credentials.json`
   sind ignoriert und duerfen nicht committet werden.
 

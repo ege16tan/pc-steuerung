@@ -1,17 +1,20 @@
 # Sicherheit
 
-> **Entwicklungsversion:** Dieses Projekt befindet sich in Entwicklung. Das
-> Repository ist öffentlich, der Agent läuft standardmäßig im **Simulationsmodus**.
-> Es ist **nicht** für eine öffentliche Bereitstellung oder den Zugriff aus dem
-> Internet ausgelegt.
+> **Vorab-Version:** Der Agent ist nur für ein privates Heimnetz gedacht. Das
+> Agent-Binary startet standardmäßig im Simulationsmodus; die Desktop-App startet
+> ihn im Echtmodus. Es gibt keine TLS-Verschlüsselung. Niemals den Port aus dem
+> Internet erreichbar machen.
 
 ## Vor einer Veröffentlichung (z. B. GitHub public)
 
-- [ ] **Zugangsdaten einrichten** (Benutzername/Passwort in der Web-Oberfläche)
-- [ ] `PC_AGENT_SIMULATE=0` nur bewusst und nach Tests setzen
-- [ ] **Wake & Login (ADR-002) prüfen:** bleibt optional, Simulation unverändert
-      Default, kein Kennwort in Logs/Repo, Task `\PC Agent WoL` nur auf Wunsch
-- [ ] **Firewall** auf `LocalSubnet` beschränken, **kein** Port-Forwarding
+- [ ] Auf einem sauberen Windows-Benutzerkonto installieren und Ersteinrichtung
+      durchführen; keine Standard-Zugangsdaten verwenden.
+- [ ] Echtbetrieb nur über die Desktop-App aktivieren und alle Aktionen in der
+      eigenen Umgebung prüfen; das Agent-Binary allein bleibt Simulation.
+- [ ] **Wake & Login (ADR-002) separat prüfen oder für 1.0 deaktivieren:** Das
+      Windows-Kennwort wird unverschlüsselt über HTTP übertragen.
+- [ ] **Firewall** auf `LocalSubnet` oder Handy-IP beschränken; keine weitere
+      Freigabe und kein Port-Forwarding.
 - [x] **Persönliche Daten entfernen** (LAN-IPs, Hostnamen, Pfade, Namen):
       Doku-Beispiele am 29.11.2026 bereinigt (LAN-IPs auf `192.168.x.x`
       verallgemeinert, persönliche `D:\Steam`-Pfade in
@@ -22,9 +25,10 @@
 - [x] **Git-Historie prüfen** (keine Secrets in alten Commits):
       am 29.11.2026 geprüft – keine echten Secrets gefunden (nur
       öffentliche Katalog-`sha256` und öffentliche Download-URLs).
-- [ ] Pre-Push-Check aktiv (`scripts/install-hooks.ps1`)
-- [ ] `AGENTS.md`/Doku auf sensible Angaben prüfen
-- [ ] README/Repo-Beschreibung auf den Entwicklungsstand hinweisen
+- [ ] Pre-Push-Check aktivieren (`scripts/install-hooks.ps1`) und vor jedem Push
+      `scripts/check-sensitive.sh` ausführen.
+- [x] `AGENTS.md`/Doku auf persönliche Angaben geprüft (02.12.2026).
+- [ ] README/Repo-Beschreibung auf Version-1.0-Status und Heimnetz-Grenzen prüfen.
 
 ### Firewall-Regel (LocalSubnet)
 
@@ -40,19 +44,15 @@ New-NetFirewallRule -DisplayName "PC Steuerung (LAN)" -Direction Inbound `
 
 `-RemoteAddress LocalSubnet` ist der Kern: nur Geräte im gleichen Heimnetz
 (`192.168.x.x` bzw. das konfigurierte Subnetz) erreichen den Agenten. Optional
-lässt sich die Regel auf ein einzelnes Gerät (die Handy-IP) eingrenzen. Im
-Simulationsmodus sind echte Aktionen ohnehin deaktiviert.
+lässt sich die Regel auf ein einzelnes Gerät (die Handy-IP) eingrenzen. Der
+Simulationsmodus ist kein Netzwerkschutz und verhindert nicht alle Schreibaktionen.
 
 ## Wake & Login (Auto-Login, ADR-002)
 
 Der One-Shot-Auto-Login ist die heikelste Funktion im Projekt: er nimmt den
 Sperrbildschirm nach dem Wecken bewusst weg. Deshalb gilt:
 
-- **Nur eigenes Geraet, eigenes Heimnetz.** Das Windows-Kennwort geht im
-  **Klartext** per HTTP an den Agenten. Wer im LAN mitliest (offenes WLAN,
-  kompromittierter Router, Proxy), liest es mit. TLS ist erst Phase 2 - bis
-  dahin das Haekchen „Klartext ueber das LAN erlauben“ nur auf einem Geraet
-  setzen, das du selbst kontrollierst.
+- **Nicht über das LAN verwenden, solange HTTP aktiv ist.** Das Windows-Kennwort geht im **Klartext** an den Agenten. Wer den Netzwerkverkehr mitlesen kann, kann das Kennwort abfangen. Bis TLS vorhanden ist, die Funktion für Version 1.0 deaktivieren oder ausschließlich lokal am PC nutzen.
 - **Einmalig statt dauerhaft.** Gespeichert bleiben nur `AutoAdminLogon=1` und
   `AutoLogonCount=1`; das Kennwort liegt hoechstens bis zum naechsten Start als
   `DefaultPassword` in der Registry. Windows zaehlt den Count herunter, danach
@@ -84,12 +84,20 @@ Da es sich um ein privates Entwicklungsprojekt handelt, bitte **keine
 
 ## Sicherheitsmodell (Kurzfassung)
 
-- **Basic Auth** (PBKDF2-Hash) für LAN-Zugriffe; localhost ohne Login
+- **Basic Auth** (PBKDF2-Hash) für LAN-Zugriffe; localhost ohne Login. HTTP
+  verschlüsselt weder Login-Daten noch API-Inhalte.
+- **Mini-Agent:** `pc-mini-agent.exe` lauscht standardmäßig nur auf
+  `127.0.0.1:8001`. Schreibende Aufrufe (`/mini/start-main`, `/mini/stop-main`,
+  `/wake`) von localhost brauchen `X-PC-Steuerung: 1`; für entfernte Aufrufe ist
+  eine `admin`-Anmeldung aus `credentials.json` nötig. `PC_AGENT_MINI_BIND=0.0.0.0`
+  öffnet ihn bewusst im LAN. Der optionale Autostart liegt als HKCU-Run-Eintrag
+  im Benutzerprofil und startet nur den Mini-Agenten, nicht den grossen Agenten.
 - Nur für das **eigene Heimnetz** gedacht
 - **Kein** Internet-Zugriff, kein VPN, kein Port-Forwarding
-- Simulationsmodus schützt vor versehentlichen echten Aktionen
-- **Wake & Login** (ADR-002) ist optional, einmalig und nur für `admin` mit
-  zusätzlicher Kopfzeile; das Windows-Kennwort geht im Klartext durchs LAN
-  (TLS = Phase 2), die `.reg` wird nach dem Import gelöscht
+- Simulationsmodus schützt vor versehentlichen PC-Aktionen, ist aber kein
+  Ersatz für Authentifizierung oder Netzwerkbegrenzung.
+- **Wake & Login** (ADR-002) ist für Version 1.0 noch zu entscheiden: über HTTP
+  geht das Windows-Kennwort im Klartext über das LAN. Bis TLS vorhanden ist,
+  nicht per LAN verwenden.
 - Der Pre-Push-Hook und die GitHub Action blockieren Zugangsdaten, Secrets
   und Build-Artefakte

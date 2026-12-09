@@ -52,6 +52,14 @@ class WarningsTest {
     }
 
     @Test
+    fun loadErrorDistinguishesHttpAndInvalidResponsesFromValidEmptyRules() {
+        assertEquals("HTTP 404", warningsLoadError("HTTP 404"))
+        assertEquals("Ungültige Antwort vom Agenten", warningsLoadError("{kaputt"))
+        assertEquals("Ungültige Antwort vom Agenten", warningsLoadError("{}"))
+        assertEquals(null, warningsLoadError("""{"rules":[],"active":[],"triggered":[]}"""))
+    }
+
+    @Test
     fun skipsEntriesWithoutMessageOrEpoch() {
         val text = """
             {"triggered": [

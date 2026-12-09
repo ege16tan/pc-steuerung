@@ -118,7 +118,8 @@ fun parseStatus(body: String): AgentState = when {
         val plan = json.optString("power_plan", "?")
         val pending = json.optInt("pending_shutdown", 0)
         val simulate = json.optBoolean("simulate", true)
-        AgentState("Online · ${planLabel(plan)}", PcStatus.ONLINE, plan, pending, simulate)
+        val bind = json.optString("bind_address", "").ifBlank { null }
+        AgentState("Online · ${planLabel(plan)}", PcStatus.ONLINE, plan, pending, simulate, bind)
     } catch (e: Exception) {
         AgentState("Antwort unlesbar", PcStatus.ERROR, "?", 0)
     }

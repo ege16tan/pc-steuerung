@@ -10,6 +10,18 @@ internal sealed class DesktopSettings
 {
     public bool AutoStart { get; set; } = true;
 
+    /// <summary>Mini-Agent beim Anmelden mit Windows starten (HKCU-Run).</summary>
+    public bool MiniAgentAutoStart { get; set; }
+
+    /// <summary>Gewuenschter Web-UI-Zustand beim naechsten Service-Start.</summary>
+    public bool WebUiEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Bind-Adresse des Agenten: <c>0.0.0.0</c> (LAN, Standard),
+    /// <c>127.0.0.1</c> (nur PC) oder eine eigene gueltige IP-Adresse.
+    /// </summary>
+    public string BindAddress { get; set; } = "0.0.0.0";
+
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PC Steuerung",

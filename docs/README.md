@@ -1,24 +1,39 @@
-# docs/ – technische Dokumentation
+# Dokumentation
 
-Hier steht, was für **Code, Build und Betrieb** verbindlich ist. Ideen, Recherche und
-Planung liegen im Obsidian-Vault (Vault-Ordner `PC Steuerung`), damit es keine zwei
-widersprüchlichen Doku-Stände gibt.
+Dieser Ordner enthält die technische Dokumentation des Projekts. Für den schnellen Einstieg:
+
+1. [`../Readme.md`](../Readme.md) – Projektüberblick, Funktionen und Schnellstart.
+2. [`../AGENTS.md`](../AGENTS.md) – verbindliche Projektregeln und Befehle.
+3. [`../ROADMAP.md`](../ROADMAP.md) – erledigte und geplante Arbeiten.
+4. [`../SECURITY.md`](../SECURITY.md) – Sicherheitsmodell und Betriebshinweise.
+
+## Aktuelle Arbeitsdokumente
+
+| Datei | Zweck |
+|---|---|
+| [`planung-webui.md`](planung-webui.md) | Offene Web-UI-Prüfungen und optionale Verbesserungen |
+| [`planung.md`](planung.md) | Ursprüngliche Produktspezifikation; ältere Phasen sind Historie |
+| [`planung-kachel-rework.md`](planung-kachel-rework.md) | Abgeschlossene Umsetzung des Kachel-Reworks |
+| [`STATUS.md`](STATUS.md) | Geprüfter Funktions-, Versions- und Dokumentationsstand |
+
+## Technische Referenz und Entscheidungen
 
 | Pfad | Inhalt |
 |---|---|
-| `architecture/steam-plugin-und-kacheln.md` | Steam-/Millennium-Erkennung, Plugin-System, Kachel-UI |
-| `architecture/webui-konzept.md` (+ `.html`) | Abgleich Web-UI-Konzept und gelieferte Vorlage (Phasen 1–4, Historie) |
-| `planung-kachel-rework.md` | Checkliste der Kachel-Rework-Phasen A–G (Android/Agent) |
-| `planung-webui.md` | **aktuelle** Web-UI-Checkliste: erledigt + offene Phasen W1–W5 |
-| `decisions/ADR-001-desktop-app.md` | Entscheidung: Desktop-App (Fenster + Tray), kein Autostart |
-| `decisions/ADR-002-windows-auto-logon.md` | Entscheidung: One-Shot-Auto-Login nach Wake-on-LAN (Winlogon, Task `\PC Agent WoL`) |
-| `planung.md` | große Planung/Spezifikation (Status-Quelle im Repo) |
-| `releases/` | Release-Notizen je Version |
-| `projektstruktur.md` | Vorschlag zur Projekt-/Vault-Struktur (nicht verbindlich) |
+| [`architecture/steam-plugin-und-kacheln.md`](architecture/steam-plugin-und-kacheln.md) | Abgeschlossene technische Checkliste; Steam zeigt aktuell nur Ladezustand und Spielname |
+| [`architecture/webui-konzept.md`](architecture/webui-konzept.md) | Historischer Entwurf und Abgleich der Web-UI-Phasen 1–4 |
+| [`decisions/ADR-001-desktop-app.md`](decisions/ADR-001-desktop-app.md) | Desktop-App mit Fenster und Tray; kein Agent-Autostart |
+| [`decisions/ADR-002-windows-auto-logon.md`](decisions/ADR-002-windows-auto-logon.md) | One-Shot-Auto-Login nach Wake-on-LAN |
+| [`projektstruktur.md`](projektstruktur.md) | Vorschlag zur Projekt- und Vault-Struktur; nicht verbindlich |
 
-Einstieg von außen:
+## Release-Notizen und Befunde
 
-- `../AGENTS.md` – Regeln, Befehle, Gotchas (Einstiegspunkt für Coding-Agents)
-- `../Readme.md` – Einstieg für Menschen
-- `../ROADMAP.md`, `../SECURITY.md`, `../CREDITS.md`
-- `../Desktop App/` – WinForms-App, Bauen mit `build.ps1`
+`releases/` enthält versionsbezogene historische Notizen. Sie dokumentieren jeweils den Stand zum Zeitpunkt des Releases und beschreiben nicht zwingend das aktuelle Verhalten.
+
+[`steam-download-fortschritt-befund.md`](steam-download-fortschritt-befund.md) hält den früheren Steam-Fortschrittsfehler und dessen zwischenzeitliche Lösung fest; Fortschritts-, Tempo- und Restzeitanzeige wurden später bewusst entfernt.
+
+Außerhalb dieses Ordners:
+
+- [`../PC Agent Rust/README.md`](../PC%20Agent%20Rust/README.md) – Agent, API, Start, Build und Simulation.
+- [`../plugin-catalog/README.md`](../plugin-catalog/README.md) – Plugin-Pakete und Katalog.
+- [`../CREDITS.md`](../CREDITS.md) – verwendete Projekte und Bibliotheken.

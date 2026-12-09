@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Net;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -59,20 +60,61 @@ internal sealed class MainForm : Form
         Margin = new Padding(0, 4, 0, 2),
     };
 
+    private readonly ComboBox _cmbBind = new()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList,
+        Width = 220,
+        Margin = new Padding(0, 2, 8, 2),
+    };
+    private readonly TextBox _txtBindCustom = new()
+    {
+        Width = 220,
+        PlaceholderText = "z. B. 192.168.1.50",
+        Margin = new Padding(0, 2, 8, 2),
+    };
+    private readonly Button _btnSaveBind = NewButton("Bind-Adresse speichern");
+
+    private readonly Button _btnToggleWebUi = NewButton("Web-UI ausschalten");
+    private readonly Label _webUiState = new()
+    {
+        AutoSize = true,
+        ForeColor = SystemColors.GrayText,
+        Text = "Web-UI: wird geprueft ...",
+    };
+
+    private readonly CheckBox _chkMiniAutoStart = new()
+    {
+        Text = "Mini-Agent mit Windows starten (Anmeldung)",
+        AutoSize = true,
+        Margin = new Padding(0, 4, 0, 2),
+    };
+    private readonly Label _miniState = new()
+    {
+        AutoSize = true,
+        ForeColor = SystemColors.GrayText,
+        Text = "Mini-Agent: wird geprueft ...",
+    };
+    private readonly Button _btnEnsureMini = NewButton("Mini-Agent starten");
+
     private readonly ToolStripMenuItem _trayStatus = new("Status wird geprueft ...") { Enabled = false };
     private readonly ToolStripMenuItem _trayStart = new("Service starten");
     private readonly ToolStripMenuItem _trayStop = new("Service stoppen");
+    private readonly ToolStripMenuItem _trayWebUi = new("Web-UI ausschalten");
 
     private ServiceState _state = ServiceState.Stopped;
     private Color _dotColor = DotStopped;
     private bool _processRunning;
+    private bool _webUiEnabled = true;
+    private bool _miniRunning;
     private int _pendingSeconds;
     private DateTime _startingSince;
     private DateTime _lastAutoStart = DateTime.MinValue;
+    private DateTime _lastMiniStart = DateTime.MinValue;
     private bool _stopRequested;
     private bool _polling;
     private bool _exitRequested;
     private bool _trayHintShown;
+    private bool _updatingMiniAutoStart;
 
     public MainForm(EventWaitHandle activation)
     {
@@ -80,8 +122,8 @@ internal sealed class MainForm : Form
         Text = "PC Steuerung";
         Icon = Icons.App;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(440, 620);
-        MinimumSize = new Size(460, 640);
+        ClientSize = new Size(440, 800);
+        MinimumSize = new Size(460, 820);
         Font = new Font("Segoe UI", 9F);
 
         _dot.Paint += (_, e) =>
@@ -129,6 +171,25 @@ internal sealed class MainForm : Form
             _lastAutoStart = DateTime.MinValue;
         };
 
+        _cmbBind.Items.AddRange(new object[]
+        {
+            "0.0.0.0 (LAN)",
+            "127.0.0.1 (nur PC)",
+            "Eigene IP ...",
+        });
+        LoadBindControls();
+        _cmbBind.SelectedIndexChanged += (_, _) => UpdateBindControls();
+        _btnSaveBind.Click += OnSaveBind;
+
+        _btnToggleWebUi.Click += async (_, _) => await ToggleWebUiAsync();
+        _trayWebUi.Click += async (_, _) => await ToggleWebUiAsync();
+        _btnEnsureMini.Click += async (_, _) => await EnsureMiniAgentAsync(showMessage: true);
+        _webUiEnabled = _settings.WebUiEnabled;
+        _agent.SetServiceHost(_settings.BindAddress);
+        _chkMiniAutoStart.Checked = WindowsAutoStart.IsEnabled();
+        _settings.MiniAgentAutoStart = _chkMiniAutoStart.Checked;
+        _chkMiniAutoStart.CheckedChanged += (_, _) => OnMiniAutoStartChanged();
+
         _timer.Tick += async (_, _) => await PollAsync();
         _timer.Start();
 
@@ -168,11 +229,11 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 6,
+            RowCount = 9,
             Padding = new Padding(16, 14, 16, 10),
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int row = 0; row < 4; row++)
+        for (int row = 0; row < 7; row++)
         {
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
@@ -182,16 +243,19 @@ internal sealed class MainForm : Form
 
         root.Controls.Add(BuildStatusCard(), 0, 0);
         root.Controls.Add(BuildServiceGroup(), 0, 1);
-        root.Controls.Add(BuildPcGroup(), 0, 2);
-        root.Controls.Add(BuildToolsPanel(), 0, 3);
-        root.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 4);
+        root.Controls.Add(BuildWebUiGroup(), 0, 2);
+        root.Controls.Add(BuildMiniGroup(), 0, 3);
+        root.Controls.Add(BuildBindGroup(), 0, 4);
+        root.Controls.Add(BuildPcGroup(), 0, 5);
+        root.Controls.Add(BuildToolsPanel(), 0, 6);
+        root.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 7);
         root.Controls.Add(new Label
         {
             AutoSize = true,
             Margin = new Padding(0, 6, 0, 0),
             ForeColor = SystemColors.GrayText,
-            Text = "Service = lokaler pc-agent.exe  \u00b7  Web-UI: http://127.0.0.1:8000/",
-        }, 0, 5);
+            Text = "Service = pc-agent.exe  \u00b7  Mini = pc-mini-agent.exe  \u00b7  Web-UI getrennt schaltbar",
+        }, 0, 8);
 
         return root;
     }
@@ -227,13 +291,126 @@ internal sealed class MainForm : Form
 
     private Control BuildServiceGroup()
     {
-        var box = NewGroup("Service");
+        var box = NewGroup("Service (pc-agent.exe)");
         var layout = NewGroupLayout();
         AddRow(layout, _btnStart);
         AddRow(layout, _btnStop);
         AddRow(layout, _chkAutoStart, 0);
         box.Controls.Add(layout);
         return box;
+    }
+
+    private Control BuildWebUiGroup()
+    {
+        var box = NewGroup("Web-UI (getrennt vom Service)");
+        var layout = NewGroupLayout();
+        AddRow(layout, _webUiState);
+        AddRow(layout, _btnToggleWebUi, 0);
+        box.Controls.Add(layout);
+        return box;
+    }
+
+    private Control BuildMiniGroup()
+    {
+        var box = NewGroup("Mini-Agent (immer an)");
+        var layout = NewGroupLayout();
+        AddRow(layout, _miniState);
+        AddRow(layout, _btnEnsureMini);
+        AddRow(layout, _chkMiniAutoStart, 0);
+        box.Controls.Add(layout);
+        return box;
+    }
+
+    private Control BuildBindGroup()
+    {
+        var box = NewGroup("Bind-Adresse");
+        var layout = NewGroupLayout();
+        AddRow(layout, _cmbBind);
+        AddRow(layout, _txtBindCustom);
+        AddRow(layout, _btnSaveBind, 0);
+        box.Controls.Add(layout);
+        return box;
+    }
+
+    /// <summary>Zuletzt gespeicherte Bind-Adresse in die Auswahl uebernehmen.</summary>
+    private void LoadBindControls()
+    {
+        string saved = _settings.BindAddress?.Trim() ?? "0.0.0.0";
+        if (saved == "0.0.0.0")
+        {
+            _cmbBind.SelectedIndex = 0;
+        }
+        else if (saved == "127.0.0.1")
+        {
+            _cmbBind.SelectedIndex = 1;
+        }
+        else
+        {
+            _cmbBind.SelectedIndex = 2;
+            _txtBindCustom.Text = saved;
+        }
+
+        UpdateBindControls();
+    }
+
+    /// <summary>Custom-Feld nur bei "Eigene IP ..." bearbeitbar machen.</summary>
+    private void UpdateBindControls()
+    {
+        bool custom = _cmbBind.SelectedIndex == 2;
+        _txtBindCustom.Enabled = custom;
+        _btnSaveBind.Enabled = !custom || !string.IsNullOrWhiteSpace(_txtBindCustom.Text);
+    }
+
+    /// <summary>Speichert die Bind-Adresse; bei gueltiger Aenderung Auto-Neustart.</summary>
+    private async void OnSaveBind(object? sender, EventArgs e)
+    {
+        string target;
+        if (_cmbBind.SelectedIndex == 0)
+        {
+            target = "0.0.0.0";
+        }
+        else if (_cmbBind.SelectedIndex == 1)
+        {
+            target = "127.0.0.1";
+        }
+        else
+        {
+            target = _txtBindCustom.Text.Trim();
+            if (!IPAddress.TryParse(target, out IPAddress? parsed) ||
+                (parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                 target.Count(c => c == '.') != 3))
+            {
+                Warn("Bitte eine vollstaendige IP-Adresse eingeben (z. B. 192.168.1.50).");
+                return;
+            }
+        }
+
+        if (target == _settings.BindAddress)
+        {
+            _statusDetail.Text = "Bind-Adresse ist bereits " + target + ".";
+            return;
+        }
+
+        _settings.BindAddress = target;
+        _settings.Save();
+        _agent.SetServiceHost(target);
+
+        // Auto-Neustart, damit die neue Bind sofort gilt.
+        bool wasRunning = _processRunning;
+        if (wasRunning)
+        {
+            _stopRequested = true;
+            await StopServiceAsync();
+            _processRunning = false;
+            _stopRequested = false;
+            await StartServiceAsync();
+        }
+
+        _statusDetail.Text = wasRunning
+            ? "Bind-Adresse auf " + target + " geaendert, Service startet neu \u2026"
+            : "Bind-Adresse auf " + target + " gespeichert (gilt beim naechsten Start).";
+        UpdateControls();
+        await PollAsync();
     }
 
     private Control BuildPcGroup()
@@ -317,6 +494,7 @@ internal sealed class MainForm : Form
             _trayStart,
             _trayStop,
             new ToolStripSeparator(),
+            _trayWebUi,
             web,
             exit,
         });
@@ -330,7 +508,14 @@ internal sealed class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        _ = PollAsync();
+        _ = InitializeAsync();
+    }
+
+    /// <summary>Mini-Agent sicherstellen, dann normalen Status pollen.</summary>
+    private async Task InitializeAsync()
+    {
+        await EnsureMiniAgentAsync(showMessage: false);
+        await PollAsync();
     }
 
     private async Task PollAsync()
@@ -346,6 +531,8 @@ internal sealed class MainForm : Form
             ServiceStatus? status = await _agent.GetStatusAsync();
             _processRunning = _agent.IsServiceRunning();
             ApplyStatus(status);
+            await RefreshMiniAsync();
+            await WatchdogAsync();
         }
         catch
         {
@@ -355,6 +542,8 @@ internal sealed class MainForm : Form
         {
             _polling = false;
         }
+
+        UpdateControls();
     }
 
     /// <summary>
@@ -364,6 +553,7 @@ internal sealed class MainForm : Form
     private void ApplyStatus(ServiceStatus? status)
     {
         _pendingSeconds = status?.PendingShutdown ?? 0;
+        _webUiEnabled = status?.WebUiEnabled ?? _settings.WebUiEnabled;
 
         if (status != null)
         {
@@ -405,9 +595,6 @@ internal sealed class MainForm : Form
             SetState(ServiceState.Error, DotError, "Service nicht gefunden",
                 "pc-agent.exe fehlt neben der App bzw. im Ordner \"PC Agent Rust\".");
         }
-
-        Watchdog();
-        UpdateControls();
     }
 
     private void SetState(ServiceState state, Color color, string title, string detail)
@@ -418,11 +605,48 @@ internal sealed class MainForm : Form
         _statusDetail.Text = detail;
     }
 
+    /// <summary>Mini-Agent-Status holen; bei Autostart auch neu starten.</summary>
+    private async Task RefreshMiniAsync()
+    {
+        _miniRunning = await _agent.IsMiniRunningAsync();
+        if (!_miniRunning && _settings.MiniAgentAutoStart &&
+            (DateTime.UtcNow - _lastMiniStart).TotalSeconds >= 20)
+        {
+            _lastMiniStart = DateTime.UtcNow;
+            await EnsureMiniAgentAsync(showMessage: false);
+        }
+
+        _miniState.Text = _miniRunning
+            ? "Mini-Agent l\u00e4uft (Port 8001)."
+            : _agent.MiniExeFound
+                ? "Mini-Agent ist aus."
+                : "pc-mini-agent.exe wurde nicht gefunden.";
+    }
+
+    private async Task EnsureMiniAgentAsync(bool showMessage)
+    {
+        (bool ok, string message) = await _agent.EnsureMiniAsync();
+        _miniRunning = ok;
+        if (showMessage)
+        {
+            if (ok)
+            {
+                _tray.ShowBalloonTip(3000, "PC Steuerung", message, ToolTipIcon.Info);
+            }
+            else
+            {
+                Warn(message);
+            }
+        }
+
+        UpdateControls();
+    }
+
     /// <summary>
     /// Watchdog: startet einen gestoppten Dienst hoechstens alle 20 s neu.
     /// Nach einem manuellen "Service stoppen" bleibt der Dienst aus.
     /// </summary>
-    private void Watchdog()
+    private async Task WatchdogAsync()
     {
         if (!_settings.AutoStart || _stopRequested || !_agent.ExeFound ||
             _state != ServiceState.Stopped)
@@ -436,13 +660,31 @@ internal sealed class MainForm : Form
         }
 
         _lastAutoStart = DateTime.UtcNow;
-        StartService();
+        await StartServiceAsync();
     }
 
-    /// <summary>Startet `pc-agent.exe` und zeigt sofort "wird gestartet ..." (gelb).</summary>
-    private void StartService()
+    /// <summary>
+    /// Startet `pc-agent.exe` bevorzugt ueber den Mini-Agenten und zeigt sofort
+    /// "wird gestartet ..." (gelb). Ohne Mini-Agent wird direkt gestartet.
+    /// </summary>
+    private async Task StartServiceAsync()
     {
-        (bool ok, string message) = _agent.Start();
+        (bool miniOk, _) = await _agent.EnsureMiniAsync();
+        if (miniOk)
+        {
+            (bool started, _) = await _agent.StartMainViaMiniAsync(
+                _settings.BindAddress, _settings.WebUiEnabled);
+            if (started)
+            {
+                _startingSince = DateTime.UtcNow;
+                _processRunning = true;
+                SetState(ServiceState.Starting, DotStarting, "Service wird gestartet \u2026",
+                    "Der Mini-Agent hat den Service angefordert.");
+                return;
+            }
+        }
+
+        (bool ok, string message) = _agent.Start(_settings.BindAddress, _settings.WebUiEnabled);
         if (!ok)
         {
             SetState(ServiceState.Error, DotError, "Service konnte nicht starten", message);
@@ -455,11 +697,86 @@ internal sealed class MainForm : Form
             "Der lokale Dienst antwortet noch nicht.");
     }
 
+    /// <summary>Stoppt den Service bevorzugt ueber den Mini-Agenten.</summary>
+    private async Task<(bool Ok, string Message)> StopServiceAsync()
+    {
+        if (await _agent.IsMiniRunningAsync())
+        {
+            (bool ok, string message) = await _agent.StopMainViaMiniAsync();
+            if (ok)
+            {
+                return (ok, message);
+            }
+        }
+
+        return _agent.Stop();
+    }
+
+    /// <summary>Schaltet nur die Web-UI; der Service und die API laufen weiter.</summary>
+    private async Task ToggleWebUiAsync()
+    {
+        bool target = !_webUiEnabled;
+        bool online = _state == ServiceState.Running;
+        if (online)
+        {
+            string? error = await _agent.SetWebUiAsync(target);
+            if (error is not null)
+            {
+                Warn($"Web-UI umschalten fehlgeschlagen: {error}");
+                return;
+            }
+        }
+
+        _webUiEnabled = target;
+        _settings.WebUiEnabled = target;
+        _settings.Save();
+        UpdateControls();
+        if (online)
+        {
+            await PollAsync();
+        }
+    }
+
+    private void OnMiniAutoStartChanged()
+    {
+        if (_updatingMiniAutoStart)
+        {
+            return;
+        }
+
+        bool enabled = _chkMiniAutoStart.Checked;
+        if (WindowsAutoStart.SetEnabled(enabled, _agent.MiniExePath))
+        {
+            _settings.MiniAgentAutoStart = enabled;
+            _settings.Save();
+            return;
+        }
+
+        Warn("Autostart konnte nicht ge\u00e4ndert werden.");
+        _updatingMiniAutoStart = true;
+        _chkMiniAutoStart.Checked = !enabled;
+        _updatingMiniAutoStart = false;
+    }
+
     private void UpdateControls()
     {
         bool running = _state == ServiceState.Running;
         _btnStart.Enabled = !running && _state != ServiceState.Starting && _agent.ExeFound;
         _btnStop.Enabled = _processRunning;
+        _btnToggleWebUi.Enabled = _processRunning;
+        _btnToggleWebUi.Text = _webUiEnabled ? "Web-UI ausschalten" : "Web-UI einschalten";
+        _webUiState.Text = _processRunning
+            ? (_webUiEnabled
+                ? "Web-UI ist an \u00b7 API/Handy laufen weiter."
+                : "Web-UI ist aus \u00b7 API/Handy laufen weiter.")
+            : (_settings.WebUiEnabled
+                ? "Service aus \u00b7 Web-UI startet mit dem Service."
+                : "Service aus \u00b7 Web-UI bleibt beim Start aus.");
+        _btnWeb.Enabled = running && _webUiEnabled;
+        _btnEnsureMini.Enabled = !_miniRunning && _agent.MiniExeFound;
+        _chkMiniAutoStart.Enabled = _agent.MiniExeFound;
+        _trayWebUi.Text = _btnToggleWebUi.Text;
+        _trayWebUi.Enabled = _btnToggleWebUi.Enabled;
         _btnShutdown.Enabled = running;
         _btnHibernate.Enabled = running;
         _btnShutdown.Text = _pendingSeconds > 0
@@ -490,7 +807,7 @@ internal sealed class MainForm : Form
     private async void OnStartService(object? sender, EventArgs e)
     {
         _stopRequested = false;
-        StartService();
+        await StartServiceAsync();
         UpdateControls();
         await PollAsync();
     }
@@ -498,9 +815,9 @@ internal sealed class MainForm : Form
     private async void OnStopService(object? sender, EventArgs e)
     {
         // Manuell gestoppt: der Watchdog laesst den Dienst aus, bis "Service
-        // starten" gedrueckt wird.
+        // starten" gedrueckt wird. Der Mini-Agent laeuft weiter.
         _stopRequested = true;
-        (bool ok, string message) = _agent.Stop();
+        (bool ok, string message) = await StopServiceAsync();
         if (!ok)
         {
             Warn(message);
@@ -605,7 +922,7 @@ internal sealed class MainForm : Form
     {
         try
         {
-            Process.Start(new ProcessStartInfo($"http://127.0.0.1:{AgentController.Port}/")
+            Process.Start(new ProcessStartInfo(_agent.ServiceUrl.ToString())
             {
                 UseShellExecute = true,
             });

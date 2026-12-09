@@ -34,7 +34,7 @@ MIT, Lizenztext in `.agents/skills/LICENSE-obsidian-skills.txt`).
 | [getrandom](https://crates.io/crates/getrandom) | Zufall für Salt/Tokens |
 | [chrono](https://crates.io/crates/chrono) | Zeitstempel im Log |
 | [boa_engine](https://crates.io/crates/boa_engine) | Eingebettete JavaScript-Engine (reines Rust) für die Plugins |
-| [patches/windows-link](patches/windows-link) (eigenes Patch-Crate) | Bauen mit GNU-Toolchain ohne `dlltool`; das Build-Skript legt Alias-Importbibliotheken an, damit auch `cdylib`-Abhängigkeiten (boa_engine) linken |
+| [patches/windows-link](PC%20Agent%20Rust/patches/windows-link) (eigenes Patch-Crate) | Bauen mit GNU-Toolchain ohne `dlltool`; das Build-Skript legt Alias-Importbibliotheken an, damit auch `cdylib`-Abhängigkeiten (boa_engine) linken |
 
 ## Android-App
 

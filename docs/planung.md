@@ -60,14 +60,14 @@ Kein Ping, da Windows Ping oft blockiert. Stattdessen Verbindungsversuch auf Por
 
 ---
 
-## 2. Gewünschte Verbesserungen
+## 2. Historische Wunschliste (Status aktualisiert)
 
 | Feature | Status |
 |---|---|
-| Statusanzeige mit drei Zuständen | Gewünscht, Konzept steht |
+| Statusanzeige mit drei Zuständen | Umgesetzt; inzwischen um Start-/Fehlerzustände ergänzt |
 | Android-Widget für Ein/Aus | **Verworfen** (v0.9.5 entfernt, war nie gewollt) |
-| Bestätigungsdialog vor Herunterfahren | Gewünscht, in der App |
-| Timer "in X Stunden herunterfahren" | Gewünscht, Endpunkt `/shutdown?delay=` ist vorbereitet, Timer-Logik offen |
+| Bestätigungsdialog vor Herunterfahren | Umgesetzt |
+| Timer "in X Stunden herunterfahren" | Umgesetzt; Countdown wird vom Agenten verwaltet |
 | Abbrechen (`/abort`) | Umgesetzt im Agenten |
 | PWA-Weboberfläche auf dem PC | Verworfen |
 | Zugriff von unterwegs (VPN/Tailscale) | Verschoben, nicht nötig für den Heimnetz-Betrieb |
@@ -85,7 +85,11 @@ Kein Ping, da Windows Ping oft blockiert. Stattdessen Verbindungsversuch auf Por
 
 ---
 
-## 4. Offen
+## 4. Einmalige PC-Einrichtung
+
+Die folgenden Punkte sind keine offenen Entwicklungsaufgaben, sondern eine
+Checkliste für die Einrichtung auf einem konkreten PC. Sie hängen vom Gerät und
+Heimnetz ab.
 
 - [ ] Windows-Version des PCs
 - [ ] PC per Ethernet verbunden?
@@ -94,13 +98,13 @@ Kein Ping, da Windows Ping oft blockiert. Stattdessen Verbindungsversuch auf Por
 - [ ] MAC-Adresse der Netzwerkkarte ermittelt
 - [ ] Broadcast-Adresse des Heimnetzes festgelegt (z. B. `192.168.1.255`)
 - [ ] WoL mit fertiger App getestet
-- [ ] Autostart über Aufgabenplanung eingerichtet
+- [x] Autostart über Aufgabenplanung: bewusst deaktiviert; Desktop-App manuell starten
 - [ ] Energiepläne auf dem PC geprüft (`powercfg /list`), falls ein Plan fehlt
-- [ ] Android-App: Ein/Aus, Status, Energieplan, Bestätigungsdialog
-- [ ] Timer serverseitig umgesetzt
+- [x] Android-App: Ein/Aus, Status, Energieplan, Bestätigungsdialog
+- [x] Timer und Countdown umgesetzt
 - [x] Routinen statt Zeitplan (Auslöser + Aktionen, PC bleibt wach/entsperrt,
       umgesetzt v0.14.0)
-- [ ] Name und Design der App
+- [x] Name und Design der App festgelegt: PC Steuerung
 
 ---
 
@@ -156,12 +160,12 @@ statt Dateiname, optionaler Auto-Rücklauf nach X Minuten.
 
 ---
 
-## 8. Web-Oberfläche Phase 1 (13.11.2026)
+## 8. Web-Oberfläche Phase 1 (13.11.2026, Historie)
 
 Die Vorlage `docs/architecture/webui-konzept.html` wird als dunkles Dashboard umgesetzt, aufgeteilt
 in `page.html` (Gerüst), `app.css` und `app.js` – alle drei per `include_str!` im Binary.
 
-**Entschieden:** ein Gerät (keine Geräte-Sidebar), keine Benutzer/Rollen, Polling alle
+**Damals entschieden:** ein Gerät (keine Geräte-Sidebar), keine Benutzer/Rollen, Polling alle
 2 s mit Pause bei verstecktem Tab, nur dunkel (Farben als CSS-Variablen), Labels ab
 12 px, Status mit Text und Symbol, CSRF-Kopfzeile `X-PC-Steuerung: 1` für localhost.
 
@@ -174,7 +178,7 @@ Game-Kachel mit Spielauswahl/Start/Stop/Scan, Fehlerzustand bei 401/Timeout.
 
 ---
 
-## 9. Web-Oberfläche Phase 2 (13.11.2026)
+## 9. Web-Oberfläche Phase 2 (13.11.2026, Historie)
 
 - **`GET /metrics`** – `cpu_percent` (eine Nachkommastelle), `cpu_cores`, `ram_used_mb`,
   `ram_total_mb`, `ram_percent`, `uptime_s`. CPU aus zwei `GetSystemTimes`-Stichproben
@@ -189,19 +193,19 @@ Game-Kachel mit Spielauswahl/Start/Stop/Scan, Fehlerzustand bei 401/Timeout.
 - **UI** – echte CPU-/RAM-Kacheln mit Sparkline (letzte 30 Messungen im Browser),
   Wake-Knopf ohne MAC-Eingabe.
 
-**Offen:** SSE, mehrere PCs (CORS), Rollen/Rechte.
+**Damals offen:** SSE, mehrere PCs (CORS), Rollen/Rechte – inzwischen umgesetzt.
 
 
 
-## 10. Web-Oberfläche Phase 4: Routinen (14.11.2026)
+## 10. Web-Oberfläche Phase 4: Routinen (14.11.2026, Historie)
 
 **Ziel:** Auslöser + Aktionen im Agenten statt eines externen Zeitplans, dazu
 ein eigener Bestätigungsdialog (letzter offener Punkt aus dem Phase-3-Konzept).
 
-**Entschieden:**
+**Damals entschieden:**
 
 - **Auslöser:** Uhrzeit (`HH:MM`, optional Wochentage Mo–So) oder „nur manuell“.
-  Ereignis-Auslöser („PC startet“, „Plugin endet“) sind bewusst zurückgestellt.
+  Ereignis-Auslöser wurden später ergänzt (Spiel beendet, Download fertig, Idle).
 - **Aktionen:** Herunterfahren (Verzögerung), Ruhezustand, Energieplan; bis zu
   drei je Routine, höchstens 20 Routinen.
 - **Einschalten entfällt:** Der Agent läuft nur bei eingeschaltetem PC; WoL
@@ -231,10 +235,14 @@ Minute innerhalb von 10 s, `last_run` gesetzt, `next_in` zeigt den Folgetag,
 manueller Lauf, 422 bei ungültiger Zeit, 200/404 beim Löschen, 403 ohne
 CSRF-Kopfzeile.
 
-**Offen:** Ereignis-Auslöser, mehrere Aktionen in der UI (API kann bis zu drei),
-Routinen in der Android-App.
+**Damals offen:** Ereignis-Auslöser und Routinen in der Android-App. Beide Punkte wurden später umgesetzt.
 
 ---
 
 - Verbindung nur im Heimnetz, VPN aus dem Plan entfernt.
 - Weboberfläche auf dem PC verworfen.
+
+
+## Aktueller Dokumentationsstand (02.12.2026)
+
+Diese Planungsdatei enthält weiterhin historische Spezifikationen. Die aktuellen Betriebs- und Entwicklungsangaben stehen in AGENTS.md, ROADMAP.md und docs/planung-webui.md. Historische Web-UI-Phasen sind in docs/architecture/webui-konzept.md beschrieben.

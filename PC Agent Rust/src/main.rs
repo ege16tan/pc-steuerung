@@ -10,6 +10,11 @@
 //!            sondern nur gelogt; /mode?simulate=true|false schaltet um.
 //!          - PC_WOL_Broadcast: Umgebungsvariable PC_WOL_BROADCAST fuer /wake.
 //!          - PC_AGENT_PORT (optional, Standard 8000) fuer Tests/Parallellauf.
+//!          - PC_AGENT_BIND (optional, Standard 0.0.0.0) fuer die Bind-Adresse:
+//!            0.0.0.0 = LAN, 127.0.0.1 = nur PC, oder eine eigene gueltige IP.
+//!          - PC_AGENT_WEBUI (optional, Standard 1): 0 startet mit ausgeschalteter
+//!            Web-UI (nur `/`, `/app.css`, `/app.js`; die API laeuft weiter).
+//!            Zur Laufzeit: POST /webui?enabled=0|1 (nur admin).
 //!          - PC_AGENT_CORS (optional): Origins fuer die Geraeteliste im
 //!            Browser, komma-getrennt; leer = kein CORS.
 //!          - Rollen: admin (alles) und viewer (nur lesen) in credentials.json.
@@ -165,6 +170,8 @@ fn migrate_legacy_data(exe_dir: &Path, data_dir: &Path) {
 async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
     // Zweite Referenz fuer den Live-Rundruf und die CORS-Schicht.
     let app = shared.clone();
+    // Bind-Adresse vor dem Move in den Routinen-Loop sichern.
+    let bind_host = app.bind_host.clone();
     let router = axum::Router::new()
         .route("/", axum::routing::get(routes::index))
         .route("/app.css", axum::routing::get(routes::app_css))
@@ -176,6 +183,7 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
         .route("/pairing-qr.svg", axum::routing::get(routes::pairing_qr))
         .route("/setup", axum::routing::post(routes::setup))
         .route("/mode", axum::routing::post(routes::set_mode))
+        .route("/webui", axum::routing::post(routes::webui_set))
         .route("/status", axum::routing::get(routes::status_ep))
         .route("/metrics", axum::routing::get(routes::metrics_ep))
         .route("/sensors", axum::routing::get(routes::sensors_ep))
@@ -269,11 +277,13 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
 
     // Bindung an 0.0.0.0:8000, damit das Handy im LAN zugreifen kann;
     // die Windows-Firewall fragt beim ersten Start einmalig nach.
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+    // `PC_AGENT_BIND` (Default 0.0.0.0) erlaubt 127.0.0.1 (nur PC) oder eine
+    // eigene IP; ungueltige Werte fallen intern auf 0.0.0.0 zurueck.
+    let listener = tokio::net::TcpListener::bind((bind_host.as_str(), port))
         .await
         .expect("Port binden");
     println!(
-        "PC-Agent laeuft auf http://0.0.0.0:{port} (SIMULATION={})",
+        "PC-Agent laeuft auf http://{bind_host}:{port} (SIMULATION={})",
         simulate
     );
     axum::serve(

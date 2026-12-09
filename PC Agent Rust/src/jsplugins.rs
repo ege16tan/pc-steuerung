@@ -93,13 +93,12 @@ pub struct Manifest {
     /// Datei im Plugin-Ordner (relativ), Standard `main.js`.
     pub entry: String,
 /// Freigegebene Host-Funktionen: `log`, `status`, `metrics`, `power`,
-    /// `games`, `process`, `steam`, `millennium_install`, `steam_control`.
+    /// `games`, `process`, `steam`, `steam_control`.
     ///
     /// `steam` gibt `pc.steam()` frei (read-only: Steam-Pfad, Millennium,
     /// laufende Downloads). Die Daten liest der Agent in `src/steam.rs`; das
     /// Plugin selbst bekommt keinen Dateisystem-Zugriff.
     ///
-    /// `millennium_install` erlaubt Installieren/Entfernen von Millennium-Skins/Plugins/Themes.
     /// `steam_control` erlaubt Steam-Download-Steuerung (Pause/Resume/Priorität) und Spiel-Start.
     pub permissions: Vec<String>,
     /// Abstand der `tick()`-Aufrufe; 0 = kein Takt.
@@ -1073,7 +1072,7 @@ pub fn emit_event(app: &Arc<App>, plugin_id: &str, name: &str, payload: Value) -
     let events = state
         .events
         .entry(plugin_id.to_string())
-        .or_insert_with(VecDeque::new);
+        .or_default();
     events.push_back(PluginEvent {
         name: name.to_string(),
         payload,
@@ -1607,13 +1606,6 @@ const PRELUDE: &str = r#"
     scanGames: function () { return call("scanGames", []); },
     gameConfig: function () { return call("gameConfig", []); },
     steam: function () { return call("steam", []); },
-    // Millennium Management (benoetigt Berechtigung "millennium_install")
-    millennium: {
-      install: function (type, urlOrPath) { return call("millenniumInstall", [String(type), String(urlOrPath)]); },
-      list: function () { return call("millenniumList", []); },
-      remove: function (id) { return call("millenniumRemove", [String(id)]); },
-      status: function () { return call("millenniumStatus", []); },
-    },
     // Steam Control (benoetigt Berechtigung "steam_control")
     steamControl: {
       pauseDownload: function (appId) { return call("steamPauseDownload", [String(appId)]); },
@@ -1731,7 +1723,6 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
         "emit" => Some("emit"),
         "clearLog" => Some("log"),
         "killProcesses" | "boost" | "cleanMemory" | "isAdmin" => Some("process"),
-        "millenniumInstall" | "millenniumList" | "millenniumRemove" | "millenniumStatus" => Some("millennium_install"),
         "steamPauseDownload" | "steamResumeDownload" | "steamSetPriority" | "steamSetBandwidthLimit" | "steamLaunchGame" | "steamLaunchWithMillennium" => Some("steam_control"),
         _ => None,
     };
@@ -1816,20 +1807,8 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
             let config = crate::games::load_config(app);
             Ok(serde_json::to_value(config).unwrap_or(Value::Null))
         }
-        // Steam nur lesen: Pfad, Millennium, Downloads, Tempo (src/steam.rs).
+        // Steam nur lesen: Pfad, Millennium-Erkennung und Downloads.
         "steam" => Ok(serde_json::to_value(crate::steam::status(app)).unwrap_or(Value::Null)),
-        // Millennium Management (benoetigt "millennium_install")
-        "millenniumInstall" => {
-            let type_ = args.get(0).and_then(Value::as_str).unwrap_or_default();
-            let url_or_path = args.get(1).and_then(Value::as_str).unwrap_or_default();
-            crate::steam::millennium_install(app, type_, url_or_path)
-        }
-        "millenniumList" => crate::steam::millennium_list(app),
-        "millenniumRemove" => {
-            let id = args.get(0).and_then(Value::as_str).unwrap_or_default();
-            crate::steam::millennium_remove(app, id)
-        }
-        "millenniumStatus" => crate::steam::millennium_status(app),
         // Steam Control (benoetigt "steam_control")
         "steamPauseDownload" => {
             let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
@@ -1889,7 +1868,7 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
             let events = state
                 .events
                 .entry(host.plugin_id.clone())
-                .or_insert_with(VecDeque::new);
+                .or_default();
             events.push_back(PluginEvent {
                 name,
                 payload,

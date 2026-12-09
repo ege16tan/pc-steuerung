@@ -1269,6 +1269,9 @@ fun MainApp(
     var route by remember { mutableStateOf<Route>(Route.Home) }
     var state by remember { mutableStateOf(AgentState()) }
     var message by remember { mutableStateOf<String?>(null) }
+    // Zuletzt gemeldete Bind-Adresse des Agenten + anstehender Hinweis bei Wechsel.
+    var lastBind by remember { mutableStateOf<String?>(null) }
+    var bindNotice by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var showShutdownConfirm by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
@@ -1332,6 +1335,7 @@ fun MainApp(
     // Warnungen (`GET /warnings`): Regeln, aktive Warnungen, Verlauf. Wie bei
     // Systemwerten wird nur geladen, solange die Seite offen ist.
     var warnings by remember { mutableStateOf<WarningsStatus?>(null) }
+    var warningsError by remember { mutableStateOf<String?>(null) }
     var warningsRefreshing by remember { mutableStateOf(false) }
     var warningsRefresh by remember { mutableIntStateOf(0) }
 
@@ -1479,6 +1483,22 @@ fun MainApp(
             snackbarHostState.showSnackbar(it)
             message = null
         }
+    }
+
+    // Hinweis bei Wechsel der Bind-Adresse (nur wenn der Agent erreichbar ist):
+    // "Schliessen" ueber das X (withDismissAction), "Aendern" fuehrt zu den
+    // Einstellungen/Profilen.
+    LaunchedEffect(bindNotice) {
+        val bind = bindNotice ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = context.getString(R.string.bind_changed, bind),
+            actionLabel = context.getString(R.string.bind_action_change),
+            withDismissAction = true,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            route = Route.Settings
+        }
+        bindNotice = null
     }
 
     // Plugins immer frisch laden, wenn die Startseite oder die Plugins-Seite
@@ -1816,13 +1836,15 @@ fun MainApp(
     suspend fun loadWarnings() {
         val result = withContext(Dispatchers.IO) {
             try {
-                parseWarnings(httpCall(active.base, "/warnings", active.authHeader()))
+                val body = httpCall(active.base, "/warnings", active.authHeader())
+                warningsLoadError(body) to parseWarnings(body)
             } catch (e: Exception) {
                 Log.e(TAG, "Warnungen nicht erreichbar", e)
-                WarningsStatus()
+                (e.message ?: "Verbindung fehlgeschlagen") to null
             }
         }
-        warnings = result
+        warningsError = result.first
+        if (result.first == null) warnings = result.second
         warningsRefreshing = false
     }
 
@@ -2380,6 +2402,18 @@ fun MainApp(
                 lastUpdatedAt = System.currentTimeMillis()
                 refreshing = false
                 if (next.status == PcStatus.ONLINE) wakePendingUntil = 0L
+                // Bind-Adresse: nur melden, wenn der Agent erreichbar ist und sich
+                // die Adresse gegenueber dem letzten Stand geaendert hat. Bei einem
+                // Wechsel auf 127.0.0.1 ist der Agent fuer Android nicht mehr
+                // erreichbar -> dann kommt bewusst kein Hinweis.
+                val bind = next.bindAddress
+                if (next.status == PcStatus.ONLINE && bind != null) {
+                    val previous = lastBind
+                    if (previous != null && previous != bind) {
+                        bindNotice = bind
+                    }
+                    lastBind = bind
+                }
                 // Nach dem Wecken schneller nachsehen, ob der PC hochkommt.
                 val fastPoll = wakePendingUntil > System.currentTimeMillis()
                 delay(if (fastPoll) 2000L else settings.refreshSeconds * 1000L)
@@ -2723,12 +2757,12 @@ fun MainApp(
                     ) {
                         WarningsPage(
                             status = warnings,
+                            error = warningsError,
                             refreshing = warningsRefreshing,
                             busy = busy,
                             onRefresh = { warningsRefreshing = true; warningsRefresh++ },
                             onSaveRules = { newRules ->
-                                val currentRules = warnings?.rules ?: emptyList()
-                                saveWarningsRules(currentRules + newRules)
+                                warnings?.let { status -> saveWarningsRules(status.rules + newRules) }
                             },
                         )
                     }
@@ -6639,6 +6673,7 @@ private fun SensorGroupTile(
 @Composable
 private fun WarningsPage(
     status: WarningsStatus?,
+    error: String?,
     refreshing: Boolean,
     busy: Boolean,
     onRefresh: () -> Unit,
@@ -6673,6 +6708,20 @@ private fun WarningsPage(
             }
 
             when {
+                error != null -> {
+                    Text(
+                        text = stringResource(R.string.warnings_unavailable),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        text = stringResource(R.string.warnings_load_error, error),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+
                 status == null -> Text(
                     text = stringResource(R.string.warnings_loading),
                     fontSize = 14.sp,

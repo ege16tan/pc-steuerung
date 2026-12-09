@@ -6,32 +6,90 @@ using System.Threading;
 namespace PcSteuerung.Desktop;
 
 /// <summary>Antwort von `GET /status`, soweit die App sie braucht.</summary>
-internal sealed record ServiceStatus(string PowerPlan, int PendingShutdown, bool Simulate);
+internal sealed record ServiceStatus(
+    string PowerPlan,
+    int PendingShutdown,
+    bool Simulate,
+    string BindAddress,
+    bool WebUiEnabled);
 
 /// <summary>
 /// Steuert den lokalen Rust-Dienst `pc-agent.exe`: Prozess starten/stoppen und
 /// HTTP-Aufrufe gegen `http://127.0.0.1:8000`. In der Oberflaeche heisst das
 /// immer "Service", der Dateiname bleibt technisch `pc-agent.exe`.
+///
+/// Zusaetzlich kennt die Klasse den dauerhaft laufenden Mini-Agenten
+/// (`pc-mini-agent.exe`, Port 8001), der den Service auf Anforderung startet.
 /// </summary>
 internal sealed class AgentController
 {
     public const int Port = 8000;
 
+    /// <summary>Port des Mini-Agenten (per `PC_AGENT_MINI_PORT` aenderbar).</summary>
+    public static readonly int MiniPort = ResolvePort("PC_AGENT_MINI_PORT", 8001);
+
     private const string ExeName = "pc-agent.exe";
+    private const string MiniExeName = "pc-mini-agent.exe";
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan ActionTimeout = TimeSpan.FromSeconds(6);
 
     private readonly HttpClient _http = new()
     {
-        BaseAddress = new Uri($"http://127.0.0.1:{Port}/"),
         // Zeitlimits kommen pro Aufruf (Status kurz, Aktionen laenger).
         Timeout = Timeout.InfiniteTimeSpan,
     };
 
+    /// <summary>Basis-URL des Service, passend zur eingestellten Bind-Adresse.</summary>
+    private Uri _serviceBase = BuildServiceBase("0.0.0.0");
+    private readonly HttpClient _mini = new()
+    {
+        BaseAddress = new Uri($"http://127.0.0.1:{MiniPort}/"),
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
     /// <summary>Pfad zu `pc-agent.exe` (null = nicht gefunden).</summary>
-    public string? ExePath { get; } = ResolveExe();
+    public string? ExePath { get; } = ResolveExecutable(ExeName, "PC_AGENT_EXE");
+
+    /// <summary>Pfad zu `pc-mini-agent.exe` (null = nicht gefunden).</summary>
+    public string? MiniExePath { get; } = ResolveExecutable(MiniExeName, "PC_AGENT_MINI_EXE");
 
     public bool ExeFound => ExePath != null;
+
+    public bool MiniExeFound => MiniExePath != null;
+
+    /// <summary>Basis-URL des Service passend zur eingestellten Bind-Adresse.</summary>
+    public Uri ServiceUrl => _serviceBase;
+
+    private static int ResolvePort(string name, int fallback) =>
+        int.TryParse(Environment.GetEnvironmentVariable(name), out int value) &&
+        value is > 0 and <= 65535
+            ? value
+            : fallback;
+
+    /// <summary>
+    /// Passt die HTTP-Basis an die Bind-Adresse an. `0.0.0.0`/`::`/leer werden
+    /// als localhost angesprochen, eine eigene IP direkt.
+    /// </summary>
+    public void SetServiceHost(string bindAddress)
+    {
+        _serviceBase = BuildServiceBase(bindAddress);
+    }
+
+    private static Uri BuildServiceBase(string bindAddress)
+    {
+        string host = string.IsNullOrWhiteSpace(bindAddress) ? "127.0.0.1" : bindAddress.Trim();
+        if (host is "0.0.0.0" or "::" or "*")
+        {
+            host = "127.0.0.1";
+        }
+
+        if (host.Contains(':'))
+        {
+            host = $"[{host}]";
+        }
+
+        return new Uri($"http://{host}:{Port}/");
+    }
 
     /// <summary>`GET /status`; null = keine (brauchbare) Antwort.</summary>
     public async Task<ServiceStatus?> GetStatusAsync()
@@ -39,7 +97,7 @@ internal sealed class AgentController
         using var cts = new CancellationTokenSource(StatusTimeout);
         try
         {
-            using HttpResponseMessage response = await _http.GetAsync("status", cts.Token)
+            using HttpResponseMessage response = await _http.GetAsync(new Uri(_serviceBase, "status"), cts.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -59,7 +117,13 @@ internal sealed class AgentController
                         ? Math.Max(seconds, 0)
                         : 0,
                 Simulate: root.TryGetProperty("simulate", out JsonElement simulate) &&
-                    simulate.ValueKind == JsonValueKind.True);
+                    simulate.ValueKind == JsonValueKind.True,
+                BindAddress: root.TryGetProperty("bind_address", out JsonElement bind) &&
+                    bind.ValueKind == JsonValueKind.String
+                        ? bind.GetString() ?? "0.0.0.0"
+                        : "0.0.0.0",
+                WebUiEnabled: !root.TryGetProperty("webui_enabled", out JsonElement webui) ||
+                    webui.ValueKind != JsonValueKind.False);
         }
         catch
         {
@@ -73,7 +137,7 @@ internal sealed class AgentController
         using var cts = new CancellationTokenSource(ActionTimeout);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/'));
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_serviceBase, path.TrimStart('/')));
             // Der Dienst verlangt fuer schreibende Aufrufe von localhost diese
             // Kopfzeile (Schutz gegen fremde Webseiten).
             request.Headers.TryAddWithoutValidation("X-PC-Steuerung", "1");
@@ -91,6 +155,105 @@ internal sealed class AgentController
         }
     }
 
+    /// <summary>Schaltet nur die Web-UI des Service (nicht den Service selbst).</summary>
+    public Task<string?> SetWebUiAsync(bool enabled) =>
+        PostAsync($"webui?enabled={(enabled ? 1 : 0)}");
+
+    /// <summary>Antwortet der Mini-Agent auf `GET /mini/ping`?</summary>
+    public async Task<bool> IsMiniRunningAsync()
+    {
+        using var cts = new CancellationTokenSource(StatusTimeout);
+        try
+        {
+            using HttpResponseMessage response = await _mini.GetAsync("mini/ping", cts.Token)
+                .ConfigureAwait(false);
+            return response.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Startet `pc-mini-agent.exe`, falls er noch nicht laeuft. Der Mini-Agent
+    /// bleibt danach eigenstaendig am Leben (auch wenn die App beendet wird).
+    /// </summary>
+    public async Task<(bool Ok, string Message)> EnsureMiniAsync()
+    {
+        if (await IsMiniRunningAsync().ConfigureAwait(false))
+        {
+            return (true, "Mini-Agent laeuft.");
+        }
+
+        if (MiniExePath is null)
+        {
+            return (false, $"{MiniExeName} wurde nicht gefunden.");
+        }
+
+        try
+        {
+            var info = new ProcessStartInfo(MiniExePath)
+            {
+                WorkingDirectory = Path.GetDirectoryName(MiniExePath)!,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+            Process.Start(info)?.Dispose();
+
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                await Task.Delay(150).ConfigureAwait(false);
+                if (await IsMiniRunningAsync().ConfigureAwait(false))
+                {
+                    return (true, "Mini-Agent gestartet.");
+                }
+            }
+
+            return (false, "Mini-Agent antwortet nicht auf Port 8001.");
+        }
+        catch (Exception error)
+        {
+            return (false, $"Mini-Agent konnte nicht starten: {error.Message}");
+        }
+    }
+
+    /// <summary>Startet den grossen Agenten ueber den Mini-Agenten.</summary>
+    public Task<(bool Ok, string Message)> StartMainViaMiniAsync(string bindAddress, bool webUi)
+    {
+        string bind = Uri.EscapeDataString(bindAddress);
+        return PostMiniAsync($"mini/start-main?bind={bind}&webui={(webUi ? 1 : 0)}");
+    }
+
+    /// <summary>Beendet den grossen Agenten ueber den Mini-Agenten.</summary>
+    public Task<(bool Ok, string Message)> StopMainViaMiniAsync() =>
+        PostMiniAsync("mini/stop-main");
+
+    private async Task<(bool Ok, string Message)> PostMiniAsync(string path)
+    {
+        using var cts = new CancellationTokenSource(ActionTimeout);
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/'));
+            request.Headers.TryAddWithoutValidation("X-PC-Steuerung", "1");
+            using HttpResponseMessage response = await _mini.SendAsync(request, cts.Token)
+                .ConfigureAwait(false);
+            string body = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            return response.IsSuccessStatusCode
+                ? (true, body)
+                : (false, $"HTTP {(int)response.StatusCode}: {body}");
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, "Zeitueberschreitung");
+        }
+        catch (Exception error)
+        {
+            return (false, error.Message);
+        }
+    }
+
     /// <summary>Laeuft `pc-agent.exe` (unabhaengig davon, ob er antwortet)?</summary>
     public bool IsServiceRunning()
     {
@@ -104,7 +267,7 @@ internal sealed class AgentController
     }
 
     /// <summary>Dienst als Hintergrundprozess starten (kein Konsolenfenster).</summary>
-    public (bool Ok, string Message) Start()
+    public (bool Ok, string Message) Start(string bindAddress, bool webUi)
     {
         if (IsServiceRunning())
         {
@@ -126,6 +289,10 @@ internal sealed class AgentController
                 WindowStyle = ProcessWindowStyle.Hidden,
             };
             info.Environment["PC_AGENT_PORT"] = Port.ToString();
+            // Bind-Adresse (0.0.0.0 = LAN, 127.0.0.1 = nur PC, oder eigene IP).
+            info.Environment["PC_AGENT_BIND"] = bindAddress;
+            // Gewuenschter Web-UI-Zustand beim Start (getrennt vom Service).
+            info.Environment["PC_AGENT_WEBUI"] = webUi ? "1" : "0";
             // Echtbetrieb ist Standard; Simulation nur bewusst einschalten.
             // Immer setzen (nicht nur wenn leer), damit ein global gesetztes
             // PC_AGENT_SIMULATE=1 nicht den Echtbetrieb überschreibt.
@@ -230,12 +397,12 @@ internal sealed class AgentController
     }
 
     /// <summary>
-    /// Sucht `pc-agent.exe`: Umgebungsvariable, dann neben der EXE und bis zu
+    /// Sucht eine Agent-EXE: Umgebungsvariable, dann neben der EXE und bis zu
     /// acht Ebenen darueber (Entwicklung: Repo-Wurzel, Installation: {app}).
     /// </summary>
-    private static string? ResolveExe()
+    private static string? ResolveExecutable(string exeName, string environmentVariable)
     {
-        string? fromEnvironment = Environment.GetEnvironmentVariable("PC_AGENT_EXE");
+        string? fromEnvironment = Environment.GetEnvironmentVariable(environmentVariable);
         if (!string.IsNullOrWhiteSpace(fromEnvironment) && File.Exists(fromEnvironment))
         {
             return fromEnvironment;
@@ -244,23 +411,23 @@ internal sealed class AgentController
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         for (int level = 0; level < 8 && directory != null; level++, directory = directory.Parent)
         {
-            string direct = Path.Combine(directory.FullName, ExeName);
+            string direct = Path.Combine(directory.FullName, exeName);
             if (File.Exists(direct))
             {
                 return direct;
             }
 
-            // Entwicklung: pc-agent.exe liegt als Geschwister-Ordner "PC Agent Rust".
+            // Entwicklung: die Agenten liegen als Geschwister-Ordner "PC Agent Rust".
             if (directory.Parent != null)
             {
-                string sibling = Path.Combine(directory.Parent.FullName, "PC Agent Rust", ExeName);
+                string sibling = Path.Combine(directory.Parent.FullName, "PC Agent Rust", exeName);
                 if (File.Exists(sibling))
                 {
                     return sibling;
                 }
             }
 
-            string inFolder = Path.Combine(directory.FullName, "PC Agent Rust", ExeName);
+            string inFolder = Path.Combine(directory.FullName, "PC Agent Rust", exeName);
             if (File.Exists(inFolder))
             {
                 return inFolder;
@@ -269,7 +436,7 @@ internal sealed class AgentController
             // dist-Ordner neben der Repo-Wurzel.
             if (directory.Parent != null)
             {
-                string dist = Path.Combine(directory.Parent.FullName, "dist", ExeName);
+                string dist = Path.Combine(directory.Parent.FullName, "dist", exeName);
                 if (File.Exists(dist))
                 {
                     return dist;

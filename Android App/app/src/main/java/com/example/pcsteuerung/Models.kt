@@ -46,4 +46,5 @@ data class AgentState(
     val plan: String = "?",
     val pending: Int = 0,
     val simulate: Boolean? = null,
+    val bindAddress: String? = null,
 )

@@ -174,6 +174,7 @@ impl LoginLimiter {
 /// Veraenderbarer Zustand; alles ueber den Mutex geschuetzt.
 pub struct InnerApp {
     pub simulate: bool,
+    pub webui_enabled: bool,
     pub sim_plan: Option<String>,
     pub pending_at: Option<f64>,
     pub pending_seconds: i64,
@@ -187,6 +188,8 @@ pub struct App {
     pub inner: Mutex<InnerApp>,
     /// HTTP-Port fuer die Verbindungs-QR-Anzeige.
     pub port: u16,
+    /// Bind-Adresse des Servers (aus `PC_AGENT_BIND`, Standard `0.0.0.0`).
+    pub bind_host: String,
     /// Env `PC_AGENT_TOKEN` beim Start (feste Quelle, wie im Python-Agent).
     pub token: String,
     /// Logdatei im gemeinsamen Datenordner.
@@ -244,6 +247,7 @@ impl App {
         App {
             inner: Mutex::new(InnerApp {
                 simulate,
+                webui_enabled: std::env::var("PC_AGENT_WEBUI").map(|v| v != "0").unwrap_or(true),
                 sim_plan: None,
                 pending_at: None,
                 pending_seconds: 0,
@@ -252,6 +256,7 @@ impl App {
                 token_credentials,
             }),
             port,
+            bind_host: bind_host_from_env(),
             token,
             log_file,
             creds_file,
@@ -273,6 +278,26 @@ impl App {
             login_limiter: Mutex::new(LoginLimiter::default()),
             live: crate::live::LiveHub::new(crate::live::cors_origins_from_env()),
         }
+    }
+}
+
+/// Bind-Adresse aus `PC_AGENT_BIND` (Standard `0.0.0.0`).
+/// Erlaubt sind gueltige IPv4/IPv6-Adressen und `localhost`; alles andere
+/// faellt auf den Default zurueck (damit der Agent immer startet).
+pub fn bind_host_from_env() -> String {
+    match std::env::var("PC_AGENT_BIND") {
+        Ok(value) => {
+            let trimmed = value.trim();
+            if trimmed.eq_ignore_ascii_case("localhost") {
+                "localhost".to_string()
+            } else if trimmed.parse::<std::net::IpAddr>().is_ok() {
+                trimmed.to_string()
+            } else {
+                eprintln!("Warnung: Ungueltige PC_AGENT_BIND '{trimmed}', nutze 0.0.0.0");
+                "0.0.0.0".to_string()
+            }
+        }
+        Err(_) => "0.0.0.0".to_string(),
     }
 }
 

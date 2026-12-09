@@ -316,6 +316,7 @@
     <string name="warnings_loading">Lade Warnungen …</string>
     <string name="warnings_unavailable">Nicht verfügbar</string>
     <string name="warnings_unavailable_hint">Der Agent liefert keine Warnungen. Prüfe, ob der Agent aktuell ist (Route /warnings).</string>
+    <string name="warnings_load_error">Warnungen konnten nicht geladen werden: %1$s. Deine zuletzt geladenen Regeln bleiben erhalten. Tippe auf Aktualisieren, um es erneut zu versuchen.</string>
     <string name="warnings_rules_title">Warnregeln</string>
     <string name="warnings_active_title">Aktuell ausgelöst</string>
     <string name="warnings_history_title">Verlauf</string>
@@ -532,4 +533,6 @@
     <string name="autologon_section_arm">FÜR DEN NÄCHSTEN START</string>
     <string name="autologon_section_wake">JETZT WECKEN</string>
     <string name="autologon_section_risk">RISIKO</string>
+    <string name="bind_changed">Bind-Adresse geaendert: %1$s</string>
+    <string name="bind_action_change">Aendern</string>
 </resources>

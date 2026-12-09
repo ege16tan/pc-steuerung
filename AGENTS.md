@@ -12,20 +12,35 @@ Status).
 - `Desktop App/` – WinForms-Desktop-App (.NET 8): Fenster + Tray-Symbol in **einer**
   EXE (`dist\PC Steuerung.exe`), startet/stoppt den Rust-Agenten per HTTP.
 - `Android App/` – Kotlin/Jetpack Compose-Client, läuft auf dem Handy.
-- **Kein Autostart mehr:** Die PowerShell-Aufgaben in der Aufgabenplanung sind
-  deaktiviert (`\PC Agent`, `\PC Steuerung Agent`, `\PC Steuerung Tray`); gestartet
-  wird über das Desktop-Symbol. Einzige Ausnahme ist der schmale, in ADR-002
-  dokumentierte Task `\PC Agent WoL`: er startet **nicht** den Agenten, sondern
-  importiert on-demand eine kurzlebige `.reg` für den One-Shot-Auto-Login.
+- **Autostart:** Der grosse Agent (`pc-agent.exe`) startet weiterhin **nicht**
+  automatisch mit Windows. Neu ist der schlanke, dauerhaft laufende
+  `pc-mini-agent.exe` (Port 8001, standardmaessig nur `127.0.0.1`): er laeuft
+  optional per HKCU-Run-Eintrag ab der Windows-Anmeldung und startet den grossen
+  Agenten erst auf Anforderung der Desktop-App (Watchdog/„Service starten“).
+  Die Checkbox „Mini-Agent mit Windows starten“ ist standardmaessig **aus**.
+  Die drei alten PowerShell-Aufgaben (`\PC Agent`, `\PC Steuerung Agent`,
+  `\PC Steuerung Tray`) bleiben deaktiviert. Einzige weitere Ausnahme ist der
+  schmale, in ADR-002 dokumentierte Task `\PC Agent WoL`: er startet **nicht**
+  den Agenten, sondern importiert on-demand eine kurzlebige `.reg` fuer den
+  One-Shot-Auto-Login.
+- **Web-UI getrennt schaltbar:** `PC_AGENT_WEBUI` (Default `1`) und
+  `POST /webui?enabled=0|1` schalten nur `/`, `/app.css` und `/app.js`; API,
+  Handy und Desktop laufen weiter. Vor der Ersteinrichtung ist Abschalten
+  gesperrt (die Web-UI ist die Setup-Seite).
 - Die frühere Python-Version liegt archiviert unter
   https://github.com/ege16tan/pc-steuerung-python und wird nicht mehr gepflegt.
+- **Dokumentation:** Einstieg ist `docs/README.md`; laufende Übersichten sind
+  `Readme.md`, `ROADMAP.md`, `SECURITY.md` und `docs/planung-webui.md`. Historische
+  Release-Notizen und ADRs bleiben unter `docs/`.
 
 ## Befehle
 
 - **Desktop-App bauen:** `powershell -ExecutionPolicy Bypass -File "Desktop App\build.ps1"`
-  → `dist\PC Steuerung.exe` (framework-abhängig, braucht .NET 8 Desktop-Runtime;
+  → `dist\PC Steuerung.exe` plus `pc-agent.exe` und `pc-mini-agent.exe`
+  (framework-abhängig, braucht .NET 8 Desktop-Runtime;
   `-SelfContained` für eine EXE ohne Runtime). Start per Desktop-Symbol; das Fenster
-  zeigt Status, Start/Stop, Herunterfahren/Abbrechen, Ruhezustand, Web-UI, Beenden.
+  zeigt Status, Start/Stop, Herunterfahren/Abbrechen, Ruhezustand, Web-UI, den
+  Mini-Agenten und Beenden.
 - **Release bauen:** `Android App` → `gradlew.bat assembleRelease` (braucht
   `app\keystore.properties` + `.jks`; ohne Keystore gibt es kein updatefähiges APK –
   genau das fehlte v0.13.0 zuerst) und `Desktop App\build.ps1`. Hochladen mit
@@ -43,7 +58,17 @@ Status).
   `docs/planung-webui.md`, Kachel-Rework-Phasen in `docs/planung-kachel-rework.md`,
   Release-Notizen in `docs/releases/`.
 - `PC_AGENT_TOKEN` (Fallback-Schutz, bleibt kompatibel; leer = Open-Modus nur bei localhost).
-- `PC_AGENT_SIMULATE` (Default `0` im Manager) = echte Aktion; `1` = Simulation (nur Loggen).
+- `PC_AGENT_BIND` (Default `0.0.0.0`) = Bind-Adresse des Servers: `0.0.0.0` (LAN),
+  `127.0.0.1` (nur PC) oder eine eigene gueltige IP. In der Desktop-App unter
+  „Bind-Adresse" als Vorlage + Custom waehlbar; Aenderung startet den Service neu.
+  `127.0.0.1` deaktiviert den LAN-Zugriff (Handy/Web-UI von fremden Geraeten).
+- `PC_AGENT_WEBUI` (Default `1`) = `0` startet den Agenten mit ausgeschalteter
+  Web-UI. Zur Laufzeit `POST /webui?enabled=0|1` (nur `admin` mit CSRF).
+- `PC_AGENT_MINI_PORT` (Default `8001`) und `PC_AGENT_MINI_BIND`
+  (Default `127.0.0.1`) steuern den Mini-Agenten. Fuer LAN-Zugriff bewusst
+  `PC_AGENT_MINI_BIND=0.0.0.0` setzen; schreibende Remote-Aufrufe brauchen dann
+  eine `admin`-Anmeldung aus `credentials.json`.
+- `PC_AGENT_SIMULATE` (Default `1` im Agent-Binary, von der Desktop-App auf `0` gesetzt) = Simulation bei `1`, echte Aktionen bei `0`.
   Simulation nur bewusst einschalten; destruktive Aufrufe (Shutdown) immer mit Countdown testen.
 - `PC_WOL_BROADCAST` (Default `192.168.1.255`) = Broadcast-Ziel für `/wake`.
 - `PC_AGENT_CORS` (Default leer) = Komma-getrennte Origins, die die Geräteliste im
@@ -53,8 +78,7 @@ Status).
   Nur eine Tray-Instanz gleichzeitig (Mutex `Local\PCSteuerungTray`).
 - Push-Schutz: `scripts/check-sensitive.sh` (Pre-Push-Hook in `.githooks/`,
   aktivieren mit `scripts/install-hooks.ps1`); GitHub Actions prüft dasselbe.
-- **Entwicklungsversion:** öffentlich, Simulationsmodus als Default. Vor einer
-  Veröffentlichung die Checkliste in `SECURITY.md` beachten.
+- **Sicherheit:** Das Agent-Binary startet im Simulationsmodus; die Desktop-App startet den Echtbetrieb. Vor Netzwerkbetrieb und Veröffentlichung die Hinweise in `SECURITY.md` beachten.
 
 ## Architektur / Wichtige Fakten
 
@@ -67,7 +91,7 @@ Status).
   `GET /routine-templates`,
   `GET /ping`, `GET /setup-status`, `GET /pairing-info`, `GET /pairing-qr.svg`,
   `POST /setup`, `POST /mode?simulate=`, `GET /` (Web-UI-Gerüst),
-  `GET /app.css`, `GET /app.js`,
+  `GET /app.css`, `GET /app.js`, `POST /webui?enabled=`,
   `GET /plugins`, `POST /plugins/{id}/start?game=&auto=`, `POST /plugins/{id}/stop`,
   `GET /plugins/{id}/output?lines=`, `GET /plugins/{id}/bundle`,
   `GET /plugins/{id}/events`, `GET /plugins/{id}/data`,
@@ -76,6 +100,11 @@ Status).
   `GET /plugin-catalog`, `POST /plugins/{id}/install`, `DELETE /plugins/{id}`,
   `GET /games`, `POST /games/scan`, `GET /game-config`, `POST /game-config`,
   `GET /steam`, `GET /downloads`, `GET /warnings`, `POST /warnings`.
+- **Mini-Agent** (`src/bin/mini-agent.rs`, Port 8001): `GET /mini/ping`,
+  `POST /mini/start-main?bind=&webui=`, `POST /mini/stop-main`,
+  `POST /wake?mac=&port=`. Schreibende Aufrufe von localhost brauchen
+  `X-PC-Steuerung: 1`, entfernte eine `admin`-Anmeldung. Der Mini-Agent startet
+  `pc-agent.exe` nur, wenn er laeuft, und beendet ihn per `taskkill`.
 - **Plugins (neu, 15.11.2026):** `src/jsplugins.rs` betreibt JavaScript-Plugins mit
   der eingebetteten Engine **Boa** (reines Rust, kein C-Toolchain nötig). Ein Plugin
   ist ein Ordner im Datenordner: `<Datenordner>\plugins\<id>\plugin.json` (Manifest:
@@ -115,7 +144,7 @@ Status).
   `LazyVerticalGrid` 2 Spalten), jede Kachel öffnet eine Aktionsseite (eigener
   `Route`-State + `BackHandler`, keine Navigation-Bibliothek). `LiveStatus.kt`
   bringt den Foreground-Service `LiveStatusService` (ONGOING-Progress-Notification
-  für Steam-Download mit Tempo/Restzeit, Shutdown-Countdown mit „Abbrechen“,
+  für Steam-Download mit Spielname, Shutdown-Countdown mit „Abbrechen“,
   Startphase); der Countdown tickt lokal im Sekundentakt, der Agent wird alle 3 s
   gefragt. Android 16 nutzt `Notification.ProgressStyle` + `setShortCriticalText`
   mit `POST_PROMOTED_NOTIFICATIONS` (Now Bar), ältere Versionen bekommen denselben
@@ -278,8 +307,11 @@ Status).
   Notfallweg liegen, werden aber nicht mehr automatisch gestartet: die Aufgaben
   `\PC Agent`, `\PC Steuerung Agent`, `\PC Steuerung Tray` sind **deaktiviert**
   (vorher: `install-autostart.ps1 -WithTray`). Mutex dort: `Local\PCSteuerungTray`.
-- Agent läuft dauerhaft, solange die Desktop-App offen ist: deren Watchdog startet ihn
-  (Checkbox „Service automatisch starten"). Es gibt bewusst **keinen** Autostart-Eintrag.
+- Agent und Mini-Agent: Der grosse Agent laeuft, solange die Desktop-App offen
+  ist (Watchdog, Checkbox „Service automatisch starten"). Der Mini-Agent laeuft
+  unabhaengig davon dauerhaft und startet den Service auf Anforderung; sein
+  HKCU-Run-Eintrag ist opt-in. Einen Autostart-Eintrag fuer `pc-agent.exe` oder
+  die Desktop-App gibt es bewusst **nicht**.
 - Der Task `\PC Agent WoL` (ADR-002) braucht **einmalig Admin-Rechte** zum Anlegen
   (`HIGHEST`). Ohne Task antwortet `POST /auto-logon` mit Fehler und schreibt
   nichts; der Agent loggt den fehlenden Task beim Start.

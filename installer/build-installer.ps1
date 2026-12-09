@@ -21,7 +21,7 @@ if (-not (Test-Path -LiteralPath $cargoPath)) { throw 'Rust/Cargo wurde nicht ge
 
 Push-Location $rustDir
 try {
-    & $cargoPath build --release
+    & $cargoPath build --release --bins
     if ($LASTEXITCODE -ne 0) { throw "Rust-Build fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
 } finally {
     Pop-Location

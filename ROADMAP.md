@@ -8,7 +8,7 @@
 - [x] Benutzername/Passwort (Basic Auth) statt Token
 - [x] Web-Oberfläche mit Ersteinrichtung
 - [x] Tray-Steuerung mit Quick-Action-Popup
-- [x] Autostart-Skripte (Agent + Tray)
+- [x] Historisch: Autostart-Skripte (spaeter deaktiviert; aktueller Start ueber Desktop-App)
 - [x] Agent-Endpunkte im Simulationsmodus getestet
 - [x] Dauerhafte Logs mit Datum/Uhrzeit + Verlauf in App und Web
 - [x] UI-Redesign: Bottom-Navigation, kombinierter Power-Button, Timer im Shutdown-Dialog
@@ -40,8 +40,8 @@
 - [x] QR-Scanner auf CameraX + ML Kit umgestellt (Android 17), Scan auch im Profil-Editor
 - [x] Optionaler WoL-Schritt im Android-Assistenten inkl. MAC aus QR und automatischer Suche
 - [x] Manueller Launcher `PC Steuerung.exe` für Agent, Tray und Web-UI
-- [x] **v0.9.5 (11.11.2026):** Homescreen-Widget entfernt (war nie gewollt), GUI-Launcher ersetzt (Agent läuft rein im Hintergrund), Tray startet automatisch mit dem Agenten, Debug-Konsole `start-agent-debug.bat`, Simulationsmodus ist jetzt die Ausnahme (Banner zeigt Simulation, Echt ist Standard), Statuspunkt bei „PC aus" rot, Setup lässt sich verlassen (Zurück-Button), Markt+ mit Basis-Chips und Versions-Badges, Energieplan mit animierter Aktiv-Leiste, weicher Theme-Wechsel, UI-Texte nach `strings.xml`, `CREDITS.md`
-- [x] **v0.9.6 (12.11.2026):** Setup ohne Schritt 0 (Einstieg direkt bei „Verbindung" inkl. QR-Scan, Felder werden automatisch gefüllt), echter Theme-Crossfade (alle Farben animiert) statt Abblend-Hack, Markt+ ist ehrlich (kein Fake-Download: Module sind enthalten, Katalog steuert nur das Angebot), Agent läuft dauerhaft (Autostart-Aufgaben + Tray-Watchdog), Echtbetrieb ist Default (`PC_AGENT_SIMULATE=0`)
+- [x] **v0.9.5 (11.11.2026):** Homescreen-Widget entfernt (war nie gewollt), GUI-Launcher ersetzt (Agent läuft rein im Hintergrund), Tray startet automatisch mit dem Agenten, Debug-Konsole `start-agent-debug.bat`, Simulationsmodus zeigt Banner; Agent-Binary simuliert standardmaessig, Desktop-App startet den Echtbetrieb, Statuspunkt bei „PC aus" rot, Setup lässt sich verlassen (Zurück-Button), Markt+ mit Basis-Chips und Versions-Badges, Energieplan mit animierter Aktiv-Leiste, weicher Theme-Wechsel, UI-Texte nach `strings.xml`, `CREDITS.md`
+- [x] **v0.9.6 (12.11.2026):** Setup ohne Schritt 0 (Einstieg direkt bei „Verbindung" inkl. QR-Scan, Felder werden automatisch gefüllt), echter Theme-Crossfade (alle Farben animiert) statt Abblend-Hack, Markt+ ist ehrlich (kein Fake-Download: Module sind enthalten, Katalog steuert nur das Angebot), Agent wurde damals dauerhaft gestartet (Autostart-Aufgaben + Tray-Watchdog); dieser Startweg wurde spaeter durch die Desktop-App ersetzt
 - [x] **Web-UI Phase 4 (14.11.2026):** Routinen (Uhrzeit/Wochentage oder manuell, Herunterfahren/Ruhezustand/Energieplan, `routines.json`, Scheduler alle 10 s) inkl. Kachel „Routinen"; eigener Bestätigungsdialog statt `window.confirm()`; gemeinsame Aktionsschicht `actions.rs`
 - [x] **Plugin-System neu (15.11.2026):** JavaScript-Plugins laufen direkt im Agenten (Engine Boa, reines Rust – kein C-Toolchain nötig). Manifest + `main.js` im Datenordner, Freigaben pro Plugin (`log`, `status`, `metrics`, `power`, `games`, `process`), Host-API `pc.*`, `activate()`/`tick()`/`stop()`, Ausgabe im UI. Endpunkte `/plugins`, `/plugin-catalog`, `/plugins/{id}/install`, `DELETE /plugins/{id}`, `/plugins/{id}/bundle`. Eingebaute Plugins `game-optimizer` und `system-monitor`, Markt+ zeigt sie in der Android-App
 - [x] **Build-Härtung (15.11.2026):** `windows-link`-Patch erzeugt Alias-Importbibliotheken (`lib*.dll.a`), damit GNU-Toolchain und `cdylib` (boa_engine) ohne `dlltool` linken; `getrandom` fährt den Legacy-Backend (`advapi32`)
@@ -56,9 +56,9 @@
   Routinen mit Ereignis-Auslösern/Bedingungen/Ketten/Vorlagen, Verlauf mit Filter,
   Suche und Export, Einstellungen mit Suche/Reset/Export und Plugin-Schema
 
-## Geplant
+## Umgesetzt
 
-> **Neu ab 18.11.2026:** Steam-Plugin (Millennium), Kachel-Startbildschirm und
+> **Historischer Plan (18.11.2026):** Steam-Plugin (Millennium), Kachel-Startbildschirm und
 > Now-Bar-Live-Benachrichtigungen. Verbindliche Checkliste:
 > [`docs/architecture/steam-plugin-und-kacheln.md`](docs/architecture/steam-plugin-und-kacheln.md)
 
@@ -68,7 +68,7 @@
 - [x] Katalog-Infrastruktur: `plugin-catalog/README.md` + `scripts/new-plugin.ps1`
 - [x] App: Home als Kachel-Raster mit eigenen Aktionsseiten
 - [x] Live-Notification/Now Bar: Steam-Download, Shutdown-Countdown, Startphase
-- [x] **Live-Updates + Steam-Feinschliff (19.11.2026):** Tempo und Restzeit in
+- [x] **Live-Updates + Steam-Feinschliff (19.11.2026, spaeter vereinfacht):** Tempo und Restzeit in
       Benachrichtigung und Kachel (`speed_bps`/`eta_seconds` je Download),
       Android-16-`Notification.ProgressStyle` mit Statusleisten-Chip
       (`POST_PROMOTED_NOTIFICATIONS`), Countdown tickt lokal im Sekundentakt,
@@ -79,12 +79,17 @@
 - [x] Routinen erweitern: Ereignis-Auslöser (Spiel beendet, Download fertig, Idle),
       Bedingungen, Aktionsketten, Vorlagen, Verlauf (v0.14.0); eigene Android-Kachel
       umgesetzt
-- [ ] Plugin-Katalog per GitHub Release befüllen (Pakete liegen unter `plugin-catalog/`)
-- [ ] Web-UI: Plugin-Liste für alle Plugins (statt nur Game-Optimization-Kachel)
+- [x] Plugin-Katalog per GitHub Raw-Inhalten befuellt (Pakete liegen unter `plugin-catalog/`)
+- [x] Web-UI: Plugins als Kachelraster mit Detailansichten fuer alle Plugins
 
 - [ ] Finales Design (Restpolitur)
 - [x] Automatisierte Tests für den Rust-Agenten (HTTP-Endpunkte,
       `tests/http_endpoints.rs` existiert)
-- [ ] CI über GitHub Actions
+- [x] CI über GitHub Actions (`.github/workflows/checks.yml`)
 - [ ] Screenshots fürs README
 - [ ] Home-Assistant-/Tasker-Integration
+
+
+## Stand 02.12.2026
+
+Die Releases v0.17.0 und v0.20.0 dokumentieren historische Stände. Im Quellcode stehen Agent und Android aktuell auf 0.17.0, Desktop auf 0.17.0; Installer-Skript auf 0.16.0. Android versionCode ist 30. Versionswerte sind derzeit nicht synchronisiert. Die bereits umgesetzten Features und die noch offenen Punkte oben sind getrennt vom historischen Versionsverlauf zu lesen.

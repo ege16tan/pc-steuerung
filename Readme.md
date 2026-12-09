@@ -22,19 +22,19 @@
 | 📊 **Status** | PC an/aus, aktiver Plan und Live-Countdown (grün/gelb/rot) |
 | ⏱️ **Timer** | Herunterfahren in 1, 2, 4 oder 8 Stunden – oder eigene Zeit |
 | 🎮 **Game Optimization** | Plugin auf Knopfdruck: Spiele scannen, Energieplan hoch, Hintergrund-Apps zu, RAM frei (läuft nicht dauerhaft) |
-| 🧩 **Plugins** | JavaScript-Plugins laufen direkt im Agenten (Boa-Engine): `game-optimizer` und `system-monitor` sind dabei, weitere lassen sich aus dem Katalog installieren – auch aus der App heraus |
-| 🎮 **Steam + Millennium** | Steam-Downloads im Blick: Fortschritt, Tempo, Restzeit, Spiel und Millennium-Erkennung über den Agenten (`GET /steam`) – Steam selbst wird dabei nicht angefasst |
+| 🧩 **Plugins** | JavaScript-Plugins laufen direkt im Agenten (Boa-Engine): eingebaute und Katalog-Plugins lassen sich in der App und Web-UI verwalten |
+| 🎮 **Steam + Millennium** | Erkennt Steam, Millennium und aktive Downloads samt Spielname über den Agenten (`GET /steam`) – Steam selbst wird dabei nicht angefasst |
 | 🧱 **Kachel-Start** | Startbildschirm als Kachel-Raster mit Kurzstatus: jede Kachel öffnet ihre eigene Aktionsseite |
-| 🔔 **Live-Benachrichtigung** | Laufender Steam-Download mit Prozent, Tempo und Restzeit, Shutdown-Countdown mit „Abbrechen“ und Startphase – auf Android 16 als echtes Live Update mit Statusleisten-Chip, sonst als laufende Fortschritts-Karte (Samsung Now Bar) |
+| 🔔 **Live-Benachrichtigung** | Laufender Steam-Download mit Spielname, Shutdown-Countdown mit „Abbrechen“ und Startphase – auf Android 16 als Live Update mit Statusleisten-Chip, sonst als laufende Karte (Samsung Now Bar) |
 | 🚀 **App-Shortcuts** | Einschalten/Herunterfahren per Long-Press aufs App-Symbol |
 | Darstellung | Hell, Dunkel oder System – Farben blenden weich über (Crossfade) |
 | ⬆️ **App-Update** | Neue Version in den Einstellungen über GitHub Releases laden und per Android oder Shizuku installieren |
 | 🖥️ **Web-Oberfläche** | Status, Steuerung und Ereignis-Log im Browser |
 | 📝 **Verlauf** | Dauerhafte Logdatei mit Datum/Uhrzeit – einsehbar in App und Web |
 | 🐞 **Debug-Modus** | Simulation ↔ Echtzeit umschalten (für Tests) |
-| 🪟 **Tray-Steuerung** | Agent starten/stoppen, Quick-Action-Popup unter Windows |
+| 🪟 **Desktop-App** | Fenster und Tray-Symbol in einer EXE; Agent starten/stoppen und Status sehen |
 | 🔐 **Login** | Benutzername/Passwort (Basic Auth) für LAN-Zugriffe |
-| 📦 **Windows-Installer** | Rust-Agent pro Benutzer installieren, Autostart/Tray auswählen |
+| 📦 **Windows-Installer** | Rust-Agent pro Benutzer installieren |
 | 📷 **QR-Einrichtung** | PC-Adresse auf dem Bildschirm zeigen und in Android scannen |
 
 ## Architektur
@@ -47,7 +47,7 @@
          │                                                      │
          │ Wake-on-LAN Magic Packet (UDP-Broadcast)             │ localhost
          ▼                                                      ▼
-   Netzwerkkarte des PCs                              Web-UI & Tray (PC)
+   Netzwerkkarte des PCs                              Web-UI & Desktop-App (PC)
 ```
 
 ## Voraussetzungen
@@ -69,9 +69,23 @@ dist\PC Steuerung.exe                                              # oder: Deskt
 
 Die App zeigt **Fenster und Tray-Symbol aus einer EXE**: Status (gelb „wird gestartet",
 grün „läuft", grau „gestoppt", rot bei Fehlern), Service starten/stoppen, ein
-kombinierter Herunterfahren/Abbrechen-Knopf, Ruhezustand, Web-UI und Beenden.
+kombinierter Herunterfahren/Abbrechen-Knopf, Ruhezustand, eine getrennt schaltbare
+Web-UI, den Mini-Agenten und Beenden.
 Das X versteckt nur ins Tray. Der Watchdog startet `pc-agent.exe` automatisch,
-solange die App läuft – einen **Autostart gibt es bewusst nicht**.
+solange die App läuft – einen **Autostart des grossen Agenten oder der App gibt
+es bewusst nicht**.
+
+**Mini-Agent (immer an, startet den Service auf Anforderung):**
+`pc-mini-agent.exe` läuft dauerhaft auf `127.0.0.1:8001` und startet `pc-agent.exe`
+erst, wenn die Desktop-App (Watchdog oder „Service starten") es verlangt. Die
+Checkbox **„Mini-Agent mit Windows starten (Anmeldung)"** legt dafür einen
+HKCU-Run-Eintrag an (kein Admin nötig, standardmässig aus). Der grosse Agent
+bleibt aus, bis die App ihn anfordert.
+
+**Web-UI getrennt vom Service:** Der Knopf **„Web-UI ausschalten"** schaltet nur
+`/`, `/app.css` und `/app.js` ab; Status-API, Handy und Desktop laufen weiter.
+Der gewählte Zustand gilt beim nächsten Service-Start. Vor der Ersteinrichtung
+ist Abschalten gesperrt, weil die Web-UI die Setup-Seite ist.
 Voraussetzung: .NET 8 Desktop-Runtime (`build.ps1 -SelfContained` baut ohne).
 
 Danach **`http://localhost:8000/`** öffnen und einmalig **Benutzername + Passwort**
@@ -87,22 +101,18 @@ direkt aus der EXE. Das App-Icon selbst erzeugt `scripts\build-icon.ps1` aus den
 Android-Vektoren (`assets\PC Steuerung.ico`).
 
 Der Installer wird mit Inno Setup 6/7 und `installer\build-installer.ps1`
-gebaut. Er installiert pro Benutzer, kann Agent und Tray bei der Anmeldung
-starten und öffnet danach die PC-Einrichtung. In Android „QR-Code vom PC
+gebaut. Er installiert pro Benutzer und öffnet danach die PC-Einrichtung. In Android „QR-Code vom PC
 scannen“ wählen. Der QR-Code enthält PC-Name, IP, Port und – falls im
 PC-Setup hinterlegt – die WoL-MAC; Zugangsdaten werden nie übertragen.
 
-Optional:
+Optionaler Notfallweg:
 
 ```powershell
 # Firewall (als Administrator)
 netsh advfirewall firewall add rule name="PC Agent 8000" dir=in action=allow protocol=TCP localport=8000 remoteip=localsubnet profile=private
 
-# Tray-Symbol starten
+# PowerShell-Tray starten (Notfallweg; die Desktop-App hat ein eigenes Tray)
 scripts\start-tray.bat
-
-# Autostart (inkl. Tray)
-powershell -ExecutionPolicy Bypass -File ".\PC Agent Rust\install-autostart.ps1" -WithTray
 ```
 
 Mehr Details: [`PC Agent Rust/README.md`](PC%20Agent%20Rust/README.md)
@@ -159,22 +169,23 @@ Shizuku muss laufen und der App ausdrücklich autorisiert werden.
 
 - **Basic Auth** für alle LAN-Zugriffe; Passwort nur als **PBKDF2-Hash**
   (`%LOCALAPPDATA%\PC Steuerung\credentials.json`, wird nicht committet)
-- **Localhost** (PC selbst) ist ohne Login erreichbar – für Tray und Web-UI
+- **Localhost** (PC selbst) ist ohne Login erreichbar – für Desktop-App und Web-UI
 - Firewall-Regel auf `LocalSubnet` beschränken
 - **Nicht ins Internet freigeben** (HTTP, nur fürs Heimnetz gedacht)
 - **Wake & Login** (Auto-Login) gibt es nur bewusst: Das Windows-Passwort geht im
   Klartext per HTTP an den Agenten (TLS = Phase 2) und liegt bis zum Import
   kurzzeitig in einer `.reg`. Details in [SECURITY.md](SECURITY.md) und
   [ADR-002](docs/decisions/ADR-002-windows-auto-logon.md)
-- **Simulationsmodus** `PC_AGENT_SIMULATE=1` (Standard) führt nichts aus,
-  sondern loggt nur
+- **Simulationsmodus:** Das Agent-Binary startet mit `PC_AGENT_SIMULATE=1`.
+  Die Desktop-App startet den Agenten für den regulären Betrieb mit
+  `PC_AGENT_SIMULATE=0`; Simulation bleibt über die Steuerung umschaltbar.
 
 ## Projektstruktur
 
 ```
 Desktop App/     WinForms-App: Fenster + Tray in einer EXE (dist\PC Steuerung.exe)
 Android App/     Kotlin-/Jetpack-Compose-App (ohne Homescreen-Widget)
-PC Agent Rust/   Rust-Agent (einzelne EXE), Web-UI, Plugin- und Autostart-Skripte
+PC Agent Rust/   Rust-Agent (einzelne EXE), Web-UI und Plugin-System
 scripts/         Start-/Notfallskripte, Icon-, Prüf- und Desktop-Helfer
 assets/          Icons (PC Steuerung.ico aus scripts\build-icon.ps1)
 installer/       Inno-Setup-Skript und Build-/Setup-Helfer
@@ -192,9 +203,10 @@ Geplante Erweiterungen stehen in [ROADMAP.md](ROADMAP.md).
 
 ## Entwicklungsstand & Sicherheit
 
-Dies ist eine **Entwicklungsversion** (öffentlich, Simulationsmodus als Default).
-Vor einer Veröffentlichung oder dem Echtbetrieb bitte die Checkliste in
-[SECURITY.md](SECURITY.md) beachten.
+Die Komponenten werden unabhängig versioniert und können unterschiedliche
+Versionsnummern tragen. Der Agent startet als Binary im Simulationsmodus; die
+Desktop-App setzt für den normalen Betrieb den Echtmodus. Vor Netzwerkbetrieb
+Sicherheitsregeln und Hinweise in [SECURITY.md](SECURITY.md) beachten.
 
 ## Sicherheit vor dem Push
 
