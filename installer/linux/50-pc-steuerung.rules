@@ -1,0 +1,23 @@
+# polkit-Regel: erlaubt Mitgliedern der Gruppe "pc-steuerung" das
+# Herunterfahren und den Ruhezustand ohne Rueckfrage.
+#
+# Installation (einmalig, mit root):
+#   sudo groupadd -f pc-steuerung
+#   sudo usermod -aG pc-steuerung "$USER"     # danach neu anmelden
+#   sudo install -m 0644 50-pc-steuerung.rules /etc/polkit-1/rules.d/
+#
+# Ohne diese Regel fragt polkit beim ersten echten Herunterfahren nach dem
+# Passwort bzw. verweigert die Aktion im Hintergrund (User-Service).
+polkit.addRule(function (action, subject) {
+    var erlaubt = [
+        "org.freedesktop.login1.power-off",
+        "org.freedesktop.login1.power-off-multiple-sessions",
+        "org.freedesktop.login1.hibernate",
+        "org.freedesktop.login1.hibernate-multiple-sessions",
+        "org.freedesktop.login1.suspend",
+        "org.freedesktop.login1.suspend-multiple-sessions"
+    ];
+    if (erlaubt.indexOf(action.id) >= 0 && subject.isInGroup("pc-steuerung")) {
+        return polkit.Result.YES;
+    }
+});

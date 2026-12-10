@@ -11,7 +11,7 @@ Die frühere Python-Version ist archiviert und wird nicht mehr gepflegt.
 | Start | `pc-agent.exe` |
 | Abhängigkeiten | keine (alles im Binary) |
 | Bindung | 0.0.0.0:8000 (`PC_AGENT_PORT` optional) |
-| Datenordner | `%LOCALAPPDATA%\PC Steuerung` (`PC_AGENT_DATA` optional) |
+| Datenordner | Windows: `%LOCALAPPDATA%\PC Steuerung`, Linux: `~/.local/share/pc-steuerung` (`PC_AGENT_DATA` optional) |
 | Zugangsdaten | `credentials.json` im Datenordner |
 | Log | `agent.log` (+Rotation `.log.1`) im Datenordner |
 | Routinen | `routines.json` im Datenordner |
@@ -115,6 +115,87 @@ Build-Ordner an. Das ist nur fuer `x86_64-pc-windows-gnu` aktiv.
   EXE). Ohne App: `..\scripts\start-agent.bat` (Agent + PowerShell-Tray).
 - Der Agent schreibt Zugangsdaten, Token, Geraeteeinstellungen und Log nach
   `%LOCALAPPDATA%\PC Steuerung`.
+
+## Linux
+
+Der Agent laeuft auch unter Linux (gleiche Binary, gleiche Web-Oberflaeche).
+Windows und Android bleiben unveraendert; plattformspezifische Befehle stecken
+in `src/platform.rs`.
+
+```
+cd "PC Agent Rust"
+cargo test
+cargo build --release      # target/release/pc-agent
+```
+
+Datenordner: `$XDG_DATA_HOME/pc-steuerung` bzw. `~/.local/share/pc-steuerung`.
+`PC_AGENT_DATA` hat weiterhin Vorrang.
+
+### systemd-User-Service
+
+```
+cd installer/linux
+./install.sh
+```
+
+Das Skript baut die Release-Binary, kopiert sie nach `~/.local/bin/pc-agent`
+und installiert `pc-steuerung-agent.service` als User-Service. Einstellungen
+(Port, CORS, echter Betrieb) stehen in `~/.config/pc-steuerung/agent.env`.
+Der Dienst startet standardmaessig im **Simulationsmodus**; erst
+`PC_AGENT_SIMULATE=0` schaltet echte Aktionen frei.
+
+Steuerung:
+
+```
+systemctl --user status pc-steuerung-agent.service
+journalctl --user -u pc-steuerung-agent.service -f
+```
+
+### Berechtigungen (polkit/logind)
+
+Herunterfahren, Ruhezustand und Energieplan laufen ueber `systemctl`,
+`shutdown` und `powerprofilesctl`. Ein User-Service ist keine aktive Sitzung,
+deshalb kann polkit die Aktion im Hintergrund verweigern. Die beiliegende
+Regel `installer/linux/50-pc-steuerung.rules` erlaubt Mitgliedern der Gruppe
+`pc-steuerung` genau diese Aktionen:
+
+```
+sudo groupadd -f pc-steuerung
+sudo usermod -aG pc-steuerung "$USER"      # danach neu anmelden
+sudo install -m 0644 installer/linux/50-pc-steuerung.rules /etc/polkit-1/rules.d/
+```
+
+Ohne diese Regel funktionieren die Aktionen nur in einer aktiven Sitzung oder
+mit Passwortabfrage. Fehlt `powerprofilesctl`, meldet `/status` unter
+`capabilities.power_plan` ehrlich `false`.
+
+### Firewall
+
+Der Agent bindet auf Port 8000 (alle Schnittstellen im Heimnetz). Beispiel
+`ufw`:
+
+```
+sudo ufw allow from 192.168.0.0/16 to any port 8000 proto tcp
+```
+
+`firewalld`:
+
+```
+sudo firewall-cmd --permanent --add-port=8000/tcp
+sudo firewall-cmd --reload
+```
+
+Nur im Heimnetz freigeben, kein Port-Forwarding ins Internet.
+
+### Was unter Linux anders ist
+
+- Idle-Erkennung ueber systemd-logind (`IdleHint`), auch unter Wayland, sofern
+  der Desktop die Werte setzt; sonst meldet der Agent 0 = unbekannt.
+- Speicherbereinigung (Working-Set-Trimmen) ist Windows-only und meldet unter
+  Linux „nicht unterstuetzt“.
+- Steam wird ueber die ueblichen Pfade inkl. Flatpak/Snap gefunden; Epic/GOG
+  werden unter Linux noch nicht gescannt.
+- Temperaturen/Sensoren und eine Tray-App stehen noch aus.
 
 ## Installer und Handy-Setup
 
