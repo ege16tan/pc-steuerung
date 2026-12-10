@@ -1182,7 +1182,7 @@ fn parse_catalog(text: &str) -> Vec<CatalogEntry> {
     try_parse_catalog(text).unwrap_or_default()
 }
 
-/// Laedt eine Datei ueber `curl.exe` (Windows-Bordmittel) als Text.
+/// Laedt eine Datei ueber `curl` als Text (Windows-Bordmittel bzw. Linux-Paket).
 /// Gibt (Inhalt, SHA-256-Hex) zurück. Downloads sind lesend und laufen auch
 /// im Simulationsmodus.
 fn download(_app: &App, url: &str) -> Option<(String, String)> {

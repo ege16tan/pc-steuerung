@@ -139,7 +139,7 @@ pub fn capabilities() -> serde_json::Value {
         "hibernate": hibernate_available(),
         "power_plan": power_plan_available(),
         "processes": true,
-        "idle": cfg!(windows),
+        "idle": idle_available(),
         "metrics": true,
     })
 }
@@ -165,6 +165,19 @@ fn power_plan_available() -> bool {
 #[cfg(not(windows))]
 fn power_plan_available() -> bool {
     command_in_path("powerprofilesctl")
+}
+
+#[cfg(windows)]
+fn idle_available() -> bool {
+    true
+}
+
+#[cfg(not(windows))]
+fn idle_available() -> bool {
+    std::env::var("XDG_SESSION_ID")
+        .map(|session| !session.trim().is_empty())
+        .unwrap_or(false)
+        && command_in_path("loginctl")
 }
 
 #[cfg(windows)]

@@ -437,10 +437,63 @@ pub fn idle_seconds() -> u64 {
     (idle_ms / 1000) as u64
 }
 
-/// Ohne Windows gibt es keine Eingabemessung – das Ereignis loest nie aus.
+/// Linux: Idle-Zeit aus systemd-logind. Das funktioniert auch unter Wayland,
+/// sofern der Desktop `IdleHint`/`IdleSinceHint` setzt (GNOME/KDE tun das).
+/// Ohne Sitzung oder ohne logind bleibt der Wert 0 = unbekannt.
 #[cfg(not(windows))]
 pub fn idle_seconds() -> u64 {
-    0
+    let Ok(session) = std::env::var("XDG_SESSION_ID") else {
+        return 0;
+    };
+    let session = session.trim();
+    if session.is_empty() {
+        return 0;
+    }
+    let (code, out) = crate::commands::run(
+        &[
+            "loginctl",
+            "show-session",
+            session,
+            "-p",
+            "IdleHint",
+            "-p",
+            "IdleSinceHint",
+        ],
+        false,
+        true,
+    );
+    if code != 0 {
+        return 0;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    parse_logind_idle(&out, now)
+}
+
+/// Wertet `IdleHint=yes` und `IdleSinceHint=<Mikrosekunden>` aus.
+#[cfg(not(windows))]
+fn parse_logind_idle(text: &str, now_epoch: u64) -> u64 {
+    let mut idle = false;
+    let mut since = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key.trim() {
+            "IdleHint" => idle = value.trim().eq_ignore_ascii_case("yes"),
+            "IdleSinceHint" => since = value.trim().parse::<u64>().ok(),
+            _ => {}
+        }
+    }
+    if !idle {
+        return 0;
+    }
+    match since {
+        Some(micros) if micros > 0 => now_epoch.saturating_sub(micros / 1_000_000),
+        _ => 0,
+    }
 }
 
 #[cfg(windows)]
@@ -1150,6 +1203,16 @@ mod tests {
         assert!(validate(&routine, &[]).is_err());
         routine.actions = Vec::new();
         assert!(validate(&routine, &[]).is_err());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn logind_idle_wird_ausgewertet() {
+        let now = 1_700_000_000u64;
+        let text = "IdleHint=yes\nIdleSinceHint=1699999880000000\n";
+        assert_eq!(parse_logind_idle(text, now), 120);
+        assert_eq!(parse_logind_idle("IdleHint=no\nIdleSinceHint=0\n", now), 0);
+        assert_eq!(parse_logind_idle("IdleHint=yes\n", now), 0);
     }
 
     #[test]
