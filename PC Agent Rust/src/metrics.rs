@@ -6,9 +6,7 @@
 //! zweiten (nach ~2 s) steht ein Wert.
 
 use std::sync::Mutex;
-use std::time::Instant;
-#[cfg(windows)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -115,12 +113,100 @@ fn read_impl(state: &mut MetricsState) -> Metrics {
 
 #[cfg(not(windows))]
 fn read_impl(state: &mut MetricsState) -> Metrics {
-    // Linux-Messwerte (proc/stat, proc/meminfo) folgen in Meilenstein M3.
-    // Die Prozessorkerne kennt die Standardbibliothek aber schon jetzt.
-    Metrics {
+    let mut metrics = Metrics {
         cpu_cores: state.cpu_cores,
         ..Default::default()
+    };
+
+    if let Some((idle, total)) = std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|text| parse_proc_stat(&text))
+    {
+        // `cpu_percent_from` erwartet (idle, kernel, user); Linux liefert
+        // bereits die Summe, deshalb steht sie in der Kernel-Spalte.
+        let current = (idle, total, 0);
+        metrics.cpu_percent = match state.previous.as_ref() {
+            Some(previous) if previous.at.elapsed() < Duration::from_secs(120) => {
+                cpu_percent_from((previous.idle, previous.kernel, previous.user), current)
+            }
+            _ => None,
+        };
+        state.previous = Some(Sample {
+            at: Instant::now(),
+            idle: current.0,
+            kernel: current.1,
+            user: current.2,
+        });
     }
+
+    if let Some((total_kb, available_kb)) = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| parse_meminfo(&text))
+    {
+        metrics.ram_total_mb = total_kb / 1024;
+        metrics.ram_used_mb = total_kb.saturating_sub(available_kb) / 1024;
+        if total_kb > 0 {
+            let used = total_kb.saturating_sub(available_kb) as f64;
+            let percent = used / total_kb as f64 * 100.0;
+            metrics.ram_percent = (percent * 10.0).round() / 10.0;
+        }
+    }
+
+    if let Some(uptime) = std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|text| parse_uptime(&text))
+    {
+        metrics.uptime_s = uptime;
+    }
+
+    metrics
+}
+
+/// Liest die erste `cpu`-Zeile aus `/proc/stat`:
+/// Rueckgabe `(idle + iowait, Summe der ersten acht Spalten)`.
+#[cfg(not(windows))]
+fn parse_proc_stat(text: &str) -> Option<(u64, u64)> {
+    let line = text.lines().find(|line| line.starts_with("cpu "))?;
+    let values: Vec<u64> = line
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|value| value.parse().ok())
+        .take(8)
+        .collect();
+    if values.len() < 4 {
+        return None;
+    }
+    let idle = values[3] + values.get(4).copied().unwrap_or(0);
+    let total = values.iter().sum();
+    Some((idle, total))
+}
+
+/// Liest `MemTotal` und `MemAvailable` (Fallback aus freiem Speicher und
+/// Puffern/Cache) in KiB aus `/proc/meminfo`.
+#[cfg(not(windows))]
+fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
+    let field = |name: &str| -> Option<u64> {
+        let line = text.lines().find(|line| line.starts_with(name))?;
+        line.split_whitespace().nth(1)?.parse().ok()
+    };
+    let total = field("MemTotal:")?;
+    let available = field("MemAvailable:").or_else(|| {
+        let free = field("MemFree:")?;
+        let buffers = field("Buffers:").unwrap_or(0);
+        let cached = field("Cached:").unwrap_or(0);
+        Some(free + buffers + cached)
+    })?;
+    Some((total, available))
+}
+
+/// Laufzeit in Sekunden aus `/proc/uptime` (erste Zahl, mit Nachkommastellen).
+#[cfg(not(windows))]
+fn parse_uptime(text: &str) -> Option<u64> {
+    text.split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+        .map(|seconds| seconds as u64)
 }
 
 #[cfg(windows)]
@@ -203,6 +289,30 @@ mod tests {
             assert!(percent >= 0.0 && percent <= 100.0);
         }
         assert!(second.cpu_cores > 0 || cfg!(not(windows)));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn proc_stat_wird_gelesen() {
+        let text = "cpu  10 20 30 40 5 6 7 8 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n";
+        // idle = 40 + 5, Summe = 10+20+30+40+5+6+7+8 = 126
+        assert_eq!(parse_proc_stat(text), Some((45, 126)));
+        assert_eq!(parse_proc_stat("kein cpu"), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn meminfo_und_uptime_werden_gelesen() {
+        let text = "MemTotal:       16000000 kB\nMemFree:         1000000 kB\nMemAvailable:    8000000 kB\nBuffers: 1 kB\nCached: 2 kB\n";
+        assert_eq!(parse_meminfo(text), Some((16_000_000, 8_000_000)));
+        assert_eq!(parse_uptime("12345.67 999.00\n"), Some(12345));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn meminfo_fallback_ohne_available() {
+        let text = "MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 20 kB\nCached: 30 kB\n";
+        assert_eq!(parse_meminfo(text), Some((1000, 150)));
     }
 }
 

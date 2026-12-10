@@ -24,7 +24,6 @@ use crate::app::App;
 const GPU_TTL: Duration = Duration::from_secs(5);
 
 /// Zeitlimit fuer `nvidia-smi`; der Endpunkt darf nie haengen bleiben.
-#[cfg(windows)]
 const GPU_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// Zwei Netzwerk-Messungen dichter als das sind wertlos (Rundungsrauschen).
@@ -344,7 +343,7 @@ fn disks_impl() -> Vec<Disk> {
 
 #[cfg(not(windows))]
 fn disks_impl() -> Vec<Disk> {
-    Vec::new()
+    read_disks()
 }
 
 /// Auslastung der Grafikkarte in Prozent (`nvidia-smi`, 5 s zwischengespeichert).
@@ -359,8 +358,8 @@ fn gpu_percent_impl(state: &Mutex<SensorsState>) -> Option<f64> {
 }
 
 #[cfg(not(windows))]
-fn gpu_percent_impl(_state: &Mutex<SensorsState>) -> Option<f64> {
-    None
+fn gpu_percent_impl(state: &Mutex<SensorsState>) -> Option<f64> {
+    gpu_cached(state).percent
 }
 
 /// Niedrigster freier Anteil ueber alle Laufwerke (die knappste Platte).
@@ -377,7 +376,6 @@ const FAN_REASON: &str = "ohne Zusatzbibliothek nicht lesbar";
 // ---------------- Netzwerk ----------------
 
 /// Netzwerkteil aus der aktuellen Zaehlertabelle und der Vormessung.
-#[cfg(windows)]
 fn network_now(state: &Mutex<SensorsState>) -> Network {
     let rows = read_interfaces();
     let Some((rx, tx, name)) = sum_interfaces(&rows) else {
@@ -511,7 +509,6 @@ fn wide_string(text: &str) -> Vec<u16> {
 ///
 /// Auch ein Fehlerergebnis wird zwischengespeichert: sonst wuerde jeder Aufruf
 /// erneut versuchen, ein nicht vorhandenes `nvidia-smi` zu starten.
-#[cfg(windows)]
 fn gpu_cached(state: &Mutex<SensorsState>) -> Gpu {
     {
         let guard = state.lock().expect("Sensor-Sperre");
@@ -530,13 +527,14 @@ fn gpu_cached(state: &Mutex<SensorsState>) -> Gpu {
 }
 
 /// `nvidia-smi` starten und die erste Datenzeile auswerten.
-#[cfg(windows)]
 fn query_nvidia_smi() -> Gpu {
     use std::io::Read;
+    #[cfg(windows)]
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
     /// Windows-Schalter, damit kein Konsolenfenster aufblinkt.
+    #[cfg(windows)]
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let mut command = Command::new("nvidia-smi");
@@ -547,6 +545,7 @@ fn query_nvidia_smi() -> Gpu {
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
     command.stderr(Stdio::null());
+    #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
 
     let mut child = match command.spawn() {
@@ -594,24 +593,135 @@ fn query_nvidia_smi() -> Gpu {
         .unwrap_or_else(|| Gpu::unavailable("nvidia-smi lieferte keine verwertbare Ausgabe"))
 }
 
-// ---------------- Linux: noch nicht unterstuetzt ----------------
+// ---------------- Linux: /proc und statvfs ----------------
 
-/// Linux-Messwerte kommen erst mit Meilenstein M3 (proc/sysfs). Bis dahin
-/// melden die Bloecke das ehrlich als "nicht unterstuetzt", statt Nullwerte
-/// als echte Messung auszugeben.
+/// Linux: Zaehler aus `/proc/net/dev`, Loopback wird uebersprungen.
 #[cfg(not(windows))]
-fn network_now(_state: &Mutex<SensorsState>) -> Network {
-    Network::unavailable("Netzwerkmessung unter Linux noch nicht unterstuetzt (M3)")
+fn read_interfaces() -> Vec<IfSample> {
+    let Ok(text) = std::fs::read_to_string("/proc/net/dev") else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once(':')?;
+            let name = name.trim();
+            if name.is_empty() || name == "lo" {
+                return None;
+            }
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            if fields.len() < 9 {
+                return None;
+            }
+            let rx = fields[0].parse().ok()?;
+            let tx = fields[8].parse().ok()?;
+            Some(IfSample {
+                name: name.to_string(),
+                rx,
+                tx,
+            })
+        })
+        .collect()
 }
 
+/// Linux: echte Datentraeger aus `/proc/mounts`, Groesse per `statvfs`.
 #[cfg(not(windows))]
 fn read_disks() -> Vec<Disk> {
-    Vec::new()
+    const SKIP_FS: &[&str] = &[
+        "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "ramfs", "cgroup", "cgroup2",
+        "securityfs", "debugfs", "tracefs", "configfs", "fusectl", "mqueue", "hugetlbfs",
+        "pstore", "bpf", "autofs", "binfmt_misc", "squashfs", "iso9660",
+    ];
+    const REAL_FS: &[&str] = &[
+        "ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "vfat", "exfat", "ntfs",
+        "ntfs3", "fuseblk", "zfs", "overlay", "reiserfs", "jfs",
+    ];
+
+    let Ok(text) = std::fs::read_to_string("/proc/mounts") else {
+        return Vec::new();
+    };
+    let mut disks = Vec::new();
+    let mut seen_devices = std::collections::HashSet::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 3 {
+            continue;
+        }
+        // Bind-Mounts und Btrfs-Subvolumes teilen sich ein Geraet; nur den
+        // ersten Eintrag zeigen, sonst steht dieselbe Platte mehrfach drin.
+        if !seen_devices.insert(fields[0].to_string()) {
+            continue;
+        }
+        let mount = unescape_mount(fields[1]);
+        let fstype = fields[2];
+        if SKIP_FS.contains(&fstype) || !REAL_FS.contains(&fstype) {
+            continue;
+        }
+        if disks.iter().any(|disk: &Disk| disk.name == mount) {
+            continue;
+        }
+        let Some((total, free)) = disk_usage(&mount) else {
+            continue;
+        };
+        if total == 0 {
+            continue;
+        }
+        let used = total.saturating_sub(free);
+        disks.push(Disk {
+            name: mount,
+            total_gb: gb_from_bytes(total),
+            free_gb: gb_from_bytes(free),
+            percent: round1(used as f64 / total as f64 * 100.0),
+        });
+    }
+    disks
 }
 
+/// Kernel-Mountpunkte maskieren Leerzeichen als `\040` usw.
 #[cfg(not(windows))]
-fn gpu_cached(_state: &Mutex<SensorsState>) -> Gpu {
-    Gpu::unavailable("GPU-Messung unter Linux noch nicht unterstuetzt (M3)")
+fn unescape_mount(value: &str) -> String {
+    value
+        .replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\")
+}
+
+/// Gesamt- und freie Bytes eines Mountpunkts ueber `statvfs` (libc, ohne Crate).
+#[cfg(not(windows))]
+fn disk_usage(mount: &str) -> Option<(u64, u64)> {
+    use std::ffi::CString;
+    use std::os::raw::{c_char, c_int, c_ulong};
+
+    #[repr(C)]
+    struct StatVfs {
+        f_bsize: c_ulong,
+        f_frsize: c_ulong,
+        f_blocks: u64,
+        f_bfree: u64,
+        f_bavail: u64,
+        f_files: u64,
+        f_ffree: u64,
+        f_favail: u64,
+        f_fsid: c_ulong,
+        f_flag: c_ulong,
+        f_namemax: c_ulong,
+        f_spare: [c_int; 6],
+    }
+
+    extern "C" {
+        fn statvfs(path: *const c_char, buffer: *mut StatVfs) -> c_int;
+    }
+
+    let path = CString::new(mount).ok()?;
+    let mut buffer = std::mem::MaybeUninit::<StatVfs>::zeroed();
+    if unsafe { statvfs(path.as_ptr(), buffer.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let stats = unsafe { buffer.assume_init() };
+    let block_size = if stats.f_frsize > 0 { stats.f_frsize } else { stats.f_bsize };
+    let total = stats.f_blocks.saturating_mul(block_size);
+    let free = stats.f_bavail.saturating_mul(block_size);
+    Some((total, free))
 }
 
 // ---------------- Win32 ----------------
@@ -786,6 +896,26 @@ mod tests {
         // Nur ein Interface: dieses wird genannt.
         let (_, _, single) = sum_interfaces(&[sample("WLAN", 1, 1)]).expect("Summe");
         assert_eq!(single, "WLAN");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn mountpunkte_werden_entschluesselt() {
+        assert_eq!(unescape_mount("/mnt/PC\\040Backup"), "/mnt/PC Backup");
+        assert_eq!(unescape_mount("/media/Platte\\0111"), "/media/Platte\t1");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_datentraeger_sind_eindeutig() {
+        let disks = read_disks();
+        assert!(!disks.is_empty(), "mindestens die Root-Platte");
+        let mut names: Vec<&str> = disks.iter().map(|disk| disk.name.as_str()).collect();
+        let count = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), count, "keine doppelten Eintraege");
+        assert!(disks.iter().all(|disk| disk.total_gb > 0.0));
     }
 
     #[test]

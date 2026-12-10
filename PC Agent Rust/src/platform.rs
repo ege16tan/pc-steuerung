@@ -140,7 +140,7 @@ pub fn capabilities() -> serde_json::Value {
         "power_plan": power_plan_available(),
         "processes": true,
         "idle": cfg!(windows),
-        "metrics": cfg!(windows),
+        "metrics": true,
     })
 }
 
