@@ -120,6 +120,7 @@ pub fn file_name(exe: &str) -> Option<String> {
 }
 
 /// Namen aller laufenden Prozesse (klein geschrieben) ueber `tasklist`.
+#[cfg(windows)]
 pub fn running_exes() -> Vec<String> {
     let (code, out) = run(&["tasklist", "/fo", "csv", "/nh"], false, true);
     if code != 0 {
@@ -138,6 +139,15 @@ pub fn running_exes() -> Vec<String> {
                 Some(name.to_ascii_lowercase())
             }
         })
+        .collect()
+}
+
+/// Linux: Prozessnamen aus `/proc`, ebenfalls klein geschrieben.
+#[cfg(not(windows))]
+pub fn running_exes() -> Vec<String> {
+    crate::optimize::task_list()
+        .into_iter()
+        .map(|(name, _)| name.to_ascii_lowercase())
         .collect()
 }
 

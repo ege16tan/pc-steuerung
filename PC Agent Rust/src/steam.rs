@@ -355,7 +355,7 @@ pub fn steam_running() -> bool {
     }
     let running = crate::optimize::task_list()
         .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("steam.exe"));
+        .any(|(name, _)| name.eq_ignore_ascii_case("steam.exe") || name.eq_ignore_ascii_case("steam"));
     if let Ok(mut guard) = CACHE.lock() {
         *guard = Some((running, Instant::now()));
     }

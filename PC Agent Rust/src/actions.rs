@@ -11,7 +11,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::app::App;
-use crate::commands::{run, PLANS};
+use crate::platform;
 use crate::journal::log_event;
 use crate::routines::RoutineAction;
 
@@ -29,7 +29,7 @@ fn simulate(app: &App) -> bool {
 
 /// Ist der Plan-Name bekannt (`high`/`balanced`/`saver`)?
 pub fn plan_known(name: &str) -> bool {
-    PLANS.iter().any(|(key, _)| *key == name)
+    platform::plan_known(name)
 }
 
 /// Gemeinsamer Abschluss eines Herunterfahrens (Journal + `pending_*`).
@@ -62,21 +62,18 @@ fn finish_shutdown(app: &App, code: i32, out: &str, delay: u32) -> Result<String
 /// Herunterfahren planen (`shutdown /s /t`), synchron.
 pub fn shutdown_sync(app: &App, delay: u32) -> Result<String, String> {
     let simulate = simulate(app);
-    let delay_text = delay.to_string();
-    let (code, out) = run(&["shutdown", "/s", "/t", &delay_text], simulate, false);
-    finish_shutdown(app, code, &out, delay)
+    let (code, out, effective) = platform::shutdown(delay, simulate);
+    finish_shutdown(app, code, &out, effective)
 }
 
 /// Herunterfahren planen, async (Befehl auf einem Blocking-Thread).
 pub async fn perform_shutdown(app: &App, delay: u32) -> Result<String, String> {
     let simulate = simulate(app);
-    let delay_text = delay.to_string();
-    let (code, out) = tokio::task::spawn_blocking(move || {
-        run(&["shutdown", "/s", "/t", &delay_text], simulate, false)
-    })
-    .await
-    .unwrap_or((-1, String::new()));
-    finish_shutdown(app, code, &out, delay)
+    let (code, out, effective) =
+        tokio::task::spawn_blocking(move || platform::shutdown(delay, simulate))
+            .await
+            .unwrap_or((-1, String::new(), delay));
+    finish_shutdown(app, code, &out, effective)
 }
 
 /// Gemeinsamer Abschluss eines Ruhezustands.
@@ -97,17 +94,16 @@ fn finish_hibernate(app: &App, code: i32, out: &str) -> Result<String, String> {
 /// Ruhezustand (`shutdown /h`), synchron.
 pub fn hibernate_sync(app: &App) -> Result<String, String> {
     let simulate = simulate(app);
-    let (code, out) = run(&["shutdown", "/h"], simulate, false);
+    let (code, out) = platform::hibernate(simulate);
     finish_hibernate(app, code, &out)
 }
 
 /// Ruhezustand, async.
 pub async fn perform_hibernate(app: &App) -> Result<String, String> {
     let simulate = simulate(app);
-    let (code, out) =
-        tokio::task::spawn_blocking(move || run(&["shutdown", "/h"], simulate, false))
-            .await
-            .unwrap_or((-1, String::new()));
+    let (code, out) = tokio::task::spawn_blocking(move || platform::hibernate(simulate))
+        .await
+        .unwrap_or((-1, String::new()));
     finish_hibernate(app, code, &out)
 }
 
@@ -138,32 +134,29 @@ fn finish_power_plan(app: &App, name: &str, code: i32, out: &str) -> Result<Stri
 
 /// Energieplan wechseln (`powercfg /setactive`), synchron.
 pub fn power_plan_sync(app: &App, name: &str) -> Result<String, String> {
-    let Some(plan_guid) = PLANS.iter().find(|(key, _)| *key == name).map(|(_, guid)| *guid) else {
+    let simulate = simulate(app);
+    let Some((code, out)) = platform::set_power_plan(name, simulate) else {
         return Err("Ungueltiger Energieplan".to_string());
     };
-    let simulate = simulate(app);
-    let (code, out) = run(&["powercfg", "/setactive", plan_guid], simulate, false);
     finish_power_plan(app, name, code, &out)
 }
 
 /// Energieplan wechseln, async.
 pub async fn perform_power_plan(app: &App, name: &str) -> Result<String, String> {
-    let Some(plan_guid) = PLANS.iter().find(|(key, _)| *key == name).map(|(_, guid)| *guid) else {
-        return Err("Ungueltiger Energieplan".to_string());
-    };
     let simulate = simulate(app);
-    let (code, out) = tokio::task::spawn_blocking(move || {
-        run(&["powercfg", "/setactive", plan_guid], simulate, false)
-    })
-    .await
-    .unwrap_or((-1, String::new()));
+    let plan = name.to_string();
+    let (code, out) = tokio::task::spawn_blocking(move || platform::set_power_plan(&plan, simulate))
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or((-1, String::new()));
     finish_power_plan(app, name, code, &out)
 }
 
 /// Hebt einen laufenden Abbruch auf (`shutdown /a`), synchron.
 pub fn abort_sync(app: &App) -> Result<String, String> {
     let simulate = simulate(app);
-    let (code, out) = run(&["shutdown", "/a"], simulate, false);
+    let (code, out) = platform::abort_shutdown(simulate);
     {
         let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
         log_event(app, &mut guard, "abort", "Abbruch gesendet", code == 0);

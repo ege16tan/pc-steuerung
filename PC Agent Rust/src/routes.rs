@@ -30,7 +30,6 @@ use serde_json::{json, Value};
 
 use crate::app::{parse_role, remaining_seconds, App, Credentials, DeviceSettings, TokenCredentials, UserEntry};
 use crate::auth::{create_credentials, Auth, WriteAuth};
-use crate::commands::{detect_active_plan, run};
 use crate::journal::{log_event, tail_lines};
 use crate::live::LiveMessage;
 use crate::page::{APP_CSS, APP_JS, PAGE};
@@ -571,16 +570,10 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
         snap.sim_plan.clone().unwrap()
     } else {
         let simulate = snap.simulate;
-        tokio::task::spawn_blocking(move || {
-            let (code, out) = run(&["powercfg", "/getactivescheme"], simulate, true);
-            if code != 0 {
-                "unbekannt".to_string()
-            } else {
-                detect_active_plan(&out)
-            }
-        })
-        .await
-        .unwrap_or_else(|_| "unbekannt".to_string())
+        tokio::task::spawn_blocking(move || crate::platform::active_power_plan(simulate))
+            .await
+            .map(|(code, plan)| if code != 0 { "unbekannt".to_string() } else { plan })
+            .unwrap_or_else(|_| "unbekannt".to_string())
     };
     let host = crate::platform::hostname();
     let name = device_name(app);
@@ -596,6 +589,7 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
         "wol_enabled": wol,
         "setup_required": snap.credentials.is_none(),
         "cors_origins": app.live.origins(),
+        "capabilities": crate::platform::capabilities(),
     })
 }
 
@@ -740,9 +734,10 @@ pub async fn shutdown_ep(
 /// POST /abort — laufendes Herunterfahren abbrechen; pending immer zurueck.
 pub async fn abort_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
     let simulate = snapshot(&app).simulate;
-    let (code, out) = tokio::task::spawn_blocking(move || run(&["shutdown", "/a"], simulate, false))
-        .await
-        .unwrap_or((-1, String::new()));
+    let (code, out) =
+        tokio::task::spawn_blocking(move || crate::platform::abort_shutdown(simulate))
+            .await
+            .unwrap_or((-1, String::new()));
     let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
     guard.pending_at = None;
     guard.pending_seconds = 0;

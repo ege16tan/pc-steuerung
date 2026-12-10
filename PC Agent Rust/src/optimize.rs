@@ -31,6 +31,7 @@ pub fn run(cmd: &[&str]) -> (i32, String) {
 }
 
 /// Aktiver Energieplan als Name (`high`/`balanced`/`saver`/`anderer`).
+#[cfg(windows)]
 pub fn active_plan_name() -> Option<String> {
     let (code, out) = run(&["powercfg", "/getactivescheme"]);
     if code != 0 {
@@ -49,7 +50,15 @@ pub fn active_plan_name() -> Option<String> {
     Some("anderer".to_string())
 }
 
+/// Linux: aktiver Plan ueber `powerprofilesctl`.
+#[cfg(not(windows))]
+pub fn active_plan_name() -> Option<String> {
+    let (code, plan) = crate::platform::active_power_plan(false);
+    (code == 0).then_some(plan)
+}
+
 /// Laufende Prozesse als (Name, PID) ueber `tasklist`.
+#[cfg(windows)]
 pub fn task_list() -> Vec<(String, u32)> {
     let (code, out) = run(&["tasklist", "/fo", "csv", "/nh"]);
     if code != 0 {
@@ -75,6 +84,41 @@ pub fn task_list() -> Vec<(String, u32)> {
         .collect()
 }
 
+/// Linux: laufende Prozesse aus `/proc/<pid>/comm`.
+#[cfg(not(windows))]
+pub fn task_list() -> Vec<(String, u32)> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut processes = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|text| text.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) else {
+            continue;
+        };
+        let comm = comm.trim();
+        if !comm.is_empty() {
+            processes.push((comm.to_string(), pid));
+        }
+    }
+    processes.sort_by_key(|(_, pid)| *pid);
+    processes
+}
+
+/// Beendet einen Prozess unter Linux mit SIGKILL (wie `taskkill /F`).
+#[cfg(not(windows))]
+fn kill_pid(pid: u32) -> bool {
+    extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    /// `SIGKILL` aus `signal.h`.
+    const SIGKILL: i32 = 9;
+    unsafe { kill(pid as i32, SIGKILL) == 0 }
+}
+
 /// Findet den Prozess zu einer EXE (ueber den Dateinamen).
 pub fn find_process(exe: &str) -> Option<(String, u32)> {
     let wanted = Path::new(exe).file_name()?.to_string_lossy().to_lowercase();
@@ -83,13 +127,31 @@ pub fn find_process(exe: &str) -> Option<(String, u32)> {
         .find(|(name, _)| name.to_lowercase() == wanted)
 }
 
-/// Beendet alle Prozesse mit diesem Namen (`taskkill /F`).
+/// Beendet alle Prozesse mit diesem Namen (`taskkill /F` bzw. `SIGKILL`).
+#[cfg(windows)]
 pub fn kill_by_name(name: &str) -> bool {
     let name = name.trim();
     if name.is_empty() {
         return false;
     }
     run(&["taskkill", "/IM", name, "/F"]).0 == 0
+}
+
+#[cfg(not(windows))]
+pub fn kill_by_name(name: &str) -> bool {
+    let wanted = name.trim();
+    if wanted.is_empty() {
+        return false;
+    }
+    let pids: Vec<u32> = task_list()
+        .into_iter()
+        .filter(|(process, _)| process.eq_ignore_ascii_case(wanted))
+        .map(|(_, pid)| pid)
+        .collect();
+    if pids.is_empty() {
+        return false;
+    }
+    pids.into_iter().all(kill_pid)
 }
 
 /// Blockliste: kritische Systemprozesse dürfen niemals über die Kill-Liste
@@ -102,6 +164,11 @@ const KILL_BLOCKLIST: &[&str] = &[
     "wininit.exe",
     "services.exe",
     "lsass.exe",
+    // Linux: kritische Systemprozesse nie ueber die Kill-Liste beenden.
+    "systemd",
+    "init",
+    "kthreadd",
+    "dbus-daemon",
 ];
 
 /// Beendet Prozesse; das Spiel selbst bleibt verschont.
@@ -444,6 +511,13 @@ pub fn clean_memory_full(_simulate: bool) -> (usize, bool, bool, bool, bool, boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_prozessliste_ist_nicht_leer() {
+        assert!(!task_list().is_empty(), "/proc liefert Prozesse");
+        assert!(!kill_by_name("gibt-es-sicher-nicht-xyz"), "unbekannter Prozess");
+    }
 
     #[test]
     fn unbekannte_exe_hat_keinen_prozess() {
