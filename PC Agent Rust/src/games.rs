@@ -323,33 +323,12 @@ fn reg_value(lines: &[String], name: &str) -> Option<String> {
 // ---------------- Steam ----------------
 
 fn steam_games() -> Vec<Game> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Some(path) = steam_install_path() {
-        roots.push(PathBuf::from(path));
-    }
-    for base in ["ProgramFiles(x86)", "ProgramFiles"] {
-        if let Ok(dir) = std::env::var(base) {
-            let candidate = PathBuf::from(dir).join("Steam");
-            if candidate.is_dir() {
-                roots.push(candidate);
-            }
-        }
-    }
-    roots.sort();
-    roots.dedup();
-
-    let mut libraries: Vec<PathBuf> = Vec::new();
-    for root in &roots {
-        push_unique(&mut libraries, root.clone());
-    }
-    for root in &roots {
-        let vdf = root.join("steamapps").join("libraryfolders.vdf");
-        if let Ok(text) = std::fs::read_to_string(&vdf) {
-            for path in vdf_paths(&text) {
-                push_unique(&mut libraries, PathBuf::from(path));
-            }
-        }
-    }
+    // Gemeinsame Erkennung mit `src/steam.rs`: Windows ueber die Registry,
+    // Linux ueber die ueblichen Pfade (inkl. Flatpak/Snap).
+    let Some(root) = crate::steam::steam_path() else {
+        return Vec::new();
+    };
+    let libraries = crate::steam::libraries(&root);
 
     let mut out = Vec::new();
     for library in libraries {
@@ -375,6 +354,7 @@ fn steam_games() -> Vec<Game> {
 }
 
 /// Fuegt einen Bibliothekspfad ein, wenn er nicht schon (schreibweisenunabhaengig) drin ist.
+#[cfg(windows)]
 fn push_unique(list: &mut Vec<PathBuf>, path: PathBuf) {
     let key = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
     let exists = list
@@ -385,6 +365,7 @@ fn push_unique(list: &mut Vec<PathBuf>, path: PathBuf) {
     }
 }
 
+#[cfg(windows)]
 fn steam_install_path() -> Option<String> {
     let lines = reg_query(r"HKCU\Software\Valve\Steam", Some("SteamPath"));
     if let Some(value) = reg_value(&lines, "SteamPath") {
@@ -395,6 +376,7 @@ fn steam_install_path() -> Option<String> {
 }
 
 /// Liest `"path"    "D:\\Spiele\\Steam"`-Zeilen aus `libraryfolders.vdf`.
+#[cfg(windows)]
 fn vdf_paths(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -603,11 +585,16 @@ fn collect_exes(dir: &Path, depth: usize, out: &mut Vec<(u64, PathBuf)>) {
             }
             collect_exes(&path, depth - 1, out);
         } else if file_type.is_file() {
-            let is_exe = path
-                .extension()
-                .and_then(|ext| ext.to_str())
+            // Windows: .exe. Linux: Startskripte (.sh) und ausfuehrbare Dateien.
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            let is_exe = extension
                 .map(|ext| ext.eq_ignore_ascii_case("exe"))
-                .unwrap_or(false);
+                .unwrap_or(false)
+                || cfg!(not(windows))
+                    && (extension
+                        .map(|ext| ext.eq_ignore_ascii_case("sh"))
+                        .unwrap_or(false)
+                        || is_executable(&path));
             if !is_exe {
                 continue;
             }
@@ -622,6 +609,15 @@ fn collect_exes(dir: &Path, depth: usize, out: &mut Vec<(u64, PathBuf)>) {
             out.push((size, path));
         }
     }
+}
+
+/// Ausfuehrbar? (nur Linux; Windows nutzt die Dateiendung.)
+#[cfg(not(windows))]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|meta| meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
 }
 
 /// Installer, Redistributables und Crash-Handler sind keine Spiele.
@@ -685,6 +681,7 @@ fn normalize(text: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn vdf_liest_bibliothekspfade() {
         let text = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\Spiele\\\\Steam\"\n\t}\n}";

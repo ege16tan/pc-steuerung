@@ -28,6 +28,7 @@ use crate::app::App;
 use crate::commands::run;
 
 /// Uebliche Installationsorte, falls die Registry nichts liefert.
+#[cfg(windows)]
 pub const FALLBACK_PATHS: [&str; 5] = [
     r"C:\Program Files (x86)\Steam",
     r"D:\Steam",
@@ -99,7 +100,61 @@ pub fn is_downloading(flags: u64) -> bool {
 static STEAM_PATH_CACHE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Steam-Pfad: erst die Registry, dann die ueblichen Installationsorte.
+#[cfg(windows)]
 pub fn steam_path() -> Option<PathBuf> {
+    cached_steam_path(|| {
+        let mut found = registry_steam_path();
+        if found.is_none() {
+            for candidate in FALLBACK_PATHS {
+                let path = PathBuf::from(candidate);
+                if path.join("steamapps").is_dir() || path.join("steam.exe").is_file() {
+                    found = Some(path);
+                    break;
+                }
+            }
+        }
+        found
+    })
+}
+
+/// Linux: uebliche Pfade inklusive Flatpak und Snap.
+#[cfg(not(windows))]
+pub fn steam_path() -> Option<PathBuf> {
+    cached_steam_path(|| {
+        let mut candidates = Vec::new();
+        if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
+            candidates.push(PathBuf::from(data).join("Steam"));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            candidates.push(home.join(".local").join("share").join("Steam"));
+            candidates.push(home.join(".steam").join("steam"));
+            candidates.push(home.join(".steam").join("root"));
+            candidates.push(
+                home.join(".var")
+                    .join("app")
+                    .join("com.valvesoftware.Steam")
+                    .join(".local")
+                    .join("share")
+                    .join("Steam"),
+            );
+            candidates.push(
+                home.join("snap")
+                    .join("steam")
+                    .join("common")
+                    .join(".local")
+                    .join("share")
+                    .join("Steam"),
+            );
+        }
+        candidates.into_iter().find(|path| {
+            path.join("steamapps").is_dir() || path.join("steam.sh").is_file()
+        })
+    })
+}
+
+/// Gemeinsamer Cache: nur positive Treffer merken.
+fn cached_steam_path(find: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     if let Ok(guard) = STEAM_PATH_CACHE.lock() {
         if let Some(path) = guard.as_ref() {
             if path.is_dir() {
@@ -107,16 +162,7 @@ pub fn steam_path() -> Option<PathBuf> {
             }
         }
     }
-    let mut found = registry_steam_path();
-    if found.is_none() {
-        for candidate in FALLBACK_PATHS {
-            let path = PathBuf::from(candidate);
-            if path.join("steamapps").is_dir() || path.join("steam.exe").is_file() {
-                found = Some(path);
-                break;
-            }
-        }
-    }
+    let found = find();
     if let Some(path) = &found {
         if let Ok(mut guard) = STEAM_PATH_CACHE.lock() {
             *guard = Some(path.clone());
@@ -126,6 +172,7 @@ pub fn steam_path() -> Option<PathBuf> {
 }
 
 /// `reg query "HKCU\Software\Valve\Steam" /v SteamPath` (nur Lesen, immer echt).
+#[cfg(windows)]
 fn registry_steam_path() -> Option<PathBuf> {
     let (code, out) = run(
         &[
@@ -154,6 +201,7 @@ fn registry_steam_path() -> Option<PathBuf> {
 }
 
 /// Liest `    SteamPath    REG_SZ    D:\Steam` (auch `REG_EXPAND_SZ`).
+#[cfg(windows)]
 fn steam_path_value(line: &str) -> Option<String> {
     let trimmed = line.trim();
     let lowered = trimmed.to_ascii_lowercase();
@@ -189,8 +237,12 @@ pub fn library_paths(text: &str) -> Vec<String> {
         let Some(value) = quoted_value(trimmed) else {
             continue;
         };
-        // In VDF sind Backslashes verdoppelt; manche Eintraege nutzen "/".
+        // In VDF sind Backslashes verdoppelt. Windows vereinheitlicht auf "\\",
+        // Linux behaelt die Schraegstriche.
+        #[cfg(windows)]
         let path = value.replace("\\\\", "\\").replace('/', "\\");
+        #[cfg(not(windows))]
+        let path = value.replace("\\\\", "\\");
         if path.trim().is_empty() || out.iter().any(|known| known.eq_ignore_ascii_case(&path)) {
             continue;
         }
@@ -223,11 +275,18 @@ pub fn libraries(steam: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Vergleich von Pfaden unabhaengig von Schreibweise und Trenner.
+/// Vergleich von Pfaden: Windows unabhaengig von Schreibweise und Trenner,
+/// Linux exakt (dort ist das Dateisystem case-sensitive).
+#[cfg(windows)]
 fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
         .replace('/', "\\")
         .eq_ignore_ascii_case(&b.to_string_lossy().replace('/', "\\"))
+}
+
+#[cfg(not(windows))]
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b
 }
 
 
@@ -671,6 +730,17 @@ mod tests {
         assert!(library_paths("").is_empty());
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn vdf_behaelt_linux_pfade() {
+        let text = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"/home/ege/.local/share/Steam\"\n\t}\n}";
+        assert_eq!(
+            library_paths(text),
+            vec!["/home/ege/.local/share/Steam".to_string()]
+        );
+    }
+
+    #[cfg(windows)]
     #[test]
     fn registry_zeile_liefert_den_pfad() {
         assert_eq!(
