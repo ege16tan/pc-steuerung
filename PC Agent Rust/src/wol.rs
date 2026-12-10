@@ -78,4 +78,20 @@ mod tests {
             assert_eq!(&packet[6 + index * 6..12 + index * 6], &mac);
         }
     }
+
+    #[test]
+    fn packet_wird_echt_per_udp_gesendet() {
+        // Echter Versand ohne Broadcast: an einen lokalen Empfänger.
+        let receiver = UdpSocket::bind("127.0.0.1:0").expect("Empfangsport");
+        receiver
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .expect("Zeitlimit");
+        let port = receiver.local_addr().expect("lokale Adresse").port();
+        let mac = [0x11u8, 0x22, 0x33, 0x44, 0x55, 0x66];
+
+        assert!(send_wol(&mac, port, "127.0.0.1", false));
+        let mut buffer = [0u8; 128];
+        let (read, _) = receiver.recv_from(&mut buffer).expect("Paket empfangen");
+        assert_eq!(&buffer[..read], build_packet(&mac).as_slice());
+    }
 }

@@ -6,7 +6,9 @@
 //! zweiten (nach ~2 s) steht ein Wert.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
+#[cfg(windows)]
+use std::time::Duration;
 
 use serde::Serialize;
 

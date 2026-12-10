@@ -172,8 +172,8 @@ mod linux {
                 }
                 Some(NetworkAdapter {
                     is_default: default_iface.as_deref() == Some(name.as_str()),
+                    ip: ips.get(&name).cloned().unwrap_or_default(),
                     name,
-                    ip: ips.remove(&name).unwrap_or_default(),
                     mac,
                 })
             })
