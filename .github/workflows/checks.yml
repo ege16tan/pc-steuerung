@@ -13,9 +13,12 @@ jobs:
       - name: Sensible Daten prüfen
         run: bash scripts/check-sensitive.sh
 
-  # Rust-Agent: bauen, clippy, Unit-/Integrationstests.
+  # Rust-Agent: bauen, clippy, Unit-/Integrationstests (Windows + Linux).
   rust:
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: PC Agent Rust

@@ -1157,7 +1157,7 @@ function pluginKindText(item) {
 
 /// Kachel-Daten aus `/plugins` und `/steam` (reine Anzeige).
 function pluginTiles() {
-  const list = (state.plugins || []).filter((item) => item.id !== 'game-optimizer');
+  const list = (state.plugins || []);
   const tiles = list.map((item) => ({
     key: 'plugin:' + item.id,
     kind: 'plugin',
@@ -1184,16 +1184,6 @@ function pluginTiles() {
     active: !!(steam && steam.detected && steam.downloading),
   });
 
-  const optimizer = (state.plugins || []).find((item) => item.id === 'game-optimizer');
-  tiles.push({
-    key: 'game',
-    kind: 'game',
-    id: '',
-    kindText: 'Spiele · Kill-Liste',
-    name: 'Spiel-Optimierung',
-    stateText: optimizer ? pluginStateText(optimizer) : 'wird geladen …',
-    active: !!(optimizer && optimizer.running),
-  });
   return tiles;
 }
 
