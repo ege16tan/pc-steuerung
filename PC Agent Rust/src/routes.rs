@@ -10,6 +10,7 @@
 //! GET/POST /plugins/{id}/settings (Einstellungen aus dem Manifest, Phase G4),
 //! GET /games, POST /games/scan, GET/POST /game-config,
 //! GET /steam, GET /downloads (Steam, nur Lesen),
+//! GET /chat/sessions, GET /chat/messages (DSH-Chats, nur Lesen),
 //! GET/POST /routines, DELETE /routines/{id}, POST /routines/{id}/run,
 //! GET /routine-templates (fertige Vorlagen, Phase E5).
 //! POST /pairing-login-qr.svg (Login-QR mit optionalen Zugangsdaten, admin).
@@ -1563,6 +1564,63 @@ pub async fn downloads_ep(State(app): State<SharedApp>, _auth: Auth) -> Response
     }
 }
 
+// ---------------- DSH-Chats (nur Lesen) ----------------
+
+/// JSON-Antwort mit `Cache-Control: no-store` (Chat-Inhalte nie cachen).
+fn chat_json<T: serde::Serialize>(status: StatusCode, body: &T) -> Response {
+    let mut response = (status, Json(body)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// Fehlerantwort der Chat-Endpunkte, ebenfalls ohne Caching.
+fn chat_error(status: StatusCode, detail: &'static str) -> Response {
+    chat_json(status, &json!({ "detail": detail }))
+}
+
+/// `limit` fuer `/chat/messages`: Standard 80, Zahlenwerte auf 1..=200 klemmen.
+fn parse_chat_limit(query: &[(String, String)]) -> usize {
+    match first_query(query, "limit").and_then(|value| value.trim().parse::<i128>().ok()) {
+        Some(value) => value.clamp(1, crate::chat::MAX_LIMIT as i128) as usize,
+        None => crate::chat::DEFAULT_LIMIT,
+    }
+}
+
+/// GET /chat/sessions — die neuesten DSH-Sitzungen (max. 30, neueste zuerst).
+/// Nur lesen; Datei-I/O laeuft in `spawn_blocking`.
+pub async fn chat_sessions_ep(_auth: Auth) -> Response {
+    match tokio::task::spawn_blocking(crate::chat::list_sessions).await {
+        Ok(sessions) => chat_json(StatusCode::OK, &json!({ "sessions": sessions })),
+        Err(_) => chat_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Sitzungen konnten nicht gelesen werden",
+        ),
+    }
+}
+
+/// GET /chat/messages?session=<id>&limit=<n> — sichtbare Nachrichten einer
+/// DSH-Sitzung. Unbekannte/ungueltige IDs ergeben 404, kaputte Dateien 500;
+/// Fehlerdetails enthalten nie Pfade oder Inhalte.
+pub async fn chat_messages_ep(
+    _auth: Auth,
+    Query(params): Query<Vec<(String, String)>>,
+) -> Response {
+    let id = first_query(&params, "session").unwrap_or("").to_string();
+    let limit = parse_chat_limit(&params);
+    match tokio::task::spawn_blocking(move || crate::chat::session_messages(&id, limit)).await {
+        Ok(Ok(body)) => chat_json(StatusCode::OK, &body),
+        Ok(Err(crate::chat::ChatError::NotFound)) => {
+            chat_error(StatusCode::NOT_FOUND, crate::chat::ChatError::NotFound.detail())
+        }
+        Ok(Err(crate::chat::ChatError::Read)) | Err(_) => chat_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::chat::ChatError::Read.detail(),
+        ),
+    }
+}
+
 // ---------------- Benutzer und Rollen (Phase 3) ----------------
 
 /// Body fuer `POST /users`.
@@ -2063,5 +2121,22 @@ mod tests {
             serde_json::from_str(r#"{"user":"admin","password":"Geheim123!"}"#).unwrap();
         assert_eq!(filled.user, "admin");
         assert_eq!(filled.password, "Geheim123!");
+    }
+
+    #[test]
+    fn chat_limit_default_und_klemme() {
+        assert_eq!(parse_chat_limit(&pairs(&[])), 80);
+        assert_eq!(parse_chat_limit(&pairs(&[("limit", "50")])), 50);
+        assert_eq!(parse_chat_limit(&pairs(&[("limit", "0")])), 1);
+        assert_eq!(parse_chat_limit(&pairs(&[("limit", "-7")])), 1);
+        assert_eq!(parse_chat_limit(&pairs(&[("limit", "200")])), 200);
+        assert_eq!(parse_chat_limit(&pairs(&[("limit", "999")])), 200);
+        assert_eq!(parse_chat_limit(&pairs(&[("limit", "abc")])), 80);
+        assert_eq!(parse_chat_limit(&pairs(&[("limit", "")])), 80);
+        // Bei doppeltem Schluessel gewinnt wie bei QueryParams der letzte Wert.
+        assert_eq!(
+            parse_chat_limit(&pairs(&[("limit", "5"), ("limit", "60")])),
+            60
+        );
     }
 }

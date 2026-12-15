@@ -589,4 +589,15 @@
     <string name="settings_mini_auto_start">Service automatisch starten</string>
     <string name="settings_mini_auto_start_on">An – beim Öffnen der App, wenn der Service aus ist</string>
     <string name="settings_mini_auto_start_off">Aus – Service nur auf Knopfdruck starten</string>
+    <string name="chat_title">Chat</string>
+    <string name="chat_subtitle">Live-Unterhaltung mit dem Assistenten</string>
+    <string name="chat_live">Live · aktualisiert alle 2 s</string>
+    <string name="chat_unavailable">Chat nicht verfügbar. Prüfe, ob der Agent aktuell ist (Route /chat).</string>
+    <string name="chat_empty">Noch keine Nachrichten in dieser Unterhaltung.</string>
+    <string name="chat_no_sessions">Noch keine Unterhaltungen vorhanden.</string>
+    <string name="chat_readonly_hint">Nur Lesen – Senden an den Assistenten folgt später.</string>
+    <string name="chat_sessions">Sitzung wählen</string>
+    <string name="chat_loading">Chat wird geladen …</string>
+    <string name="chat_session_fallback">Sitzung %1$s</string>
+    <string name="tile_chat_status">Live · Assistent</string>
 </resources>

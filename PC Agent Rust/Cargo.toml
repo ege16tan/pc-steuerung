@@ -21,6 +21,8 @@ getrandom = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 boa_engine = "0.22"
+# Reiner Rust-zstd-Decoder fuer die read-only DSH-Chat-Ansicht (kein C-Compiler).
+ruzstd = "0.8"
 
 [[bin]]
 name = "pc-mini-agent"

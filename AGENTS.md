@@ -170,6 +170,15 @@ Status).
   Inhalt als normale Progress-Notification. Texte in
   `res/values/strings_live.xml`. Samsung Now Bar kann die Karte zeigen – abhängig
   von One UI/„Live-Benachrichtigungen“, nicht erzwingbar.
+- **Chat-Kachel (15.12.2026, nur Lesen):** Der Agent liest die DSH-Sitzungen
+  (`<DSH_HOME|%USERPROFILE%\\.dsh>\\sessions\\<workspace>\\<id>\\session.v4.jsonl.zstd`,
+  zstd ueber `ruzstd`) und liefert `GET /chat/sessions` sowie
+  `GET /chat/messages?session=<id>&limit=80` (Auth wie andere GETs, `no-store`,
+  Session-ID nur `[A-Za-z0-9_-]`, System-Reminder/reasoning/tool-calls werden
+  herausgefiltert). Android-Kachel „Chat“ (`Chat.kt`, `Route.Chat`) pollt alle
+  2 s, solange sichtbar; Sitzungswahl per Dropdown. Schreiben in die laufende
+  DSH-Sitzung ist noch nicht umgesetzt (dafuer braucht es einen sicheren
+  DSH-API-Weg).
 - **Dauerkarte (21.11.2026):** `LiveStatusService` laesst nicht mehr nur
   Download/Countdown/Startphase laufen, sondern zeigt – solange der Agent antwortet
   und nichts anderes ansteht – eine ongoing Statuskarte „<PC> ist an“ (Kategorie

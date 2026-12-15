@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
@@ -2750,6 +2751,19 @@ fun MainApp(
                                 sensorsRefreshing = true
                                 sensorsRefresh++
                             },
+                        )
+                    }
+
+                    // Chat: nur lesende Live-Ansicht der DSH-Unterhaltung. Die
+                    // Abfrage laeuft in ChatScreen, solange die Seite sichtbar ist.
+                    Route.Chat -> ActionPage(
+                        title = stringResource(R.string.chat_title),
+                        subtitle = stringResource(R.string.chat_subtitle),
+                        onBack = { route = Route.Home },
+                    ) {
+                        ChatScreen(
+                            baseUrl = active.base,
+                            authHeader = { active.authHeader() },
                         )
                     }
 
@@ -6458,6 +6472,9 @@ sealed interface Route {
 
     /** Wake & Login: Auto-Login fuer den naechsten Start vormerken (ADR-002). */
     data object WakeLogin : Route
+
+    /** Chat: nur lesende Live-Ansicht der DSH-Unterhaltung auf dem PC. */
+    data object Chat : Route
     data object Settings : Route
 }
 
@@ -6469,6 +6486,7 @@ private fun backTarget(route: Route): Route = when (route) {
     is Route.PluginDetail -> Route.Plugins
     Route.GameOptimization -> Route.Plugins
     is Route.ModuleDetail -> Route.Market
+    Route.Chat -> Route.Home
     else -> Route.Home
 }
 
@@ -6837,6 +6855,13 @@ private fun HomeScreen(
             },
             icon = Icons.Default.PlayArrow,
             dotColor = if (autoLogon?.enabled == true) statusColor(PcStatus.ONLINE) else null,
+        ),
+        // Chat: nur lesende Live-Ansicht; die Kachel selbst fragt nichts ab.
+        HomeTileSpec(
+            route = Route.Chat,
+            title = stringResource(R.string.chat_title),
+            status = stringResource(R.string.tile_chat_status),
+            icon = Icons.Default.Email,
         ),
         // Systemwerte: Icons.Default.Memory liegt nur in material-icons-extended,
         // das die App bewusst nicht einbindet - daher das vorhandene Info-Symbol.

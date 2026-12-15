@@ -24,6 +24,7 @@
 mod app;
 mod actions;
 mod auth;
+mod chat;
 mod commands;
 mod games;
 mod journal;
@@ -259,6 +260,9 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
         // Steam-Erkennung (nur Lesen): Status fuer Plugin und App.
         .route("/steam", axum::routing::get(routes::steam_ep))
         .route("/downloads", axum::routing::get(routes::downloads_ep))
+        // DSH-Chats (nur Lesen): Sitzungsliste und sichtbare Nachrichten.
+        .route("/chat/sessions", axum::routing::get(routes::chat_sessions_ep))
+        .route("/chat/messages", axum::routing::get(routes::chat_messages_ep))
         .fallback(routes::not_found)
         .method_not_allowed_fallback(routes::method_not_allowed)
         // CSRF: schreibende Anfragen von localhost brauchen die Kopfzeile
