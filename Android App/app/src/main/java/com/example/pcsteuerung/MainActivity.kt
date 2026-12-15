@@ -5049,8 +5049,6 @@ private enum class SettingsDestination(
     ABOUT("Über die App", "Version, Aktualisierungen und weitere Informationen"),
 }
 
-private val SettingsAccent = Color(0xFFB39DDB)
-
 @Composable
 private fun SettingsTab(
     profiles: List<Profile>,
@@ -5465,13 +5463,26 @@ private fun SettingsTab(
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AccentColor.entries.forEach { color ->
-                                    FilterChip(
-                                        selected = settings.accentColor == color,
-                                        onClick = { onSettingsChange(settings.copy(accentColor = color)) },
-                                        label = { Text(accentColorLabel(color)) },
-                                    )
+                            // Zwei Reihen: die fuenf Chips sind zusammen breiter als
+                            // das Karten-Innere und wuerden sonst umbrechen/ueberlaufen.
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AccentColor.entries.take(3).forEach { color ->
+                                        FilterChip(
+                                            selected = settings.accentColor == color,
+                                            onClick = { onSettingsChange(settings.copy(accentColor = color)) },
+                                            label = { Text(accentColorLabel(color)) },
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AccentColor.entries.drop(3).forEach { color ->
+                                        FilterChip(
+                                            selected = settings.accentColor == color,
+                                            onClick = { onSettingsChange(settings.copy(accentColor = color)) },
+                                            label = { Text(accentColorLabel(color)) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -6258,13 +6269,13 @@ private fun SettingsOverviewRow(
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(SettingsAccent.copy(alpha = 0.14f)),
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = SettingsAccent,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -6292,7 +6303,7 @@ private fun SettingsOverviewRow(
                 text = "›",
                 fontSize = 28.sp,
                 lineHeight = 28.sp,
-                color = SettingsAccent,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }
@@ -6353,13 +6364,13 @@ private fun SettingsSwitchRow(
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(SettingsAccent.copy(alpha = 0.14f)),
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = SettingsAccent,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
             )
         }
