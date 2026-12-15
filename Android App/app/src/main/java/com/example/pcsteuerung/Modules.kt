@@ -228,10 +228,6 @@ object ModuleStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_VERSIONS, null) ?: ""
 
-    /** Versionen der installierten Module (fehlende Eintraege = Version 1). */
-    fun loadVersions(context: Context): Map<String, Int> =
-        installedVersions(loadVersionsRaw(context))
-
     /** Schreibt den Versionsspeicher; der Aufrufer uebergibt bereits JSON. */
     fun saveVersions(context: Context, raw: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

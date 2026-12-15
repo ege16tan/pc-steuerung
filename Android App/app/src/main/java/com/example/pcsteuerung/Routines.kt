@@ -160,8 +160,6 @@ data class RoutineInfo(
 
     // Kurzformen fuer bestehende Aufrufer (Kachel, alte Listen).
     val triggerType: String get() = trigger.type
-    val triggerAt: String get() = trigger.at
-    val triggerDays: List<Int> get() = trigger.days
 }
 
 /** Vorlage aus `GET /routine-templates`. */

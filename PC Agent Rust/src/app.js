@@ -13,7 +13,6 @@
 const CSRF_HEADER = 'X-PC-Steuerung';
 const POLL_MS = 2000;
 const SLOW_MS = 5000;
-const DEVICE_PING_MS = 15000;
 const LIVE_TIMEOUT_MS = 8000;
 // Systemwerte und Warnungen werden nur im jeweiligen Tab abgefragt (Regel D1).
 const SENSORS_MS = 5000;
@@ -3352,13 +3351,6 @@ let slowTimer = null;
 
 function startSlow() {
   if (!slowTimer) slowTimer = window.setInterval(slowTick, SLOW_MS);
-}
-
-function stopSlow() {
-  if (slowTimer) {
-    window.clearInterval(slowTimer);
-    slowTimer = null;
-  }
 }
 
 async function slowTick() {

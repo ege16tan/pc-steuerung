@@ -72,7 +72,7 @@ pub fn check_basic_role(credentials: &Credentials, authorization: &str) -> Optio
 }
 
 /// Wie `check_basic_role`, nur als Ja/Nein (Tests/Kompatibilitaet).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn check_basic(credentials: &Credentials, authorization: &str) -> bool {
     check_basic_role(credentials, authorization).is_some()
 }

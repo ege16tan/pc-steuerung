@@ -37,20 +37,6 @@ private const val OVERALL_TIMEOUT_MS = 12_000L
 private data class WifiTarget(val network: Network, val ip: String, val prefixLength: Int)
 
 /**
- * Ermittelt die lokale IPv4-Adresse eines WLANs (bevorzugt das aktive Netz).
- * Beruecksichtigt auch dann WLAN, wenn Mobilfunk gerade das Standardnetz ist.
- * Liefert null, wenn kein WLAN mit privater IPv4 aktiv ist.
- */
-fun localIpv4(context: Context): String? {
-    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
-    return try {
-        discoveryWifiTarget(cm)?.ip
-    } catch (_: Exception) {
-        null
-    }
-}
-
-/**
  * Scannt das lokale WLAN-Subnetz nach PC-Steuerung-Agenten (Port 8000, GET /pairing-info).
  * Alle Verbindungen werden an das WLAN-Netz gebunden, damit sie auch bei aktivem
  * Mobilfunk-Standardnetz ueber WLAN laufen. Liefert eine Liste aller gefundenen PCs

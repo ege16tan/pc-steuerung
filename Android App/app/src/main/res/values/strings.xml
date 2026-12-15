@@ -8,15 +8,9 @@
     <string name="shortcut_wake_short">Einschalten</string>
     <string name="shortcut_wake_long">PC per Wake-on-LAN einschalten</string>
 
-    <!-- Navigation -->
-    <string name="tab_control">Steuerung</string>
-    <string name="tab_market">Markt+</string>
-    <string name="tab_energy">Energie</string>
-    <string name="tab_settings">Einstellungen</string>
 
     <!-- Status und Modus -->
     <string name="status_header">Status · %1$s</string>
-    <string name="mode_simulation">Modus: SIMULATION (nur Log)</string>
     <string name="mode_real">Modus: ECHT – Befehle werden ausgeführt</string>
     <string name="home_hero_shutdown">Herunterfahren</string>
     <string name="home_hero_abort">Abbrechen</string>
@@ -28,7 +22,6 @@
     <!-- Einrichtung -->
     <string name="setup_cancel">Abbrechen und zurück</string>
     <string name="setup_discover">PC im Netzwerk suchen</string>
-    <string name="setup_discover_sub">IP automatisch ermitteln und PC-Steuerung-Agent finden</string>
     <string name="setup_discover_none">Kein PC-Steuerung-Agent im Netzwerk gefunden.</string>
     <string name="setup_discover_adopt">Übernehmen</string>
     <string name="setup_discover_searching">Suche …</string>
@@ -50,7 +43,6 @@
     <string name="settings_online_card_on">Aktiv – zeigt „An“ mit Herunterfahren und Ruhezustand, solange der PC läuft</string>
     <string name="settings_online_card_off">Aus – nur Downloads, Countdown und Startphase werden angezeigt</string>
     <!-- Darstellung: Akzentfarbe und Kachelanzahl -->
-    <string name="settings_accent_color">Akzentfarbe</string>
     <string name="settings_accent_color_sub">Farbe für Schalter, Kacheln und aktive Elemente</string>
     <!-- Darstellung: Design-Stil / Palette (Material You oder One UI) -->
     <string name="settings_palette">Design-Stil</string>
@@ -89,10 +81,7 @@
     <string name="settings_backup">Sicherung &amp; Wiederherstellung</string>
     <string name="settings_backup_sub">Einstellungen als JSON exportieren oder importieren</string>
     <string name="settings_backup_export">Einstellungen exportieren</string>
-    <string name="settings_backup_export_sub">JSON-Datei ohne Zugangsdaten</string>
     <string name="settings_backup_import">Einstellungen importieren</string>
-    <string name="settings_backup_import_sub">JSON-Datei übernehmen (ohne Profile)</string>
-    <string name="settings_backup_done">Einstellungen gesichert.</string>
     <string name="settings_backup_export_done">Exportiert.</string>
     <string name="settings_backup_export_failed">Export fehlgeschlagen.</string>
     <string name="settings_backup_export_cancelled">Export abgebrochen.</string>
@@ -108,7 +97,6 @@
     <string name="settings_reset">Zurücksetzen</string>
     <string name="settings_reset_title">%1$s zurücksetzen?</string>
     <string name="settings_reset_text">Nur die Einstellungen im Bereich „%1$s“ werden auf die Standardwerte gesetzt. Andere Bereiche und die PC-Profile bleiben unverändert.</string>
-    <string name="settings_reset_done">%1$s: Standardwerte wiederhergestellt.</string>
     <string name="settings_reset_cancel">Abbrechen</string>
     <string name="settings_area_appearance">Darstellung</string>
     <string name="settings_area_control">Steuerung</string>
@@ -132,9 +120,6 @@
     <string name="plugins_state_ready">Bereit</string>
     <string name="plugins_state_missing">Fehlt</string>
     <string name="plugins_tile_status">%1$s · %2$s</string>
-    <string name="plugins_tile_games">Spiele</string>
-    <string name="plugins_tile_games_status">%1$d Spiele · Optimierung</string>
-    <string name="plugins_tile_games_empty">Spiele suchen und ausblenden</string>
     <string name="plugins_detail_subtitle">Zustand, Aktionen und Ausgabe</string>
     <string name="plugins_detail_missing">Dieses Plugin ist nicht mehr vorhanden.</string>
     <string name="plugins_detail_version">Version %1$s</string>
@@ -174,7 +159,6 @@
     <string name="action_back">Zurück</string>
 
     <!-- Kacheln und ihre Kurzstatus -->
-    <string name="tile_control">Steuerung</string>
     <!-- Kachel Systemwerte: Kurzstatus CPU/RAM, sonst "Nicht verfügbar" -->
     <string name="tile_sensors">Systemwerte</string>
     <string name="tile_sensors_status">CPU %1$s · RAM %2$s</string>
@@ -187,7 +171,6 @@
     <string name="tile_history">Verlauf</string>
     <string name="tile_energy">Energie</string>
     <string name="tile_settings">Einstellungen</string>
-    <string name="tile_pending">Herunterfahren in %1$s</string>
     <string name="tile_no_plugins">Keine Plugins</string>
     <string name="tile_plugins_count">%1$d Plugins</string>
     <string name="tile_plugins_active">%1$d Plugins · %2$d aktiv</string>
@@ -317,10 +300,8 @@
     <string name="sensors_ram_used">%1$s von %2$s belegt</string>
     <string name="sensors_gpu_memory">%1$s von %2$s</string>
     <string name="sensors_disk_free">%1$s frei von %2$s</string>
-    <string name="sensors_down_up">↓ %1$s · ↑ %2$s</string>
     <string name="sensors_download">Download</string>
     <string name="sensors_upload">Upload</string>
-    <string name="sensors_no_disks">Keine Datenträger gemeldet</string>
 
     <!-- Warnungen (GET /warnings, Phase C) -->
     <string name="warnings_hint">Regeln werden vom Agenten geprüft (alle 30 s). Jedes Ereignis wird einmal gemeldet.</string>
@@ -355,7 +336,6 @@
     <string name="warnings_rule_detail">%1$s %2$s %3$.1f %% für %4$d s</string>
     <string name="warnings_since">seit %1$s</string>
     <string name="warnings_alert_detail">Wert: %1$.1f %% %2$s %3$.1f %%</string>
-    <string name="warnings_since_epoch">%1$.0f</string>
 
     <!-- Aktionsseite Spiele-Optimierung (GET /games, GET/POST /game-config) -->
     <string name="page_games_title">Spiele</string>
@@ -462,7 +442,6 @@
     <string name="abort_triggered">Herunterfahren abgebrochen</string>
     <string name="games_scanned">Spiele gesucht</string>
     <string name="memory_cleaned">RAM bereinigt</string>
-    <string name="simulation_activated">Simulationsmodus aktiviert</string>
     <string name="shutdown_triggered">Herunterfahren ausgelöst</string>
     <string name="real_mode_activated">Echtzeitmodus aktiviert</string>
     <string name="shutdown_planned">Herunterfahren in %1$d s geplant</string>
@@ -477,29 +456,15 @@
     <string name="check_now">Jetzt prüfen</string>
     <string name="refresh_catalog">Katalog aktualisieren</string>
     <string name="delete_profile">Profil löschen</string>
-    <string name="module_timer_name">Zeitschaltuhr</string>
-    <string name="module_log_name">Verlauf</string>
     <string name="save_changes">Änderungen speichern</string>
     <string name="password_show">Anzeigen</string>
     <string name="password_hide">Verbergen</string>
     <string name="password_label">Passwort</string>
-    <string name="power_plan_basic">An/Aus</string>
-    <string name="power_plan_status">Status</string>
-    <string name="power_plan_hibernate">Ruhezustand</string>
-    <string name="power_plan_energy">Energieplan</string>
     <string name="plan_high">Höchstleistung</string>
     <string name="plan_balanced">Ausbalanciert</string>
     <string name="plan_saver">Energiesparen</string>
     <string name="plan_other">Anderer Plan</string>
     <string name="plan_unknown">Unbekannt</string>
-    <string name="section_connection">VERBINDUNG</string>
-    <string name="section_appearance">DARSTELLUNG</string>
-    <string name="section_control">STEUERUNG</string>
-    <string name="section_plugins">PLUGINS</string>
-    <string name="section_history">VERLAUF</string>
-    <string name="section_updates">UPDATES</string>
-    <string name="section_data">SICHERN UND WIEDERHERSTELLEN</string>
-    <string name="section_about">WEITERE INFORMATIONEN</string>
 
     <!-- Über die App: Credits, Lizenz, Links -->
     <string name="settings_about_title">Über PC Steuerung</string>
@@ -549,9 +514,6 @@
     <string name="autologon_task_missing">Der Import-Task fehlt auf dem PC. Den Service einmalig als Administrator starten, damit der Agent ihn anlegen kann.</string>
     <string name="autologon_next_step">Nächster Schritt</string>
     <string name="autologon_not_supported">Dieser Agent kennt /auto-logon noch nicht (ältere Version).</string>
-    <string name="autologon_confirm_title">Auto-Login vormerken</string>
-    <string name="autologon_confirm_text">Windows-Kennwort im Klartext über das LAN senden und den PC beim nächsten Start einmalig automatisch anmelden?</string>
-    <string name="autologon_disarm_confirm">Auto-Login abschalten und das gespeicherte Kennwort aus der Registry löschen?</string>
     <string name="autologon_section_status">STATUS</string>
     <string name="autologon_section_arm">FÜR DEN NÄCHSTEN START</string>
     <string name="autologon_section_wake">JETZT WECKEN</string>
@@ -591,7 +553,6 @@
     <string name="settings_mini_auto_start_off">Aus – Service nur auf Knopfdruck starten</string>
     <string name="chat_title">Chat</string>
     <string name="chat_subtitle">Live-Unterhaltung mit dem Assistenten</string>
-    <string name="chat_live">Live · aktualisiert alle 2 s</string>
     <string name="chat_live_short">Live</string>
     <string name="chat_live_working">Arbeitet</string>
     <string name="chat_assistant_name">Assistent</string>
@@ -602,6 +563,5 @@
     <string name="chat_readonly_hint">Nur Lesen – Senden an den Assistenten folgt später.</string>
     <string name="chat_sessions">Sitzung wählen</string>
     <string name="chat_loading">Chat wird geladen …</string>
-    <string name="chat_session_fallback">Sitzung %1$s</string>
     <string name="tile_chat_status">Live · Assistent</string>
 </resources>
