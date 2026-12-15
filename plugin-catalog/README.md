@@ -53,11 +53,16 @@ Dateien an. Es gibt keinen Installer und keine EXE.
 | `games`   | `pc.games()`, `pc.scanGames()`                        |
 | `process` | `pc.killProcesses()`, `pc.boost()`, `pc.cleanMemory()`, `pc.isAdmin()` |
 | `steam`   | `pc.steam()` (Steam-Pfad, Millennium, Downloads)       |
+| `steam_control` | `pc.steamPauseDownload()`, `pc.steamResumeDownload()`, `pc.steamSetPriority()`, `pc.steamSetBandwidthLimit()`, `pc.steamLaunchGame()`, `pc.steamLaunchWithMillennium()` |
 | `settings`| `pc.settings()` (die eigenen Einstellungen als Objekt)  |
+| `data`    | `pc.data()`, `pc.dataSet(werte)` (eigene `data.json`, max. 64 KiB) |
+| `emit`    | `pc.emit(name, payload)` (strukturiertes Ereignis fuer Routinen) |
 
 Ohne passendes Recht wirft der Aufruf einen Fehler. Zusaetzlich gibt es immer
 `pc.setStatus(text)` und `pc.now()`. Ausnahme: `pc.settings()` ohne Freigabe
 `settings` liefert ein **leeres Objekt** statt eines Fehlers.
+`settings.json` und `data.json` sind Laufzeitdaten des Nutzers und werden
+nicht ueber `GET /plugins/<id>/bundle` exportiert.
 
 ## Einstellungen (`settings`)
 
@@ -114,7 +119,8 @@ Damit der Markt+ das Paket findet, muss es im Katalog stehen:
   "name": "Mein Plugin",
   "description": "Was das Plugin macht (ein Satz).",
   "version": "1",
-  "url": "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/mein-plugin.json"
+  "url": "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/mein-plugin.json",
+  "sha256": "64 STELLEN HEX, GROSS- ODER KLEINSCHREIBUNG"
 }
 ```
 
@@ -122,15 +128,28 @@ Das Feld `url` darf fehlen – dann bildet der Agent sie aus `id` und
 `CATALOG_URL`. Bestehende Eintraege nicht umbenennen: die `id` ist der
 Schluessel fuer Installation und Deinstallation.
 
+`url` muss mit `https://` beginnen. `sha256` ist **Pflicht**: der Agent laedt
+nur ueber HTTPS (auch bei Weiterleitungen) und installiert ein Paket bzw.
+aktualisiert es nur, wenn der SHA-256-Hash der heruntergeladenen Datei mit
+`sha256` uebereinstimmt. Fehlt der Hash oder passt er nicht, bricht die
+Installation mit einer Fehlermeldung ab, bevor etwas geschrieben wird. Nach
+jeder Aenderung an `plugin-catalog/<id>.json` muss der Hash in `plugins.json`
+neu berechnet werden:
+
+```powershell
+.\scripts\new-plugin.ps1 -Id "mein-plugin" -UpdateHash
+```
+
 ## Wie der Agent laedt
 
 1. `GET /plugin-catalog` liest `CATALOG_URL` (Konstante in `jsplugins.rs`,
    `https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/plugins.json`).
-2. Der Download laeuft ueber `curl.exe` (Windows-Bordmittel, `--max-time 20`);
+2. Der Download laeuft ueber `curl.exe` (Windows-Bordmittel, `--max-time 20`); 
    schlaegt er fehl, bleibt der eingebaute Ersatz-Katalog leer.
 3. `POST /plugins/<id>/install` laedt `<id>.json`, prueft `id`, `entry` und die
-   Dateinamen (`..`, Pfadtrenner und `:` sind verboten) und schreibt den Ordner
-   in den Datenordner. Start erst danach per `POST /plugins/<id>/start`.
+   Dateinamen (`..`, Pfadtrenner und `:` sind verboten), prueft HTTPS und den
+   SHA-256-Hash aus dem Katalog und schreibt den Ordner in den Datenordner.
+   Start erst danach per `POST /plugins/<id>/start`.
 
 ## Neues Paket anlegen
 
@@ -142,5 +161,6 @@ Nicht von Hand kopieren, sondern:
 ```
 
 Das Skript legt `plugin-catalog/<id>.json` mit einem leeren `main.js`-Geruest
-an und traegt den Eintrag in `plugins.json` ein. Doppelte IDs werden
-abgelehnt; bestehende Eintraege bleiben erhalten.
+an und traegt den Eintrag inklusive `sha256` in `plugins.json` ein. Doppelte
+IDs werden abgelehnt; bestehende Eintraege bleiben erhalten. Nach dem Fuellen
+von `main.js` den Hash mit `-UpdateHash` neu setzen.

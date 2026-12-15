@@ -287,12 +287,17 @@ fn data_plugin_dir(app: &App, id: &str) -> PathBuf {
 /// Plugin-Ordner eines Manifests: Datenordner, sonst EXE-Ordner als Fallback
 /// (damit auch mitgelieferte EXE-Ordner-Plugins startbar sind).
 pub fn plugin_dir(app: &App, id: &str) -> PathBuf {
-    let data = data_plugin_dir(app, id);
-    if data.is_dir() {
+    resolve_plugin_dir(data_plugin_dir(app, id), app.exe_dir.join("plugins").join(id))
+}
+
+/// Ein Datenordner mit nur `settings.json`/`data.json` (z. B. von einem
+/// EXE-Ordner-Plugin) darf den EXE-Ordner nicht verdecken: entscheidend ist,
+/// wo das Manifest liegt.
+fn resolve_plugin_dir(data: PathBuf, exe: PathBuf) -> PathBuf {
+    if data.join("plugin.json").is_file() {
         return data;
     }
-    let exe = app.exe_dir.join("plugins").join(id);
-    if exe.is_dir() { exe } else { data }
+    if exe.join("plugin.json").is_file() { exe } else { data }
 }
 
 /// Manifest aus einem Plugin-Ordner lesen.
@@ -1254,6 +1259,8 @@ fn download(_app: &App, url: &str) -> Option<(String, String)> {
                 "-fsSL",
                 "--proto",
                 "=https",
+                "--proto-redir",
+                "=https",
                 "--max-time",
                 "20",
                 "-o",
@@ -1267,12 +1274,18 @@ fn download(_app: &App, url: &str) -> Option<(String, String)> {
         let _ = std::fs::remove_file(&target);
         return None;
     }
-    let bytes = std::fs::read(&target).ok()?;
+    let bytes = match std::fs::read(&target) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let _ = std::fs::remove_file(&target);
+            return None;
+        }
+    };
+    let _ = std::fs::remove_file(&target);
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     let hash = format!("{:x}", hasher.finalize());
     let text = String::from_utf8(bytes).ok()?;
-    let _ = std::fs::remove_file(&target);
     Some((text, hash))
 }
 
@@ -1504,7 +1517,11 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
         .name(format!("plugin-{id}"))
         .spawn(move || {
             // Auch bei Panik `done` setzen, damit der Lauf nicht ewig als aktiv gilt.
-            let _guard = DoneOnDrop(thread_done);
+            let _guard = DoneOnDrop {
+                app: Arc::clone(&thread_app),
+                id: thread_id.clone(),
+                done: Arc::clone(&thread_done),
+            };
             run_plugin(thread_app, thread_id, thread_manifest, source, thread_host, rx);
         });
     if let Err(error) = spawned {
@@ -1525,12 +1542,26 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
     }))
 }
 
-/// Setzt `done` beim Verlassen des Threads (auch bei Panik).
-struct DoneOnDrop(Arc<AtomicBool>);
+/// Setzt `done` beim Verlassen des Threads (auch bei Panik) und raeumt den
+/// Lauf aus `runs`, wenn der Thread von selbst endet (z. B. Ladefehler oder
+/// ein nach dem Stop-Timeout doch noch beendeter Lauf).
+struct DoneOnDrop {
+    app: Arc<App>,
+    id: String,
+    done: Arc<AtomicBool>,
+}
 
 impl Drop for DoneOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.done.store(true, Ordering::SeqCst);
+        let mut state = self.app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+        let same_run = state
+            .runs
+            .get(&self.id)
+            .is_some_and(|run| Arc::ptr_eq(&run.done, &self.done));
+        if same_run {
+            state.runs.remove(&self.id);
+        }
     }
 }
 
@@ -2869,6 +2900,64 @@ mod tests {
         assert!(!state.status.contains_key("demo"));
         drop(state);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn datenordner_ohne_manifest_verdeckt_exe_plugin_nicht() {
+        let base = std::env::temp_dir().join(format!("pcagent-js-shadow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data").join("demo");
+        let exe = base.join("exe").join("demo");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&exe).unwrap();
+        // Datenordner enthaelt nur Laufzeitdaten, kein Manifest.
+        std::fs::write(data.join(DATA_FILE), "{\"a\":1}").unwrap();
+        std::fs::write(exe.join("plugin.json"), "{}").unwrap();
+        assert_eq!(resolve_plugin_dir(data.clone(), exe.clone()), exe);
+        // Sobald im Datenordner ein Manifest liegt, gewinnt dieser Ordner.
+        std::fs::write(data.join("plugin.json"), "{}").unwrap();
+        assert_eq!(resolve_plugin_dir(data.clone(), exe.clone()), data);
+        // Ohne Manifest an beiden Orten bleibt der Datenordner das Ziel.
+        std::fs::remove_file(data.join("plugin.json")).unwrap();
+        std::fs::remove_file(exe.join("plugin.json")).unwrap();
+        assert_eq!(resolve_plugin_dir(data.clone(), exe), data);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn fehlgeschlagener_lauf_wird_aus_runs_entfernt() {
+        let (app, dir) = test_app("failed-run");
+        let manifest = Manifest {
+            id: "kaputt".to_string(),
+            name: "Kaputt".to_string(),
+            entry: DEFAULT_ENTRY.to_string(),
+            interval_ms: 50,
+            permissions: vec!["log".to_string()],
+            ..Default::default()
+        };
+        let bundle = Bundle {
+            id: "kaputt".to_string(),
+            name: "Kaputt".to_string(),
+            entry: DEFAULT_ENTRY.to_string(),
+            files: HashMap::from([(DEFAULT_ENTRY.to_string(), "function ( {".to_string())]),
+            ..Default::default()
+        };
+        install_bundle(&app, &bundle, manifest).unwrap();
+        start(&app, "kaputt", None, false).unwrap();
+        let mut gone = false;
+        for _ in 0..80 {
+            let running = {
+                let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+                state.runs.contains_key("kaputt")
+            };
+            if !running {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(gone, "Lauf mit Ladefehler muss aus runs verschwinden");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
 }

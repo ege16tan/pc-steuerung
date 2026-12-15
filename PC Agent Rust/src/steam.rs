@@ -18,8 +18,12 @@
 //! installiert, nichts geschrieben und kein Prozess beendet.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -471,10 +475,16 @@ fn launch_game(app_id: &str, args: &str) -> Result<Value, String> {
         return Err("Steam-Pfad ist kein gueltiger Text".to_string());
     };
     let argv = launch_argv(exe, app_id, args)?;
-    let (code, out) = run(&argv, false, true);
-    if code != 0 {
-        return Err(format!("Spiel-Start fehlgeschlagen: {out}"));
-    }
+    // Nicht auf das Ende von steam.exe warten: laeuft Steam noch nicht, wird
+    // dieser Prozess selbst zum Steam-Client und kehrt erst beim Beenden zurueck.
+    let mut command = Command::new(exe);
+    command.args(&argv[1..]);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command
+        .spawn()
+        .map_err(|error| format!("Spiel-Start fehlgeschlagen: {error}"))?;
     Ok(json!({ "ok": true, "app_id": app_id }))
 }
 
