@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "PC Steuerung chat bridge",
+    "description": "Localhost-only bridge that lets the PC Steuerung Android app send chat messages into a running DSH session.",
+    "detail": "docs/DETAIL.md"
+  }
+}

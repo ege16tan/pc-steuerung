@@ -560,7 +560,10 @@
     <string name="chat_unavailable">Chat nicht verfügbar. Prüfe, ob der Agent aktuell ist (Route /chat).</string>
     <string name="chat_empty">Noch keine Nachrichten in dieser Unterhaltung.</string>
     <string name="chat_no_sessions">Noch keine Unterhaltungen vorhanden.</string>
-    <string name="chat_readonly_hint">Nur Lesen – Senden an den Assistenten folgt später.</string>
+    <string name="chat_input_hint">Nachricht an den Assistenten …</string>
+    <string name="chat_send">Senden</string>
+    <string name="chat_sending">Wird gesendet …</string>
+    <string name="chat_send_failed">Senden fehlgeschlagen</string>
     <string name="chat_sessions">Sitzung wählen</string>
     <string name="chat_loading">Chat wird geladen …</string>
     <string name="tile_chat_status">Live · Assistent</string>

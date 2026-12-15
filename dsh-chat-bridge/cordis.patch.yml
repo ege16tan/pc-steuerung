@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-chat-bridge
+      name: '@local/dsh-chat-bridge'
+      config: {}

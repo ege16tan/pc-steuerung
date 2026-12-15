@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "PC Steuerung Chat-Bruecke",
+    "description": "Nur-lokale Bruecke, ueber die die Android-App PC Steuerung Nachrichten in eine laufende DSH-Sitzung senden kann.",
+    "detail": "docs/DETAIL.md"
+  }
+}

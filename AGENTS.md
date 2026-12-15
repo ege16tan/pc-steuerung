@@ -176,9 +176,14 @@ Status).
   `GET /chat/messages?session=<id>&limit=80` (Auth wie andere GETs, `no-store`,
   Session-ID nur `[A-Za-z0-9_-]`, System-Reminder/reasoning/tool-calls werden
   herausgefiltert). Android-Kachel „Chat“ (`Chat.kt`, `Route.Chat`) pollt alle
-  2 s, solange sichtbar; Sitzungswahl per Dropdown. Schreiben in die laufende
-  DSH-Sitzung ist noch nicht umgesetzt (dafuer braucht es einen sicheren
-  DSH-API-Weg).
+  2 s, solange sichtbar; Sitzungswahl per Dropdown, Live-Status „Assistent
+  arbeitet“ aus dem `working`-Feld. **Senden:** `POST /chat/send`
+  (`{"sessionId","text"}`, `WriteAuth`, max. 8000 Zeichen) ruft die lokale
+  DSH-Host-Bruecke `dsh-chat-bridge` auf `http://127.0.0.1:17890/prompt`
+  (`DSH_BRIDGE_URL` aenderbar). Die Bruecke liegt in `dsh-chat-bridge/` und ist
+  als Host-Bundle `@local/dsh-chat-bridge` im DSH-Profil `desktop` installiert;
+  sie nutzt `ctx.sessionController.prompt` (Modus `queue`). Ohne laufende
+  Bruecke antwortet `/chat/send` mit 503.
 - **Dauerkarte (21.11.2026):** `LiveStatusService` laesst nicht mehr nur
   Download/Countdown/Startphase laufen, sondern zeigt – solange der Agent antwortet
   und nichts anderes ansteht – eine ongoing Statuskarte „<PC> ist an“ (Kategorie

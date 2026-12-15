@@ -260,9 +260,11 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
         // Steam-Erkennung (nur Lesen): Status fuer Plugin und App.
         .route("/steam", axum::routing::get(routes::steam_ep))
         .route("/downloads", axum::routing::get(routes::downloads_ep))
-        // DSH-Chats (nur Lesen): Sitzungsliste und sichtbare Nachrichten.
+        // DSH-Chats: Sitzungsliste und sichtbare Nachrichten (lesen),
+        // Nachricht an die DSH-Host-Bruecke senden (admin, WriteAuth).
         .route("/chat/sessions", axum::routing::get(routes::chat_sessions_ep))
         .route("/chat/messages", axum::routing::get(routes::chat_messages_ep))
+        .route("/chat/send", axum::routing::post(routes::chat_send_ep))
         .fallback(routes::not_found)
         .method_not_allowed_fallback(routes::method_not_allowed)
         // CSRF: schreibende Anfragen von localhost brauchen die Kopfzeile

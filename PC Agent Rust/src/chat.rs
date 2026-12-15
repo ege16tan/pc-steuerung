@@ -1,13 +1,17 @@
-//! Read-only Zugriff auf die DSH-Chatsitzungen auf der Platte.
+//! Zugriff auf die DSH-Chatsitzungen: Lesen von der Platte und Senden an die
+//! DSH-Host-Bruecke (`POST <DSH_BRIDGE_URL>/prompt`).
 //!
 //! DSH legt Sitzungen unter `<DSH_HOME>/sessions/<workspace>/<session-id>/`
 //! als `session.v4.jsonl.zstd` ab. Hier wird nur gelesen und extrahiert, was
 //! die Chat-Kachel braucht: Liste, Titel, sichtbare Textnachrichten. Es wird
-//! nie in Sitzungsdateien geschrieben und nie Chat-Inhalt geloggt.
+//! nie in Sitzungsdateien geschrieben und nie Chat-Inhalt geloggt. Gesendet
+//! wird ueber `curl.exe` an die lokale Bruecke; auch dort wird nichts geloggt.
 
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
 use std::time::UNIX_EPOCH;
 
 use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
@@ -21,6 +25,13 @@ const TITLE_READ_LIMIT: usize = 15;
 const MAX_SESSION_ID_LEN: usize = 128;
 const MAX_DECOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_COMPRESSED_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Obergrenze fuer den Nachrichtentext (Zeichen, nicht Bytes).
+pub const MAX_TEXT_CHARS: usize = 8000;
+/// Standardadresse der DSH-Host-Bruecke, ueberschreibbar per `DSH_BRIDGE_URL`.
+pub const DEFAULT_BRIDGE_URL: &str = "http://127.0.0.1:17890";
+/// Maximale Laenge eines Bridge-Fehlerdetails in der Antwort.
+const MAX_BRIDGE_DETAIL_CHARS: usize = 300;
 
 /// Standard fuer `limit` bei `GET /chat/messages`.
 pub const DEFAULT_LIMIT: usize = 80;
@@ -501,6 +512,144 @@ pub fn extract_working(text: &str) -> bool {
     working
 }
 
+// ---------------- Senden an die DSH-Host-Bruecke ----------------
+
+/// Prueft die Eingaben fuer `POST /chat/send`. `text` wird nur fuer die
+/// Leer-Pruefung getrimmt; gesendet und gezaehlt wird der Originaltext.
+pub fn validate_send(session_id: &str, text: &str) -> Result<(), &'static str> {
+    if !is_valid_session_id(session_id) {
+        return Err("Ungueltige Sitzungs-ID");
+    }
+    if text.trim().is_empty() {
+        return Err("Nachricht darf nicht leer sein");
+    }
+    if text.chars().count() > MAX_TEXT_CHARS {
+        return Err("Nachricht ist zu lang (max. 8000 Zeichen)");
+    }
+    Ok(())
+}
+
+/// Fehler beim Senden an die Bruecke. `Unreachable` steht fuer Verbindungs-,
+/// Zeit- oder Startfehler (503), `Bridge` fuer eine Fehlerantwort der Bruecke
+/// mit bereits bereinigtem, gekuerztem Detail (502).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendError {
+    Unreachable,
+    Bridge(String),
+}
+
+/// Ziel-URL der Bruecke: `$DSH_BRIDGE_URL` (Default `http://127.0.0.1:17890`)
+/// plus `/prompt`. Ein abschliessender Schraegstrich der Basis wird entfernt.
+pub fn bridge_prompt_url() -> String {
+    let base = std::env::var("DSH_BRIDGE_URL")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_BRIDGE_URL.to_string());
+    format!("{base}/prompt")
+}
+
+/// Sendet `{sessionId, text}` per `curl.exe` an die Bruecke. Blockierend,
+/// deshalb im Aufrufer ueber `spawn_blocking`. Der Body geht ueber stdin, damit
+/// weder Nachricht noch Sitzungs-ID in der Prozessliste auftauchen.
+pub fn send_prompt(session_id: &str, text: &str) -> Result<(), SendError> {
+    let payload = serde_json::json!({ "sessionId": session_id, "text": text }).to_string();
+    let url = bridge_prompt_url();
+    let mut child = Command::new("curl.exe")
+        .args([
+            "-sS",
+            "--max-time",
+            "20",
+            "--fail-with-body",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@-",
+        ])
+        .arg(&url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| SendError::Unreachable)?;
+    // Body in einem eigenen Thread schreiben, damit stdin nie volllaeuft,
+    // waehrend `wait_with_output` stdout und stderr parallel leert.
+    let mut stdin = child.stdin.take();
+    let writer = thread::spawn(move || {
+        if let Some(mut pipe) = stdin.take() {
+            // Schreibfehler (z. B. Bruecke sofort weg) ergeben sich aus dem Exit-Code.
+            let _ = pipe.write_all(payload.as_bytes());
+            let _ = pipe.flush();
+        }
+    });
+    let output = child.wait_with_output();
+    let _ = writer.join();
+    match output {
+        Ok(output) => classify_curl_result(
+            output.status.code(),
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        ),
+        Err(_) => Err(SendError::Unreachable),
+    }
+}
+
+/// Wertet Exit-Code und Ausgabe von `curl.exe` aus. `0` = angenommen,
+/// `22` (`--fail-with-body`) = HTTP-Fehlerantwort der Bruecke, alles andere
+/// (keine Verbindung, Timeout, Startfehler) = nicht erreichbar.
+pub fn classify_curl_result(
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> Result<(), SendError> {
+    match exit_code {
+        Some(0) => Ok(()),
+        Some(22) => Err(SendError::Bridge(bridge_error_detail(stdout, stderr))),
+        _ => Err(SendError::Unreachable),
+    }
+}
+
+/// Extrahiert aus einer Bruecken-Fehlerantwort ein kurzes, einzeiliges Detail
+/// (max. 300 Zeichen): `detail` aus JSON, sonst der Rohtext, sonst ein
+/// allgemeiner Text. Steuerzeichen werden zu Leerzeichen.
+pub fn bridge_error_detail(stdout: &str, stderr: &str) -> String {
+    let raw = stdout.trim();
+    let detail = if raw.is_empty() {
+        String::new()
+    } else if let Ok(value) = serde_json::from_str::<Value>(raw) {
+        match value.get("detail") {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Null) | None => raw.to_string(),
+            Some(other) => other.to_string(),
+        }
+    } else {
+        raw.to_string()
+    };
+    let cleaned = squash_control(&detail);
+    if !cleaned.is_empty() {
+        return cleaned.chars().take(MAX_BRIDGE_DETAIL_CHARS).collect();
+    }
+    let fallback = squash_control(stderr.trim());
+    if fallback.is_empty() {
+        "Chat-Bruecke hat die Nachricht abgelehnt".to_string()
+    } else {
+        fallback.chars().take(MAX_BRIDGE_DETAIL_CHARS).collect()
+    }
+}
+
+/// Steuerzeichen zu Leerzeichen, Folgen von Leerraum zu einem Leerzeichen.
+fn squash_control(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -786,5 +935,71 @@ mod tests {
         assert_eq!(detail.messages[0].text, "Erste");
         assert_eq!(detail.messages[1].text, "Zweite");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ---------------- Senden: Validierung und Antwortauswertung ----------------
+
+    #[test]
+    fn send_validierung_prueft_id_text_und_laenge() {
+        assert!(validate_send("session-abc_123", "Hallo").is_ok());
+        // Originaltext mit Rand-Leerzeichen bleibt gueltig (nicht getrimmt).
+        assert!(validate_send("session-abc", "  Hallo\nWelt  ").is_ok());
+        // Genau 8000 Zeichen sind erlaubt, 8001 nicht (Zeichen, nicht Bytes).
+        assert!(validate_send("s1", &"a".repeat(MAX_TEXT_CHARS)).is_ok());
+        assert!(validate_send("s1", &"ü".repeat(MAX_TEXT_CHARS)).is_ok());
+        assert!(validate_send("s1", &"a".repeat(MAX_TEXT_CHARS + 1)).is_err());
+        // Auch ein Rand-Leerzeichen zaehlt zur gesendeten Laenge.
+        let mut zu_lang = "a".repeat(MAX_TEXT_CHARS);
+        zu_lang.push(' ');
+        assert!(validate_send("s1", &zu_lang).is_err());
+
+        for id in ["", "../x", "a b", "a/b", &"a".repeat(129)] {
+            assert!(validate_send(id, "Hallo").is_err());
+        }
+        for text in ["", "   ", "\n\t\r\n"] {
+            assert!(validate_send("s1", text).is_err());
+        }
+    }
+
+    #[test]
+    fn send_antworten_werden_klassifiziert() {
+        assert_eq!(classify_curl_result(Some(0), "{\"ok\":true}", ""), Ok(()));
+        assert_eq!(
+            classify_curl_result(
+                Some(22),
+                "{\"detail\":\"Unbekannte Sitzung\"}",
+                "curl: (22) ..."
+            ),
+            Err(SendError::Bridge("Unbekannte Sitzung".to_string()))
+        );
+        // Verbindung weg, Timeout, abgebrochen oder kein Exit-Code: nicht erreichbar.
+        for code in [Some(7), Some(28), Some(3), None] {
+            assert_eq!(
+                classify_curl_result(code, "", "curl: (7) Failed to connect"),
+                Err(SendError::Unreachable)
+            );
+        }
+        // 22 ohne Body faellt auf stderr bzw. einen allgemeinen Text zurueck.
+        assert_eq!(
+            classify_curl_result(Some(22), "", ""),
+            Err(SendError::Bridge(
+                "Chat-Bruecke hat die Nachricht abgelehnt".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn send_fehlerdetail_wird_bereinigt_und_gekuerzt() {
+        assert_eq!(
+            bridge_error_detail("{\"detail\":\"  Zeile1\\nZeile2  \"}", ""),
+            "Zeile1 Zeile2"
+        );
+        assert_eq!(bridge_error_detail("kein json", ""), "kein json");
+        assert_eq!(bridge_error_detail("{\"error\":\"x\"}", ""), "{\"error\":\"x\"}");
+        assert_eq!(bridge_error_detail("{\"detail\":42}", ""), "42");
+        assert_eq!(bridge_error_detail("", "curl: (22) Fehler"), "curl: (22) Fehler");
+        let lang = format!("{{\"detail\":\"{}\"}}", "x".repeat(500));
+        let detail = bridge_error_detail(&lang, "");
+        assert_eq!(detail.chars().count(), MAX_BRIDGE_DETAIL_CHARS);
     }
 }

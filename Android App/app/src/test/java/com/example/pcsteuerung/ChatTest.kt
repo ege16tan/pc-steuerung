@@ -237,4 +237,44 @@ class ChatTest {
         val text = chatTimeText(1797368282878L)
         assertTrue("Erwartet HH:mm, war: $text", Regex("""\d{2}:\d{2}""").matches(text))
     }
+
+    // -----------------------------------------------------------------------
+    // parseChatSendError
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun parseChatSendError_liestDetailAusHttpAntworten() {
+        assertEquals(
+            "Chat-Bruecke nicht erreichbar. Laeuft DSH mit der Chat-Bruecke?",
+            parseChatSendError("""HTTP 503: {"detail":"Chat-Bruecke nicht erreichbar. Laeuft DSH mit der Chat-Bruecke?"}""")
+        )
+        assertEquals(
+            "Ungueltige Sitzungs-ID",
+            parseChatSendError("""HTTP 400: {"detail":"Ungueltige Sitzungs-ID"}""")
+        )
+        assertEquals(
+            "Sitzung ist beschaeftigt",
+            parseChatSendError("""HTTP 502: {"detail":"  Sitzung   ist\nbeschaeftigt  "}""")
+        )
+        // Auch ohne HTTP-Praefix und mit Zahl als detail tolerant.
+        assertEquals("kein Platz", parseChatSendError("""{"detail":"kein Platz"}"""))
+        assertEquals("42", parseChatSendError("""HTTP 502: {"detail":42}"""))
+    }
+
+    @Test
+    fun parseChatSendError_faelltBeiUnlesbaremAufLeerZurueck() {
+        assertEquals("", parseChatSendError(""))
+        assertEquals("", parseChatSendError("   "))
+        assertEquals("", parseChatSendError("HTTP 500: Internal Server Error"))
+        assertEquals("", parseChatSendError("HTTP 500: {kaputt"))
+        assertEquals("", parseChatSendError("HTTP 500: {\"error\":\"intern\"}"))
+        assertEquals("", parseChatSendError("HTTP 503"))
+        assertEquals("", parseChatSendError("""{"detail":null}"""))
+        assertEquals("", parseChatSendError("""{"detail":{"text":"x"}}"""))
+        assertEquals("", parseChatSendError("""{"detail":"   "}"""))
+        assertEquals("", parseChatSendError("""[1,2,3]"""))
+        // Sehr lange Details werden gekuerzt.
+        val lang = "x".repeat(500)
+        assertEquals(300, parseChatSendError("HTTP 502: {\"detail\":\"$lang\"}").length)
+    }
 }

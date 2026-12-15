@@ -10,7 +10,7 @@
 //! GET/POST /plugins/{id}/settings (Einstellungen aus dem Manifest, Phase G4),
 //! GET /games, POST /games/scan, GET/POST /game-config,
 //! GET /steam, GET /downloads (Steam, nur Lesen),
-//! GET /chat/sessions, GET /chat/messages (DSH-Chats, nur Lesen),
+//! GET /chat/sessions, GET /chat/messages, POST /chat/send (DSH-Chats),
 //! GET/POST /routines, DELETE /routines/{id}, POST /routines/{id}/run,
 //! GET /routine-templates (fertige Vorlagen, Phase E5).
 //! POST /pairing-login-qr.svg (Login-QR mit optionalen Zugangsdaten, admin).
@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::rejection::JsonRejection;
 use axum::http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
     ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_MAX_AGE, CACHE_CONTROL, CONTENT_TYPE, ORIGIN, VARY,
@@ -1586,7 +1587,7 @@ pub async fn downloads_ep(State(app): State<SharedApp>, _auth: Auth) -> Response
     }
 }
 
-// ---------------- DSH-Chats (nur Lesen) ----------------
+// ---------------- DSH-Chats (Lesen und Senden) ----------------
 
 /// JSON-Antwort mit `Cache-Control: no-store` (Chat-Inhalte nie cachen).
 fn chat_json<T: serde::Serialize>(status: StatusCode, body: &T) -> Response {
@@ -1598,7 +1599,8 @@ fn chat_json<T: serde::Serialize>(status: StatusCode, body: &T) -> Response {
 }
 
 /// Fehlerantwort der Chat-Endpunkte, ebenfalls ohne Caching.
-fn chat_error(status: StatusCode, detail: &'static str) -> Response {
+fn chat_error(status: StatusCode, detail: impl Into<String>) -> Response {
+    let detail = detail.into();
     chat_json(status, &json!({ "detail": detail }))
 }
 
@@ -1639,6 +1641,46 @@ pub async fn chat_messages_ep(
         Ok(Err(crate::chat::ChatError::Read)) | Err(_) => chat_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             crate::chat::ChatError::Read.detail(),
+        ),
+    }
+}
+
+/// Body fuer `POST /chat/send`.
+#[derive(Debug, Deserialize)]
+pub struct ChatSendRequest {
+    #[serde(rename = "sessionId", default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// POST /chat/send — sendet `{sessionId, text}` an die DSH-Host-Bruecke
+/// (`DSH_BRIDGE_URL`, Default `http://127.0.0.1:17890`). Nur `admin`
+/// (`WriteAuth`); ungueltige Eingaben 400, Bridge-Fehlerantwort 502,
+/// nicht erreichbare Bruecke 503. Nachrichteninhalte werden nie geloggt.
+pub async fn chat_send_ep(
+    _auth: WriteAuth,
+    payload: Result<Json<ChatSendRequest>, JsonRejection>,
+) -> Response {
+    let Json(body) = match payload {
+        Ok(body) => body,
+        Err(_) => return chat_error(StatusCode::BAD_REQUEST, "Ungueltiger JSON-Body"),
+    };
+    if let Err(detail) = crate::chat::validate_send(&body.session_id, &body.text) {
+        return chat_error(StatusCode::BAD_REQUEST, detail);
+    }
+    match tokio::task::spawn_blocking(move || {
+        crate::chat::send_prompt(&body.session_id, &body.text)
+    })
+    .await
+    {
+        Ok(Ok(())) => chat_json(StatusCode::OK, &json!({ "ok": true })),
+        Ok(Err(crate::chat::SendError::Bridge(detail))) => {
+            chat_error(StatusCode::BAD_GATEWAY, detail)
+        }
+        Ok(Err(crate::chat::SendError::Unreachable)) | Err(_) => chat_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Chat-Bruecke nicht erreichbar. Laeuft DSH mit der Chat-Bruecke?",
         ),
     }
 }

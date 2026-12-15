@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,15 +28,20 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,11 +59,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +79,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -77,7 +89,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Chat mit dem DSH-Assistenten (DeepSeek Harness) auf dem PC - nur lesend.
+ * Chat mit dem DSH-Assistenten (DeepSeek Harness) auf dem PC - lesen und senden.
  *
  * Vertrag (Kurzform):
  *  GET /chat/sessions
@@ -85,10 +97,13 @@ import java.util.Locale
  *  GET /chat/messages?session=<id>&limit=80
  *    {"session":{"id":"...","workspace":"...","cwd":"D:\\...","title":"...","updated_at":...},
  *     "messages":[{"role":"user"|"assistant","text":"...","time":<ms>,"seq":N}],"total":43}
+ *  POST /chat/send (nur admin)
+ *    Body {"sessionId":"...","text":"..."} -> {"ok":true}; Fehler {"detail":"..."}
+ *    (400 ungueltig, 502 Bruecke lehnt ab, 503 Bruecke nicht erreichbar).
  *
  * Die Parser lesen tolerant (opt*): fehlende Felder werden zu leeren Strings bzw.
  * 0, kaputtes JSON oder eine HTTP-Fehlerantwort ("HTTP 404: ...") ergibt eine
- * leere Liste bzw. null. Senden ist bewusst nicht Teil dieser Ansicht.
+ * leere Liste bzw. null.
  */
 
 /** Eine DSH-Sitzung aus `GET /chat/sessions`. */
@@ -215,6 +230,35 @@ fun chatTimeText(timeMs: Long): String {
     return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timeMs))
 }
 
+/**
+ * Extrahiert die Fehlermeldung aus einer Antwort von `httpCall` fuer
+ * `POST /chat/send`: `HTTP <code>: {"detail":"..."}` ergibt das getrimmte
+ * `detail` (einzeilig, max. 300 Zeichen). Alles andere (kein JSON, fehlendes
+ * oder leeres `detail`, reiner HTTP-Text) ergibt "", damit die Oberflaeche
+ * einen knappen Standardtext zeigt. Wirft nie.
+ */
+fun parseChatSendError(body: String): String {
+    val text = body.trim()
+    if (text.isEmpty()) return ""
+    val payload = if (text.startsWith("HTTP ")) {
+        val colon = text.indexOf(':')
+        if (colon < 0) return ""
+        text.substring(colon + 1).trim()
+    } else {
+        text
+    }
+    if (!payload.startsWith("{")) return ""
+    val json = runCatching { JSONObject(payload) }.getOrNull() ?: return ""
+    val raw = when (val detail = json.opt("detail")) {
+        is String -> detail
+        is Number, is Boolean -> detail.toString()
+        else -> return ""
+    }
+    val cleaned = raw.map { if (it.isISOControl()) ' ' else it }.joinToString("")
+        .split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+    return cleaned.take(300)
+}
+
 /** Ergebnis eines Abfragezyklus, damit die IO-Arbeit gebuendelt bleibt. */
 private data class ChatPoll(
     val sessions: List<ChatSession>?,
@@ -229,8 +273,8 @@ private const val CHAT_LIMIT = 80
  * Live-Ansicht der DSH-Unterhaltung im Stil moderner Chat-Apps:
  * Assistent links mit Avatar und Markdown-Darstellung, Nutzer rechts als
  * farbige Blase, oben Sitzungswahl + Live-Anzeige, unten ein ruhiger
- * Hinweis (noch kein Eingabefeld). Fragt nur nach, solange die Ansicht
- * sichtbar ist, und bricht beim Verlassen der Seite ab.
+ * Hinweis oder eine Eingabezeile zum Senden an den Assistenten. Fragt nur
+ * nach, solange die Ansicht sichtbar ist, und bricht beim Verlassen ab.
  */
 @Composable
 fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
@@ -245,6 +289,13 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
     var unavailable by remember(baseUrl) { mutableStateOf(false) }
     var live by remember(baseUrl) { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var input by remember(baseUrl) { mutableStateOf("") }
+    var sending by remember(baseUrl) { mutableStateOf(false) }
+    var sendError by remember(baseUrl) { mutableStateOf<String?>(null) }
+    // Erhoehen loest den LaunchedEffect neu aus: sofortiges Nachladen nach dem Senden.
+    var refreshKey by remember(baseUrl) { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val sendFailedText = stringResource(R.string.chat_send_failed)
 
     val current = sessions.firstOrNull { it.id == selectedId } ?: sessions.firstOrNull()
     val shownDetail = detail?.takeIf { loaded ->
@@ -256,7 +307,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
         ?: current?.let { sessionFallback(it) }
         ?: stringResource(R.string.chat_title)
 
-    LaunchedEffect(baseUrl, selectedId, lifecycleOwner) {
+    LaunchedEffect(baseUrl, selectedId, refreshKey, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 val auth = currentAuth()
@@ -331,7 +382,39 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
         label = "chatLivePulseAlpha",
     )
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val canSend = input.isNotBlank() && !sending && current != null
+    val sendLabel = stringResource(R.string.chat_send)
+    val sendingLabel = stringResource(R.string.chat_sending)
+    fun sendMessage() {
+        val target = current?.id ?: return
+        val text = input
+        if (text.isBlank() || sending) return
+        sending = true
+        sendError = null
+        val auth = currentAuth()
+        scope.launch {
+            val response = withContext(Dispatchers.IO) {
+                try {
+                    val body = JSONObject().put("sessionId", target).put("text", text).toString()
+                    httpCall(baseUrl, "/chat/send", auth, "POST", body)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            sending = false
+            if (response != null && !response.startsWith("HTTP ")) {
+                input = ""
+                sendError = null
+                // Sitzung festhalten und sofort neu laden (Nachricht + Antwort).
+                selectedId = target
+                refreshKey += 1
+            } else {
+                sendError = response?.let { parseChatSendError(it) }.orEmpty().ifBlank { sendFailedText }
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().imePadding()) {
         // Kopf: Sitzungswahl als ruhige Pille + Live-Anzeige.
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -395,6 +478,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                                 selectedId = session.id
                                 detail = null
                                 loading = true
+                                sendError = null
                             },
                         )
                     }
@@ -495,23 +579,85 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
             }
         }
 
-        // Ruhige, klar als "nur lesen" erkennbare Fusszeile.
+        // Sende-Fehler direkt ueber der Eingabezeile, dezent in Fehlerfarbe.
+        sendError?.let { message ->
+            Text(
+                text = message,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 2.dp),
+                color = MaterialTheme.colorScheme.error,
+                fontSize = 12.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Eingabezeile im One-UI-Stil: runde Pille, Senden-Knopf rechts.
         Surface(
-            shape = RoundedCornerShape(50),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = androidx.compose.foundation.BorderStroke(
                 1.dp,
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
             ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text(
-                text = stringResource(R.string.chat_readonly_hint),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 4.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        if (sendError != null) sendError = null
+                    },
+                    modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                    enabled = !sending,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.chat_input_hint),
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    textStyle = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+                    maxLines = 4,
+                    shape = RoundedCornerShape(20.dp),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Send,
+                    ),
+                    keyboardActions = KeyboardActions(onSend = { if (canSend) sendMessage() }),
+                )
+                if (sending) {
+                    Box(
+                        modifier = Modifier.size(48.dp).padding(bottom = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .semantics { contentDescription = sendingLabel },
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = { sendMessage() },
+                        enabled = canSend,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Send,
+                            contentDescription = sendLabel,
+                            tint = if (canSend) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                        )
+                    }
+                }
+            }
         }
     }
 }
