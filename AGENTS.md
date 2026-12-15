@@ -364,7 +364,14 @@ Status).
   Tasks: Desktop-Symbol und Mini-Agent-Autostart (HKCU-Run `PCMiniAgent`).
   Details: `docs/architecture/installer-und-updates.md`.
 - Android-Ersteinrichtung: PC-Web-UI zeigt einen QR-Code mit PC-Name/IP/Port und
-  optional der WoL-MAC; Android scannt ihn. Zugangsdaten werden nie im QR-Code abgelegt.
+  optional der WoL-MAC; Android scannt ihn. Der Setup-/Discovery-QR
+  (`/pairing-info`, `/pairing-qr.svg`) enthaelt **nie** Zugangsdaten. Fuer den
+  „easy login“ gibt es zusaetzlich den Login-QR (Payload-Version 2) ueber
+  `POST /pairing-login-qr.svg`: Er enthaelt Benutzer und Passwort **im Klartext**
+  (nur auf ausdrueckliche Admin-Anfrage, `no-store`, nicht geloggt/gespeichert)
+  und wird in der Web-UI unter Einstellungen -> „Handy-Anmeldung per QR-Code“
+  erzeugt; Details und Sicherheitshinweise: `docs/login-qr.md`. Android liest
+  Version 1 und 2 und fuellt die Zugangsdaten im Setup bzw. Profil-Import vor.
 - WoL: nur zuverlässig mit Ethernet; BIOS/UEFI WoL-Einstellungen nötig.
 
 ## Testen

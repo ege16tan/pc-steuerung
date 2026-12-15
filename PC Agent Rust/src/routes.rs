@@ -12,6 +12,7 @@
 //! GET /steam, GET /downloads (Steam, nur Lesen),
 //! GET/POST /routines, DELETE /routines/{id}, POST /routines/{id}/run,
 //! GET /routine-templates (fertige Vorlagen, Phase E5).
+//! POST /pairing-login-qr.svg (Login-QR mit optionalen Zugangsdaten, admin).
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -34,7 +35,7 @@ use crate::commands::{detect_active_plan, run};
 use crate::journal::{log_event, tail_lines};
 use crate::live::LiveMessage;
 use crate::page::{APP_CSS, APP_JS, PAGE};
-use crate::pairing::{lan_ipv4, network_adapters, payload_json};
+use crate::pairing::{lan_ipv4, login_payload_json, network_adapters, payload_json};
 use crate::wol::{configured_broadcast, parse_mac, send_wol};
 
 pub type SharedApp = Arc<App>;
@@ -135,6 +136,16 @@ pub struct DeviceSetupRequest {
     pub wol_enabled: bool,
     #[serde(default)]
     pub mac: String,
+}
+
+/// Requestbody fuer `POST /pairing-login-qr.svg`: beide Felder sind optional
+/// und duerfen leer bleiben (QR-Code ohne Zugangsdaten).
+#[derive(Default, Deserialize)]
+pub struct PairingLoginQrRequest {
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
 }
 
 /// Pydantic akzeptiert true/false/1/0/yes/no/on/off (Gross-/Kleinschreibung egal).
@@ -463,6 +474,66 @@ pub async fn pairing_qr(State(app): State<SharedApp>) -> Response {
     response.headers_mut().insert(
         CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// POST /pairing-login-qr.svg — Login-QR (Payload-Version 2) mit optional
+/// Benutzername und Passwort. Der QR-Code ist ein SVG-Bild und enthaelt die
+/// Zugangsdaten im Klartext (deshalb `no-store` und nur fuer Admins).
+///
+/// Zugriff ueber `WriteAuth`: von localhost (zusaetzlich verlangt der
+/// `csrf_guard` die Kopfzeile `X-PC-Steuerung: 1`) oder aus dem LAN mit
+/// Admin-Basic-Auth. `viewer` erhalten 403. Das Passwort wird ausschliesslich
+/// in den QR-Payload geschrieben – nie gespeichert, geloggt oder in einer
+/// JSON-Antwort zurueckgegeben.
+pub async fn pairing_login_qr(
+    State(app): State<SharedApp>,
+    _auth: WriteAuth,
+    Json(body): Json<PairingLoginQrRequest>,
+) -> Response {
+    let Some(host) = lan_ipv4() else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Keine LAN-IPv4-Adresse erkannt".to_string(),
+        );
+    };
+    let user = body.user.trim();
+    let password = body.password.trim();
+    if user.chars().count() > 128 || password.chars().count() > 256 {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Benutzername (max. 128) oder Passwort (max. 256 Zeichen) ist zu lang".to_string(),
+        );
+    }
+    let name = device_name(&app);
+    let mac = configured_mac(&app);
+    let payload = login_payload_json(
+        &host,
+        app.port,
+        &name,
+        mac.as_deref(),
+        user,
+        password,
+    );
+    let Ok(code) = qrcode::QrCode::new(payload.as_bytes()) else {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Zu viele Daten fuer einen QR-Code".to_string(),
+        );
+    };
+    let svg = code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(256, 256)
+        .build();
+    let mut response = svg.into_response();
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("image/svg+xml; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
     );
     response
 }
@@ -1978,5 +2049,19 @@ mod tests {
         assert_eq!(parse_query_bool("vielleicht"), None);
         assert_eq!(parse_query_bool(""), None);
     }
-}
 
+    #[test]
+    fn login_qr_request_erlaubt_fehlende_und_leere_felder() {
+        let empty: PairingLoginQrRequest = serde_json::from_str("{}").unwrap();
+        assert!(empty.user.is_empty());
+        assert!(empty.password.is_empty());
+        let blank: PairingLoginQrRequest =
+            serde_json::from_str(r#"{"user":"","password":""}"#).unwrap();
+        assert!(blank.user.is_empty());
+        assert!(blank.password.is_empty());
+        let filled: PairingLoginQrRequest =
+            serde_json::from_str(r#"{"user":"admin","password":"Geheim123!"}"#).unwrap();
+        assert_eq!(filled.user, "admin");
+        assert_eq!(filled.password, "Geheim123!");
+    }
+}

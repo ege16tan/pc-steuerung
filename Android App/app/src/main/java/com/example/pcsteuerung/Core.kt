@@ -7,12 +7,24 @@ data class PcSetupQr(
     val host: String,
     val port: Int,
     val mac: String? = null,
+    val user: String? = null,
+    val password: String? = null,
 )
 
-/** Liest nur die Verbindungsdaten eines PC-Steuerung-QR-Codes ein. */
+private const val QR_USER_MAX_LENGTH = 128
+private const val QR_PASSWORD_MAX_LENGTH = 256
+
+/**
+ * Liest die Verbindungsdaten eines PC-Steuerung-QR-Codes ein.
+ * Version 1 (Setup-QR) enthaelt nur PC-Daten, Version 2 (Login-QR) zusaetzlich
+ * optional Benutzername und Passwort. Ungueltige oder zu lange Zugangsdaten
+ * werden ignoriert, die Verbindungsdaten bleiben nutzbar.
+ */
 fun parsePcSetupQr(raw: String): PcSetupQr? {
     val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-    if (json.optString("app") != "pc-steuerung" || json.optInt("version") != 1) return null
+    if (json.optString("app") != "pc-steuerung") return null
+    val version = json.optInt("version", -1)
+    if (version != 1 && version != 2) return null
 
     val host = json.optString("host").trim()
     val octets = host.split('.')
@@ -27,7 +39,17 @@ fun parsePcSetupQr(raw: String): PcSetupQr? {
     val mac = json.optString("mac").trim()
         .takeIf { it.isNotBlank() && isValidMac(it) }
         ?.uppercase()
-    return PcSetupQr(name = name, host = host, port = port, mac = mac)
+    val user = if (version == 2) qrCredential(json, "user", QR_USER_MAX_LENGTH) else null
+    val password = if (version == 2) qrCredential(json, "password", QR_PASSWORD_MAX_LENGTH) else null
+    return PcSetupQr(name = name, host = host, port = port, mac = mac, user = user, password = password)
+}
+
+/** Liefert einen getrimmten, nicht-leeren Zugangsdatenwert oder null bei ungueltigem Inhalt. */
+private fun qrCredential(json: JSONObject, key: String, maxLength: Int): String? {
+    val value = (json.opt(key) as? String)?.trim() ?: return null
+    if (value.isEmpty() || value.length > maxLength) return null
+    if (value.any { Character.isISOControl(it) || it == '\uFFFD' }) return null
+    return value
 }
 
 /** Liest die im PC-Setup hinterlegte WoL-MAC aus der Antwort von /pairing-info. */

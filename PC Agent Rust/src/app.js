@@ -50,6 +50,9 @@ const state = {
   plugin: null,
   plugins: [],
   pairing: null,
+  // Login per QR-Code: `required` kommt aus GET /setup-status (keine Zugangsdaten).
+  setupRequired: false,
+  phoneLoginBusy: false,
   simulate: true,
   connected: false,
   pendingTotal: null,
@@ -119,6 +122,12 @@ const state = {
   logFilter: 'all',
   logQuery: '',
 };
+
+// Login-QR (Payload-Version 2): Object-URLs der angezeigten SVG-Bilder. Sie
+// werden beim Ausblenden/Tabwechsel freigegeben, damit das Passwort nicht im
+// DOM zurueckbleibt; gespeichert oder geloggt wird es nie.
+let phoneQrUrl = '';
+let setupLoginQrUrl = '';
 
 /* ---------------- Darstellung: Hell/Dunkel/System ---------------- */
 
@@ -294,6 +303,7 @@ let setupStep = 1;
 
 function showSetup(step) {
   setupStep = step;
+  if (step !== 3) hideSetupLoginQr();
   for (let i = 1; i <= 3; i++) {
     $('wiz' + i).hidden = i !== step;
     $('step' + i).className = i <= step ? 'on' : '';
@@ -372,6 +382,184 @@ async function showQrStep() {
     $('setupQr').hidden = false;
   } catch (error) {
     $('setupAddress').textContent = 'QR-Code konnte nicht geladen werden.';
+  }
+}
+
+/* ---------------- Handy-Login per QR-Code ----------------
+   Vertrag: POST /pairing-login-qr.svg mit {user, password} (beide optional)
+   liefert direkt ein SVG (image/svg+xml, no-store). Der Agent kennt das
+   Passwort nicht (nur PBKDF2-Hash), deshalb wird es hier nur fuer das Bild
+   eingegeben. Die Antwort wird als Blob-URL angezeigt und nie gespeichert. */
+
+function svgObjectUrl(svg) {
+  if (typeof svg !== 'string' || svg.indexOf('<svg') < 0) {
+    throw new Error('Der Agent hat kein gültiges SVG geliefert.');
+  }
+  return URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+}
+
+function releasePhoneQr() {
+  if (phoneQrUrl) {
+    URL.revokeObjectURL(phoneQrUrl);
+    phoneQrUrl = '';
+  }
+  const img = $('phoneLoginQr');
+  if (img) img.removeAttribute('src');
+}
+
+function hidePhoneQr(clearPassword) {
+  releasePhoneQr();
+  if ($('phoneLoginResult')) $('phoneLoginResult').hidden = true;
+  if ($('phoneLoginError')) $('phoneLoginError').textContent = '';
+  if (clearPassword) {
+    const pass = $('phoneLoginPass');
+    if (pass) pass.value = '';
+  }
+}
+
+function releaseSetupLoginQr() {
+  if (setupLoginQrUrl) {
+    URL.revokeObjectURL(setupLoginQrUrl);
+    setupLoginQrUrl = '';
+  }
+  const img = $('setupLoginQr');
+  if (img) {
+    img.removeAttribute('src');
+    img.hidden = false;
+  }
+}
+
+function hideSetupLoginQr() {
+  releaseSetupLoginQr();
+  if ($('setupLoginBox')) $('setupLoginBox').hidden = true;
+  if ($('setupLoginHint')) $('setupLoginHint').textContent = '';
+}
+
+let phoneLoginSignature = '';
+
+function phoneLoginHintText() {
+  if (!canWrite()) {
+    return 'Diese Sitzung hat nur Lesezugriff (Rolle viewer). Nur Admins können einen Login-QR-Code erzeugen.';
+  }
+  if (state.setupRequired) {
+    return 'Ersteinrichtung: Es ist noch kein Passwort gesetzt. Solange keine Zugangsdaten eingerichtet sind, ist der Agent im LAN ohne Anmeldung erreichbar. Lass das Passwort leer – Benutzername optional – und scanne den QR-Code ohne Zugangsdaten.';
+  }
+  return 'Das Passwort nur für diesen QR-Code eingeben: Es wird nicht gespeichert und nicht geloggt. Beide Felder leer lassen = QR-Code ohne Zugangsdaten (nur Name, IP, Port und optional WoL-MAC).';
+}
+
+function applyPhoneLoginSetupState() {
+  if (!$('phoneLoginPass')) return;
+  $('phoneLoginHint').textContent = phoneLoginHintText();
+  const pass = $('phoneLoginPass');
+  pass.disabled = !canWrite() || !!state.setupRequired;
+  if (state.setupRequired && pass.value) pass.value = '';
+  $('phoneLoginUser').disabled = !canWrite();
+  $('btnPhoneLoginQr').disabled = !canWrite() || !!state.phoneLoginBusy;
+  $('btnSetupLoginQr').disabled = !canWrite();
+}
+
+function renderPhoneLogin() {
+  if (!$('btnPhoneLoginQr')) return;
+  const signature = canWrite() + '#' + !!state.setupRequired + '#' + !!state.phoneLoginBusy;
+  if (signature === phoneLoginSignature) return;
+  phoneLoginSignature = signature;
+  applyPhoneLoginSetupState();
+}
+
+async function refreshSetupStatus() {
+  try {
+    const data = await api('/setup-status');
+    state.setupRequired = !!(data && data.required);
+  } catch (error) {
+    // Alter Agent oder keine Verbindung: normale Eingabe erlauben.
+  }
+  phoneLoginSignature = '';
+  renderPhoneLogin();
+}
+
+async function generatePhoneLoginQr() {
+  if (!guardWrite() || state.phoneLoginBusy) return;
+  const user = $('phoneLoginUser').value.trim();
+  // Bei der Ersteinrichtung gibt es noch kein Passwort: QR ohne Passwort bauen.
+  const password = state.setupRequired ? '' : $('phoneLoginPass').value;
+  releasePhoneQr();
+  $('phoneLoginResult').hidden = true;
+  $('phoneLoginError').textContent = '';
+  state.phoneLoginBusy = true;
+  phoneLoginSignature = '';
+  renderPhoneLogin();
+  try {
+    const svg = await api('/pairing-login-qr.svg', {
+      method: 'POST',
+      body: JSON.stringify({ user: user, password: password }),
+    });
+    phoneQrUrl = svgObjectUrl(svg);
+    $('phoneLoginQr').src = phoneQrUrl;
+    const target = (state.pairing && state.pairing.ready)
+      ? state.pairing.name + ' · http://' + state.pairing.host + ':' + state.pairing.port
+      : 'Dieser PC';
+    const auth = (user || password)
+      ? (user ? 'Benutzername „' + user + '“' : 'ohne Benutzername') +
+        (password ? ' und Passwort' : ', ohne Passwort')
+      : 'ohne Zugangsdaten (nur Name, IP, Port und ggf. WoL-MAC)';
+    $('phoneLoginSummary').textContent = target + ' · ' + auth;
+    $('phoneLoginResult').hidden = false;
+    clearBanner();
+  } catch (error) {
+    releasePhoneQr();
+    $('phoneLoginError').textContent = 'QR-Code konnte nicht erstellt werden: ' +
+      ((error && error.message) || 'unbekannter Fehler');
+  } finally {
+    state.phoneLoginBusy = false;
+    phoneLoginSignature = '';
+    renderPhoneLogin();
+  }
+}
+
+function openPhoneLogin() {
+  selectTab('settings');
+  const card = $('phoneLoginCard');
+  if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const user = $('phoneLoginUser');
+  if (user) {
+    window.setTimeout(() => {
+      try { user.focus({ preventScroll: true }); } catch (error) { user.focus(); }
+    }, 0);
+  }
+}
+
+async function showSetupLoginQr() {
+  const user = $('setupUser').value.trim();
+  const password = $('setupPass').value;
+  hideSetupLoginQr();
+  if (!user && !password) {
+    $('setupLoginQr').hidden = true;
+    $('setupLoginHint').textContent = 'Keine Zugangsdaten gefunden. Bitte im Schritt 2 Benutzername und Passwort festlegen.';
+    $('setupLoginBox').hidden = false;
+    return;
+  }
+  $('btnSetupLoginQr').disabled = true;
+  try {
+    const svg = await api('/pairing-login-qr.svg', {
+      method: 'POST',
+      body: JSON.stringify({ user: user, password: password }),
+    });
+    setupLoginQrUrl = svgObjectUrl(svg);
+    $('setupLoginQr').hidden = false;
+    $('setupLoginQr').src = setupLoginQrUrl;
+    $('setupLoginHint').textContent = 'Enthält ' +
+      (user ? 'den Benutzernamen „' + user + '“' : 'keinen Benutzernamen') +
+      (password ? ' und das eben festgelegte Passwort.' : ' und kein Passwort.') +
+      ' Das Passwort wird nur für dieses Bild verwendet und nicht gespeichert.';
+    $('setupLoginBox').hidden = false;
+  } catch (error) {
+    releaseSetupLoginQr();
+    $('setupLoginQr').hidden = true;
+    $('setupLoginHint').textContent = 'Login-QR-Code konnte nicht erstellt werden: ' +
+      ((error && error.message) || 'unbekannter Fehler');
+    $('setupLoginBox').hidden = false;
+  } finally {
+    $('btnSetupLoginQr').disabled = !canWrite();
   }
 }
 
@@ -480,6 +668,22 @@ function mount() {
     const mac = $('setupAdapter').value;
     if (mac) $('setupMac').value = mac;
   };
+
+  // Login per QR-Code: Einstieg im Header und Karte im Tab „Einstellungen“.
+  $('btnPhoneLogin').onclick = openPhoneLogin;
+  $('btnPhoneLoginQr').onclick = generatePhoneLoginQr;
+  $('btnPhoneLoginHide').onclick = () => hidePhoneQr(true);
+  ['phoneLoginUser', 'phoneLoginPass'].forEach((id) => {
+    const input = $(id);
+    input.addEventListener('input', () => hidePhoneQr(false));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        generatePhoneLoginQr();
+      }
+    });
+  });
+  $('btnSetupLoginQr').onclick = showSetupLoginQr;
 
   $('btnAddDevice').onclick = addDevice;
   $('deviceUrl').addEventListener('keydown', (event) => {
@@ -637,6 +841,7 @@ function render() {
   renderCatalog();
   renderDevices();
   renderUsers();
+  renderPhoneLogin();
   renderRoutines();
   renderSensors();
   renderWarnings();
@@ -2836,9 +3041,13 @@ function syncTabPolling() {
   if (state.activeTab === 'log') refreshLogTab();
   // Wake & Auto-Login (ADR-002): Status nur beim offenen Tab lesen, kein Takt.
   if (state.activeTab === 'wake') refreshAutoLogon();
+  // Handy-Login: Setup-Status (Passwort schon gesetzt?) nur bei offenem Einstellungen-Tab.
+  if (state.activeTab === 'settings') refreshSetupStatus();
 }
 
 function selectTab(tab) {
+  // Beim Verlassen der Einstellungen Login-QR und Passwortfeld leeren.
+  if (state.activeTab === 'settings' && tab !== 'settings') hidePhoneQr(true);
   state.activeTab = tab;
   document.querySelectorAll('.tab').forEach((button) => {
     const on = button.dataset.tab === tab;
@@ -3465,6 +3674,14 @@ function resetData() {
   state.autoLogonHintError = false;
   const autoLogonPass = $('autoLogonPass');
   if (autoLogonPass) autoLogonPass.value = '';
+  // Login-QR und Passwortfeld gehören zum alten Agenten.
+  hidePhoneQr(true);
+  hideSetupLoginQr();
+  state.phoneLoginBusy = false;
+  state.setupRequired = false;
+  phoneLoginSignature = '';
+  const phoneLoginUser = $('phoneLoginUser');
+  if (phoneLoginUser) phoneLoginUser.value = '';
   // Log/Verlauf (Phase W2): Filter und Suche gehören zum alten Agenten.
   state.logFilter = 'all';
   state.logQuery = '';
@@ -4197,4 +4414,3 @@ async function boot() {
 }
 
 document.addEventListener('DOMContentLoaded', boot);
-

@@ -66,6 +66,19 @@
           <div class="mut" style="margin-top:6px">
             Der QR-Code enthält nur Name, Adresse und Port – keine Zugangsdaten.
           </div>
+          <div class="btns" style="margin-top:10px">
+            <button type="button" class="go" id="btnSetupLoginQr">Login-QR mit Zugangsdaten anzeigen</button>
+          </div>
+        </div>
+      </div>
+      <div id="setupLoginBox" hidden>
+        <div class="qrbox">
+          <img id="setupLoginQr" alt="Login-QR-Code mit Zugangsdaten">
+          <div class="mut" style="flex:1 1 220px;min-width:0">
+            <strong>Dieser QR-Code enthält Benutzername und Passwort im Klartext.</strong>
+            Nicht teilen, nicht abfotografieren und nicht in Chats posten.
+            <p id="setupLoginHint" style="margin:6px 0 0"></p>
+          </div>
         </div>
       </div>
     </div>
@@ -88,6 +101,8 @@
       <span class="pill" id="livePill" hidden title="Live-Verbindung (SSE)">⚡ Live</span>
       <button type="button" class="pill sim" id="modePill" title="Simulation und Echt umschalten">SIMULATION</button>
       <button type="button" class="pill" id="themePill" title="Darstellung wechseln">◐ System</button>
+      <button type="button" class="pill" id="btnPhoneLogin"
+              title="Mit dem Handy verbinden – Login per QR-Code">📱 Handy-Login</button>
     </div>
   </header>
 
@@ -427,6 +442,46 @@
           <button type="button" class="ghost" id="btnAddCustom" style="flex:0 0 auto">Hinzufügen</button>
         </div>
         <p class="mut" id="gameConfigHint" style="margin:8px 0 0"></p>
+      </div>
+    </div>
+
+    <!-- Login per QR-Code: Der Agent kennt das Passwort nicht (nur PBKDF2-Hash),
+         deshalb wird es hier nur fuer das QR-Bild eingegeben und nirgends gespeichert. -->
+    <div class="tile w4" data-tab="settings" id="phoneLoginCard">
+      <div class="lab">Mit dem Handy verbinden</div>
+      <div class="big txt" style="font-size:22px">Handy-Anmeldung per QR-Code</div>
+      <p class="mut" style="margin:0">In der Android-App beim Einrichten scannen – IP, Port und
+        Zugangsdaten werden übernommen. Ohne Zugangsdaten (Felder leer lassen) enthält der
+        QR-Code nur Name, IP, Port und optional die WoL-MAC.</p>
+      <div class="row">
+        <div class="field" style="margin-top:0;flex:1 1 180px">
+          <label for="phoneLoginUser">Benutzername</label>
+          <input id="phoneLoginUser" autocomplete="off" autocapitalize="off" spellcheck="false"
+                 maxlength="128" placeholder="Benutzername (optional)">
+        </div>
+        <div class="field" style="margin-top:0;flex:1 1 180px">
+          <label for="phoneLoginPass">Passwort</label>
+          <input id="phoneLoginPass" type="password" autocomplete="off" spellcheck="false"
+                 maxlength="256" placeholder="Passwort (optional)">
+        </div>
+        <div class="field" style="margin-top:0;flex:0 0 auto;justify-content:flex-end">
+          <label for="btnPhoneLoginQr" class="sr-only">QR-Code anzeigen</label>
+          <button type="button" class="go" id="btnPhoneLoginQr">QR-Code anzeigen</button>
+        </div>
+      </div>
+      <p class="mut" id="phoneLoginHint" style="margin:8px 0 0"></p>
+      <p class="mut err" id="phoneLoginError" role="alert" style="margin:6px 0 0"></p>
+      <div id="phoneLoginResult" class="qrbox" hidden>
+        <img id="phoneLoginQr" alt="Login-QR-Code für die Android-App">
+        <div style="flex:1 1 220px;min-width:0">
+          <div class="mut" id="phoneLoginSummary"></div>
+          <p class="mut" style="margin:6px 0 0"><strong>Dieser QR-Code enthält Zugangsdaten im
+            Klartext.</strong> Nicht teilen, nicht abfotografieren, nicht in Chats posten. Das
+            Passwort wird nur für dieses Bild verwendet und weder gespeichert noch geloggt.</p>
+          <div class="btns" style="margin-top:10px">
+            <button type="button" class="ghost" id="btnPhoneLoginHide">QR-Code ausblenden und Passwort löschen</button>
+          </div>
+        </div>
       </div>
     </div>
 

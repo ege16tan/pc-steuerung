@@ -437,6 +437,16 @@
     <string name="routines_error_delay">Countdown: bitte 0 bis 3600 Sekunden angeben.</string>
     <!-- MainActivity - user-facing strings -->
     <string name="camera_permission">Kamera erlauben</string>
+    <string name="camera_open_settings">In den Einstellungen erlauben</string>
+    <string name="camera_permission_permanently_denied">Kamera-Zugriff ist ausgeschaltet. Bitte in den App-Einstellungen unter Berechtigungen erlauben.</string>
+    <string name="camera_start_failed">Die Kamera konnte nicht gestartet werden.</string>
+    <string name="camera_start_failed_reason">Die Kamera konnte nicht gestartet werden: %1$s</string>
+    <string name="qr_scan_invalid">Das ist kein gültiger PC-Steuerung-QR-Code.</string>
+    <string name="qr_setup_imported">%1$s übernommen. Zugangsdaten noch eintragen.</string>
+    <string name="qr_setup_imported_mac_missing">%1$s übernommen. WoL-MAC und Zugangsdaten noch eintragen.</string>
+    <string name="qr_setup_imported_credentials">%1$s übernommen. Zugangsdaten übernommen.</string>
+    <string name="qr_setup_imported_credentials_mac_missing">%1$s übernommen. Zugangsdaten übernommen. WoL-MAC noch eintragen.</string>
+    <string name="qr_settings_import_hint">Übernimmt Name, IP und Port sowie – falls enthalten – Zugangsdaten.</string>
     <string name="passwords_mismatch">Passwörter stimmen nicht überein</string>
     <string name="test_connection">Verbindung testen</string>
     <string name="username_label">Benutzername</string>

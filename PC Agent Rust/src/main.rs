@@ -181,6 +181,12 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
         .route("/device-setup", axum::routing::post(routes::device_setup))
         .route("/pairing-info", axum::routing::get(routes::pairing_info))
         .route("/pairing-qr.svg", axum::routing::get(routes::pairing_qr))
+        // Login-QR (Version 2, optional mit Zugangsdaten): nur localhost mit
+        // CSRF-Header oder LAN mit Admin-Basic-Auth (WriteAuth im Handler).
+        .route(
+            "/pairing-login-qr.svg",
+            axum::routing::post(routes::pairing_login_qr),
+        )
         .route("/setup", axum::routing::post(routes::setup))
         .route("/mode", axum::routing::post(routes::set_mode))
         .route("/webui", axum::routing::post(routes::webui_set))
@@ -293,4 +299,3 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
     .await
     .expect("HTTP-Server laufen lassen");
 }
-

@@ -3,13 +3,16 @@
 package com.example.pcsteuerung
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -78,6 +81,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,16 +105,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -118,6 +125,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
@@ -561,23 +569,72 @@ private fun QrScannerScreen(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
-    var granted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var permissionAsked by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun canAskAgain(): Boolean =
+        context.findActivity()
+            ?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == true
+
+    var granted by remember { mutableStateOf(hasCameraPermission()) }
+    var permissionAsked by rememberSaveable { mutableStateOf(false) }
+    var permanentlyDenied by rememberSaveable { mutableStateOf(false) }
+    var autoRequested by rememberSaveable { mutableStateOf(false) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { result ->
         granted = result
         permissionAsked = true
+        if (result) {
+            permanentlyDenied = false
+            cameraError = null
+        } else {
+            // Ohne Rationale-Dialog kann Android weitere Anfragen still
+            // ablehnen. Dann fuehrt nur der Weg ueber die App-Einstellungen weiter.
+            permanentlyDenied = !canAskAgain()
+        }
     }
 
     LaunchedEffect(Unit) {
-        if (!granted) permissionLauncher.launch(Manifest.permission.CAMERA)
+        granted = hasCameraPermission()
+        if (granted) {
+            permissionAsked = true
+            permanentlyDenied = false
+        } else if (!autoRequested) {
+            // Nur einmal automatisch fragen; danach loest der Button die Anfrage aus.
+            autoRequested = true
+            permissionAsked = true
+            if (!permanentlyDenied) {
+                permissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        }
     }
+
+    // Nach der Rueckkehr aus den Systemeinstellungen den echten Berechtigungsstand
+    // uebernehmen, statt auf dem alten Zustand stehen zu bleiben.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = hasCameraPermission()
+                granted = nowGranted
+                if (nowGranted) {
+                    permissionAsked = true
+                    permanentlyDenied = false
+                    cameraError = null
+                } else if (permissionAsked && !canAskAgain()) {
+                    permanentlyDenied = true
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     BackHandler { onClose() }
 
     Box(
@@ -588,7 +645,10 @@ private fun QrScannerScreen(
             .navigationBarsPadding()
     ) {
         if (granted) {
-            CameraQrPreview(onResult = onResult)
+            CameraQrPreview(
+                onResult = onResult,
+                onError = { message -> cameraError = message },
+            )
         }
 
         Column(
@@ -617,23 +677,39 @@ private fun QrScannerScreen(
 
             if (granted) {
                 Text(
-                    text = "QR-Code in den Rahmen halten",
+                    text = cameraError ?: "QR-Code in den Rahmen halten",
                     fontSize = 14.sp,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = if (cameraError != null) Color(0xFFFFB4AB) else Color.White.copy(alpha = 0.85f),
                 )
             } else {
                 Text(
-                    text = if (permissionAsked) {
-                        "Kamera-Zugriff wurde nicht erlaubt."
-                    } else {
-                        "Für den Scanner wird die Kamera benötigt."
+                    text = when {
+                        permanentlyDenied -> stringResource(R.string.camera_permission_permanently_denied)
+                        permissionAsked -> "Kamera-Zugriff wurde nicht erlaubt."
+                        else -> "Für den Scanner wird die Kamera benötigt."
                     },
                     fontSize = 15.sp,
                     color = Color.White,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                    Text(stringResource(R.string.camera_permission))
+                if (permanentlyDenied) {
+                    Button(onClick = {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                        runCatching { context.startActivity(intent) }
+                            .onFailure { Log.w(TAG, "App-Einstellungen konnten nicht geoeffnet werden", it) }
+                    }) {
+                        Text(stringResource(R.string.camera_open_settings))
+                    }
+                } else {
+                    Button(onClick = {
+                        permissionAsked = true
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }) {
+                        Text(stringResource(R.string.camera_permission))
+                    }
                 }
                 TextButton(onClick = onClose) {
                     Text(stringResource(android.R.string.cancel), color = Color.White)
@@ -645,8 +721,14 @@ private fun QrScannerScreen(
     }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
-private fun CameraQrPreview(onResult: (String) -> Unit) {
+private fun CameraQrPreview(onResult: (String) -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember {
@@ -664,53 +746,65 @@ private fun CameraQrPreview(onResult: (String) -> Unit) {
         )
     }
     val executor = remember(context) { ContextCompat.getMainExecutor(context) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
         onDispose {
             runCatching { scanner.close() }
-            runCatching {
-                ProcessCameraProvider.getInstance(context).get().unbindAll()
-            }
+            runCatching { cameraProvider?.unbindAll() }
         }
     }
 
-    LaunchedEffect(Unit) {
-        val provider = runCatching {
-            ProcessCameraProvider.getInstance(context).get()
-        }.getOrNull() ?: return@LaunchedEffect
-
-        val preview = Preview.Builder().build().also {
-            it.setSurfaceProvider(previewView.surfaceProvider)
+    LaunchedEffect(lifecycleOwner) {
+        val provider = awaitCameraProvider(context, executor)
+        if (provider == null) {
+            onError(context.getString(R.string.camera_start_failed))
+            return@LaunchedEffect
         }
-        val analysis = ImageAnalysis.Builder()
-            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .build()
-
-        analysis.setAnalyzer(executor) { imageProxy: ImageProxy ->
-            @Suppress("UnsafeOptInUsageError")
-            val mediaImage = imageProxy.image
-            if (mediaImage == null || resultDelivered.get()) {
-                imageProxy.close()
-                return@setAnalyzer
+        cameraProvider = provider
+        try {
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
             }
-            val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-            scanner.process(image)
-                .addOnSuccessListener { barcodes ->
-                    val raw = barcodes.firstOrNull()?.rawValue
-                    if (raw != null && resultDelivered.compareAndSet(false, true)) {
-                        onResult(raw)
-                    }
-                }
-                .addOnCompleteListener { imageProxy.close() }
-        }
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
 
-        runCatching {
+            analysis.setAnalyzer(executor) { imageProxy: ImageProxy ->
+                @Suppress("UnsafeOptInUsageError")
+                val mediaImage = imageProxy.image
+                if (mediaImage == null || resultDelivered.get()) {
+                    imageProxy.close()
+                    return@setAnalyzer
+                }
+                val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                scanner.process(image)
+                    .addOnSuccessListener { barcodes ->
+                        val raw = barcodes.firstOrNull()?.rawValue
+                        if (raw != null && resultDelivered.compareAndSet(false, true)) {
+                            onResult(raw)
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        Log.w(TAG, "QR-Erkennung fehlgeschlagen", e)
+                    }
+                    .addOnCompleteListener { imageProxy.close() }
+            }
+
             provider.unbindAll()
             provider.bindToLifecycle(
                 lifecycleOwner,
                 CameraSelector.DEFAULT_BACK_CAMERA,
                 preview,
                 analysis,
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Kamera konnte nicht gestartet werden", e)
+            runCatching { provider.unbindAll() }
+            val reason = e.message?.trim().orEmpty()
+            onError(
+                if (reason.isEmpty()) context.getString(R.string.camera_start_failed)
+                else context.getString(R.string.camera_start_failed_reason, reason)
             )
         }
     }
@@ -719,6 +813,22 @@ private fun CameraQrPreview(onResult: (String) -> Unit) {
         factory = { previewView },
         modifier = Modifier.fillMaxSize(),
     )
+}
+
+/** Wartet nicht blockierend auf den CameraX-Provider; null bei Initialisierungsfehler. */
+private suspend fun awaitCameraProvider(
+    context: Context,
+    executor: Executor,
+): ProcessCameraProvider? = suspendCancellableCoroutine { continuation ->
+    val future = runCatching { ProcessCameraProvider.getInstance(context) }.getOrNull()
+    if (future == null) {
+        if (continuation.isActive) continuation.resume(null)
+        return@suspendCancellableCoroutine
+    }
+    future.addListener({
+        val provider = runCatching { future.get() }.getOrNull()
+        if (continuation.isActive) continuation.resume(provider)
+    }, executor)
 }
 
 @Composable
@@ -757,7 +867,7 @@ fun SetupScreen(profile: Profile, onSave: (Profile) -> Unit, onCancel: (() -> Un
                 showScanner = false
                 val pairing = parsePcSetupQr(raw)
                 if (pairing == null) {
-                    scanMessage = "Das ist kein gültiger PC-Steuerung-QR-Code."
+                    scanMessage = ctx.getString(R.string.qr_scan_invalid)
                 } else {
                     name = pairing.name
                     host = pairing.host
@@ -766,10 +876,21 @@ fun SetupScreen(profile: Profile, onSave: (Profile) -> Unit, onCancel: (() -> Un
                         mac = pairing.mac
                         wolEnabled = true
                     }
-                    scanMessage = if (pairing.mac != null) {
-                        "${pairing.name} übernommen. Zugangsdaten noch eintragen."
-                    } else {
-                        "${pairing.name} übernommen. WoL-MAC und Zugangsdaten noch eintragen."
+                    pairing.user?.let { user = it }
+                    pairing.password?.let {
+                        pass = it
+                        pass2 = it
+                    }
+                    val hasCredentials = pairing.user != null || pairing.password != null
+                    scanMessage = when {
+                        hasCredentials && pairing.mac != null ->
+                            ctx.getString(R.string.qr_setup_imported_credentials, pairing.name)
+                        hasCredentials ->
+                            ctx.getString(R.string.qr_setup_imported_credentials_mac_missing, pairing.name)
+                        pairing.mac != null ->
+                            ctx.getString(R.string.qr_setup_imported, pairing.name)
+                        else ->
+                            ctx.getString(R.string.qr_setup_imported_mac_missing, pairing.name)
                     }
                     formError = null
                 }
@@ -5037,11 +5158,13 @@ private fun SettingsTab(
                 showScanner = false
                 val pairing = parsePcSetupQr(raw)
                 if (pairing == null) {
-                    scanError = "Das ist kein gültiger PC-Steuerung-QR-Code."
+                    scanError = context.getString(R.string.qr_scan_invalid)
                 } else {
                     name = pairing.name
                     host = pairing.host
                     port = pairing.port.toString()
+                    pairing.user?.let { user = it }
+                    pairing.password?.let { pass = it }
                     scanError = null
                     saved = false
                 }
@@ -5124,7 +5247,7 @@ private fun SettingsTab(
                                 Text("QR-Code vom PC scannen")
                             }
                             Text(
-                                text = "Übernimmt Name, IP und Port. Zugangsdaten bleiben erhalten.",
+                                text = stringResource(R.string.qr_settings_import_hint),
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.outline,
                             )

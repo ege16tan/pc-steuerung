@@ -2,6 +2,7 @@ package com.example.pcsteuerung
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -134,6 +135,8 @@ class CoreTest {
         assertEquals("192.168.178.20", qr?.host)
         assertEquals(8000, qr?.port)
         assertEquals(null, qr?.mac)
+        assertNull(qr?.user)
+        assertNull(qr?.password)
     }
 
     @Test
@@ -149,6 +152,79 @@ class CoreTest {
         assertEquals(null, parsePcSetupQr("""{"app":"other","version":1,"host":"192.168.1.2","port":8000}"""))
         assertEquals(null, parsePcSetupQr("""{"app":"pc-steuerung","version":1,"host":"192.168.1","port":8000}"""))
         assertEquals(null, parsePcSetupQr("""{"app":"pc-steuerung","version":1,"host":"192.168.1.2","port":0}"""))
+    }
+
+    @Test
+    fun setupQr_v2_readsUserAndPassword() {
+        val qr = parsePcSetupQr(
+            """{"app":"pc-steuerung","version":2,"host":"192.168.178.20","port":8000,"name":"EVGA","mac":"aa:bb:cc:dd:ee:ff","user":" admin ","password":" Geheim123! "}"""
+        )
+        assertEquals("EVGA", qr?.name)
+        assertEquals("192.168.178.20", qr?.host)
+        assertEquals(8000, qr?.port)
+        assertEquals("AA:BB:CC:DD:EE:FF", qr?.mac)
+        assertEquals("admin", qr?.user)
+        assertEquals("Geheim123!", qr?.password)
+    }
+
+    @Test
+    fun setupQr_v2_withoutCredentialsIsValid() {
+        val qr = parsePcSetupQr(
+            """{"app":"pc-steuerung","version":2,"host":"192.168.178.20","port":8000,"name":"EVGA"}"""
+        )
+        assertEquals("EVGA", qr?.name)
+        assertEquals("192.168.178.20", qr?.host)
+        assertEquals(8000, qr?.port)
+        assertNull(qr?.mac)
+        assertNull(qr?.user)
+        assertNull(qr?.password)
+    }
+
+    @Test
+    fun setupQr_v1_ignoresCredentials() {
+        val qr = parsePcSetupQr(
+            """{"app":"pc-steuerung","version":1,"host":"192.168.178.20","port":8000,"name":"EVGA","user":"admin","password":"geheim"}"""
+        )
+        assertEquals("EVGA", qr?.name)
+        assertNull(qr?.user)
+        assertNull(qr?.password)
+    }
+
+    @Test
+    fun setupQr_rejectsWrongVersion() {
+        assertEquals(null, parsePcSetupQr("""{"app":"pc-steuerung","version":0,"host":"192.168.1.2","port":8000}"""))
+        assertEquals(null, parsePcSetupQr("""{"app":"pc-steuerung","version":3,"host":"192.168.1.2","port":8000}"""))
+        assertEquals(null, parsePcSetupQr("""{"app":"pc-steuerung","host":"192.168.1.2","port":8000}"""))
+    }
+
+    @Test
+    fun setupQr_rejectsBrokenJson() {
+        assertEquals(null, parsePcSetupQr("""{"app":"pc-steuerung","version":2,"host":"192.168.1.2","port":8000"""))
+        assertEquals(null, parsePcSetupQr("kein json"))
+        assertEquals(null, parsePcSetupQr(""))
+    }
+
+    @Test
+    fun setupQr_ignoresInvalidOptionalCredentials() {
+        val tooLong = "a".repeat(129)
+        val qr = parsePcSetupQr(
+            """{"app":"pc-steuerung","version":2,"host":"192.168.1.2","port":8000,"name":"PC","user":"$tooLong","password":"gehe\u0000im"}"""
+        )
+        assertEquals("192.168.1.2", qr?.host)
+        assertNull(qr?.user)
+        assertNull(qr?.password)
+
+        val onlyPassword = parsePcSetupQr(
+            """{"app":"pc-steuerung","version":2,"host":"192.168.1.2","port":8000,"user":"   ","password":"geheim"}"""
+        )
+        assertNull(onlyPassword?.user)
+        assertEquals("geheim", onlyPassword?.password)
+
+        val wrongTypes = parsePcSetupQr(
+            """{"app":"pc-steuerung","version":2,"host":"192.168.1.2","port":8000,"user":123,"password":null}"""
+        )
+        assertNull(wrongTypes?.user)
+        assertNull(wrongTypes?.password)
     }
 
     @Test
