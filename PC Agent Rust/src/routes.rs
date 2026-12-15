@@ -630,7 +630,9 @@ pub async fn setup(
         return error_response(StatusCode::BAD_REQUEST, "Anmeldeart muss basic oder token sein".to_string());
     }
     let user = body.user.trim().to_string();
-    let password = body.password.clone(); // wie Python: nicht getrimmt
+    // Einheitlich getrimmt wie Login-QR (`pairing::login_payload_json`) und
+    // Android-QR-Parser, damit ein Passwort mit Rand-Leerzeichen im QR nutzbar bleibt.
+    let password = body.password.trim().to_string();
     if user.is_empty() {
         return error_response(StatusCode::BAD_REQUEST, "Benutzername fehlt".to_string());
     }
@@ -881,27 +883,39 @@ pub async fn shutdown_ep(
     }
 }
 
-/// POST /abort — laufendes Herunterfahren abbrechen; pending immer zurueck.
+/// POST /abort — laufendes Herunterfahren abbrechen. `pending` wird nur bei
+/// Erfolg (`shutdown /a` Code 0) zurueckgesetzt; bei Fehler gibt es 500 mit
+/// `detail`, damit die Anzeige nicht faelschlich "kein Herunterfahren" zeigt.
 pub async fn abort_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
     let simulate = snapshot(&app).simulate;
     let (code, out) = tokio::task::spawn_blocking(move || run(&["shutdown", "/a"], simulate, false))
         .await
         .unwrap_or((-1, String::new()));
-    let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
-    guard.pending_at = None;
-    guard.pending_seconds = 0;
     let state_text = if out.is_empty() {
-        "abgebrochen".to_string()
+        if code == 0 { "abgebrochen".to_string() } else { "Abbruch fehlgeschlagen".to_string() }
     } else {
         out.clone()
     };
-    log_event(&app, &mut guard, "abort", &state_text, code == 0);
     let detail = if out.is_empty() {
-        "Herunterfahren abgebrochen".to_string()
+        if code == 0 {
+            "Herunterfahren abgebrochen".to_string()
+        } else {
+            "Abbruch fehlgeschlagen".to_string()
+        }
     } else {
         out
     };
-    Json(json!({ "ok": code == 0, "detail": detail })).into_response()
+    let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+    if code == 0 {
+        guard.pending_at = None;
+        guard.pending_seconds = 0;
+    }
+    log_event(&app, &mut guard, "abort", &state_text, code == 0);
+    if code == 0 {
+        Json(json!({ "ok": true, "detail": detail })).into_response()
+    } else {
+        error_response(StatusCode::INTERNAL_SERVER_ERROR, detail)
+    }
 }
 
 /// POST /hibernate — Windows in den Ruhezustand versetzen.
@@ -1372,7 +1386,15 @@ pub async fn plugin_update_check(
     Path(id): Path<String>,
     _auth: Auth,
 ) -> Response {
-    match crate::jsplugins::plugin_update_available(&app, &id) {
+    let worker = Arc::clone(&app);
+    let wanted = id.clone();
+    // Katalog/Download laufen ueber curl (bis 20 s) -> nicht im Async-Worker.
+    let result = tokio::task::spawn_blocking(move || {
+        crate::jsplugins::plugin_update_available(&worker, &wanted)
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("Abbruch: {error}")));
+    match result {
         Ok(value) => Json(value).into_response(),
         Err(message) => error_response(StatusCode::NOT_FOUND, message),
     }
@@ -1944,6 +1966,9 @@ pub async fn routine_save(
     }
 
     let mut guard = app.routines.lock().unwrap_or_else(|e| e.into_inner());
+    // Snapshot vor der Mutation: scheitert das Speichern, bleibt der
+    // In-Memory-Zustand konsistent zur Datei.
+    let before = guard.routines.clone();
     match guard.routines.iter_mut().find(|entry| entry.id == routine.id) {
         Some(existing) => {
             // `last_run` und Verlauf bleiben erhalten: ein erneutes Speichern
@@ -1969,6 +1994,8 @@ pub async fn routine_save(
     drop(guard);
 
     if let Err(error) = crate::routines::save(&app.routines_file, &snapshot) {
+        let mut guard = app.routines.lock().unwrap_or_else(|e| e.into_inner());
+        guard.routines = before;
         return error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Speichern fehlgeschlagen: {error}"),

@@ -81,7 +81,9 @@ pub fn check_basic(credentials: &Credentials, authorization: &str) -> bool {
 /// Rechnet IMMER PBKDF2, auch bei unbekanntem Benutzernamen (Dummy-Hash),
 /// damit die Laufzeit nicht verraet, ob ein User existiert.
 fn verify_password(user: &str, expected_user: &str, salt: &str, hash: &str, password: &str) -> bool {
-    let user_matches = expected_user.is_empty() || user == expected_user;
+    // Ein leeres gespeichertes Benutzerfeld ist nicht nutzbar und passt auf
+    // keinen Benutzernamen (konsistent zum Mini-Agenten).
+    let user_matches = !expected_user.is_empty() && user == expected_user;
     // Dummy-Salt/Hash fuer unbekannte Benutzer, damit PBKDF2 immer gleich teuer ist.
     let (salt_bytes, expected) = if user_matches {
         match (hex_decode(salt), hex_decode(hash)) {
@@ -121,6 +123,7 @@ fn tokens_match(actual: &str, expected: &str) -> bool {
 }
 
 /// Anmeldungs-Fehler als HTTP-Antwort (401/403 wie Python).
+#[derive(Debug)]
 pub struct AuthDenied {
     status: StatusCode,
     detail: &'static str,
@@ -217,7 +220,7 @@ impl FromRequestParts<Arc<App>> for Auth {
 
         // 3) Rate-Limit prüfen: gesperrte IP wird abgewiesen.
         {
-            let limiter = app.login_limiter.lock().expect("Login-Sperre");
+            let limiter = app.login_limiter.lock().unwrap_or_else(|e| e.into_inner());
             if limiter.is_locked(ip) {
                 return Err(AuthDenied::rate_limited());
             }
@@ -230,9 +233,15 @@ impl FromRequestParts<Arc<App>> for Auth {
         };
         if let Some(cursor) = credentials {
             let authorization = header_str(parts, AUTHORIZATION);
-            let result = check_basic_role(&cursor, &authorization);
+            // PBKDF2 (200k Runden) rechnet im Blocking-Pool, damit Tokio-Worker
+            // waehrend LAN-Logins nicht stehen bleiben.
+            let result = tokio::task::spawn_blocking(move || {
+                check_basic_role(&cursor, &authorization)
+            })
+            .await
+            .unwrap_or(None);
             {
-                let mut limiter = app.login_limiter.lock().expect("Login-Sperre");
+                let mut limiter = app.login_limiter.lock().unwrap_or_else(|e| e.into_inner());
                 if result.is_some() {
                     limiter.record_success(ip);
                 } else {
@@ -248,11 +257,16 @@ impl FromRequestParts<Arc<App>> for Auth {
         }
         if let Some(credentials) = token_credentials {
             let token = header_str(parts, "x-token");
-            return if check_token(&credentials, &token) { Ok(Auth::admin()) } else { Err(AuthDenied::wrong_token()) };
+            let valid = tokio::task::spawn_blocking(move || check_token(&credentials, &token))
+                .await
+                .unwrap_or(false);
+            return if valid { Ok(Auth::admin()) } else { Err(AuthDenied::wrong_token()) };
         }
-        // 3) Fallback: alter Token-Schutz.
+        // 5) Fallback: alter Token-Schutz (`PC_AGENT_TOKEN`).
         if app.token.is_empty() {
-            return Ok(Auth::admin());
+            // Open-Modus nur fuer Loopback (oben bereits abgefangen): nicht-lokale
+            // Clients ohne konfigurierte Zugangsdaten bekommen 401.
+            return Err(AuthDenied::missing_login());
         }
         let x_token = header_str(parts, "x-token");
         if tokens_match(&x_token, &app.token) {
@@ -444,5 +458,73 @@ mod tests {
         assert_eq!(legacy.role(), ROLE_ADMIN);
         assert!(legacy.users.is_empty());
     }
-}
 
+    #[test]
+    fn leeres_gespeichertes_user_feld_passt_auf_niemanden() {
+        let mut credentials = test_credentials();
+        credentials.user = String::new();
+        // Hash/Salt bleiben gueltig, aber ohne Benutzernamen kein Login.
+        let header = basic_header("testuser", "MeinTestpasswort1");
+        assert!(!check_basic(&credentials, &header));
+        assert!(!check_basic(&credentials, &basic_header("", "MeinTestpasswort1")));
+        // Weitere Benutzer funktionieren weiterhin.
+        credentials.user = "testuser".to_string();
+        let viewer = create_credentials("gast", "NurLesen123").unwrap();
+        credentials.users.push(crate::app::UserEntry {
+            user: viewer.user,
+            salt: viewer.salt,
+            hash: viewer.hash,
+            role: "viewer".to_string(),
+        });
+        assert_eq!(
+            check_basic_role(&credentials, &basic_header("gast", "NurLesen123")).as_deref(),
+            Some("viewer")
+        );
+    }
+
+    fn test_app(name: &str) -> Arc<App> {
+        let dir = std::env::temp_dir().join(format!(
+            "pc-agent-auth-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Arc::new(App::new(String::new(), true, &dir, 8000))
+    }
+
+    fn parts_from(ip: std::net::IpAddr) -> Parts {
+        let (mut parts, _) = axum::http::Request::builder()
+            .uri("http://127.0.0.1:8000/status")
+            .body(())
+            .unwrap()
+            .into_parts();
+        parts
+            .extensions
+            .insert(ConnectInfo(std::net::SocketAddr::from((ip, 40000))));
+        parts
+    }
+
+    #[tokio::test]
+    async fn lan_ohne_zugangsdaten_bekommt_401() {
+        let app = test_app("lan-open");
+        let mut parts = parts_from(std::net::IpAddr::from([192, 168, 1, 50]));
+        let denied = Auth::from_request_parts(&mut parts, &app).await;
+        let denied = denied.err().expect("LAN ohne Zugangsdaten muss abgelehnt werden");
+        assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+        // Auch schreibende Extractor-Pruefung bleibt zu.
+        let mut parts = parts_from(std::net::IpAddr::from([192, 168, 1, 50]));
+        assert!(WriteAuth::from_request_parts(&mut parts, &app).await.is_err());
+        let _ = std::fs::remove_dir_all(&app.data_dir);
+    }
+
+    #[tokio::test]
+    async fn loopback_bleibt_ohne_login_admin() {
+        let app = test_app("loopback");
+        let mut parts = parts_from(std::net::IpAddr::from([127, 0, 0, 1]));
+        let auth = Auth::from_request_parts(&mut parts, &app)
+            .await
+            .expect("localhost bleibt ohne Login erlaubt");
+        assert!(auth.is_admin());
+        let _ = std::fs::remove_dir_all(&app.data_dir);
+    }
+}

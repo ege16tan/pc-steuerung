@@ -92,4 +92,4 @@
 
 ## Stand 02.12.2026
 
-Die Releases v0.17.0 und v0.20.0 dokumentieren historische Stände. Im Quellcode stehen Agent und Android aktuell auf 0.17.0, Desktop auf 0.17.0; Installer-Skript auf 0.16.0. Android versionCode ist 30. Versionswerte sind derzeit nicht synchronisiert. Die bereits umgesetzten Features und die noch offenen Punkte oben sind getrennt vom historischen Versionsverlauf zu lesen.
+Die Releases v0.17.0 und v0.20.0 dokumentieren historische Stände. Im Quellcode stehen Android (`versionName`) und Desktop auf 0.20.0, der Installer auf 0.20.0 (Default in `installer/pc-steuerung.iss`, Build uebernimmt die Desktop-Version), der Rust-Agent auf 0.17.0 (`PC Agent Rust/Cargo.toml`); Android `versionCode` ist 31. Die Versionswerte sind derzeit nicht synchronisiert. Die bereits umgesetzten Features und die noch offenen Punkte oben sind getrennt vom historischen Versionsverlauf zu lesen.

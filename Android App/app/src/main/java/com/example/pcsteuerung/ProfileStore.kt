@@ -125,8 +125,12 @@ object ProfileStore {
         return arr.toString()
     }
 
-    /** Klartext-JSON -> Profile (nur intern und fuer Tests). */
-    private fun decode(raw: String): List<Profile> {
+    /**
+     * Klartext-JSON -> Profile (nur intern und fuer Tests). Ein korrupter
+     * Bestand (kaputtes JSON, falsche Struktur) liefert eine leere Liste statt
+     * eine Ausnahme bis in App/Dienst/BootReceiver durchzureichen.
+     */
+    internal fun decode(raw: String): List<Profile> = runCatching {
         val arr = JSONArray(raw)
         val result = ArrayList<Profile>(arr.length())
         for (i in 0 until arr.length()) {
@@ -149,6 +153,6 @@ object ProfileStore {
                 )
             )
         }
-        return result
-    }
+        result
+    }.getOrDefault(emptyList())
 }

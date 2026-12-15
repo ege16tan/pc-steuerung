@@ -27,7 +27,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -278,9 +278,21 @@ pub fn plugin_dirs(app: &App) -> Vec<PathBuf> {
     vec![app.data_dir.join("plugins"), app.exe_dir.join("plugins")]
 }
 
-/// Plugin-Ordner eines Manifests.
-pub fn plugin_dir(app: &App, id: &str) -> PathBuf {
+/// Beschreibbarer Plugin-Ordner im Datenordner (Ziel fuer Installieren,
+/// Einstellungen, Daten und Entfernen).
+fn data_plugin_dir(app: &App, id: &str) -> PathBuf {
     app.data_dir.join("plugins").join(id)
+}
+
+/// Plugin-Ordner eines Manifests: Datenordner, sonst EXE-Ordner als Fallback
+/// (damit auch mitgelieferte EXE-Ordner-Plugins startbar sind).
+pub fn plugin_dir(app: &App, id: &str) -> PathBuf {
+    let data = data_plugin_dir(app, id);
+    if data.is_dir() {
+        return data;
+    }
+    let exe = app.exe_dir.join("plugins").join(id);
+    if exe.is_dir() { exe } else { data }
 }
 
 /// Manifest aus einem Plugin-Ordner lesen.
@@ -472,7 +484,7 @@ pub fn install_bundle(app: &App, bundle: &Bundle, manifest: Manifest) -> Result<
         }
     }
 
-    let dir = plugin_dir(app, &manifest.id);
+    let dir = data_plugin_dir(app, &manifest.id);
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("Plugin-Ordner konnte nicht erstellt werden: {error}"))?;
     for (name, content) in &bundle.files {
@@ -502,7 +514,11 @@ pub fn bundle_of(app: &App, id: &str) -> Result<Bundle, String> {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if name == "plugin.json" || name == SETTINGS_FILE || !path.is_file() {
+        if name == "plugin.json"
+            || name == SETTINGS_FILE
+            || name == DATA_FILE
+            || !path.is_file()
+        {
             continue;
         }
         let Ok(content) = std::fs::read_to_string(&path) else {
@@ -525,18 +541,34 @@ pub fn bundle_of(app: &App, id: &str) -> Result<Bundle, String> {
 }
 
 /// Plugin entfernen (Ordner im Datenordner). Eingebaut -> beim Start neu.
-pub fn uninstall(app: &App, id: &str) -> Result<(), String> {
+/// Ein laufendes Plugin wird zuerst gestoppt; laesst es sich nicht beenden,
+/// bleibt der Ordner erhalten und es wird ein Fehler gemeldet.
+pub fn uninstall(app: &Arc<App>, id: &str) -> Result<(), String> {
     if !safe_component(id) {
         return Err("Ungueltige Plugin-ID".to_string());
     }
-    let dir = plugin_dir(app, id);
+    let dir = data_plugin_dir(app, id);
     if !dir.is_dir() {
         return Err(format!("Plugin '{id}' ist nicht installiert"));
+    }
+    let running = {
+        let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+        state.runs.contains_key(id)
+    };
+    if running {
+        let detail = stop(app, id)?;
+        if detail != "beendet" {
+            return Err(format!(
+                "Plugin '{id}' laeuft noch ({detail}) und wurde nicht entfernt"
+            ));
+        }
     }
     std::fs::remove_dir_all(&dir).map_err(|error| format!("Plugin-Ordner blieb bestehen: {error}"))?;
     let mut state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
     state.output.remove(id);
     state.status.remove(id);
+    state.events.remove(id);
+    state.runs.remove(id);
     Ok(())
 }
 
@@ -944,7 +976,7 @@ pub fn installed_manifest(app: &App, id: &str) -> Option<Manifest> {
 
 /// Pfad der gespeicherten Einstellungen eines Plugins.
 pub fn settings_file(app: &App, id: &str) -> PathBuf {
-    plugin_dir(app, id).join(SETTINGS_FILE)
+    data_plugin_dir(app, id).join(SETTINGS_FILE)
 }
 
 /// Werte eines Plugins (fehlende/kaputte Datei = Standardwerte).
@@ -994,6 +1026,7 @@ pub fn save_values(
     let text = serde_json::to_string_pretty(&Value::Object(values.clone())).map_err(|error| {
         SettingsProblem::Invalid(format!("Einstellungen konnten nicht geschrieben werden: {error}"))
     })?;
+    let _ = std::fs::create_dir_all(data_plugin_dir(app, id));
     std::fs::write(settings_file(app, id), text).map_err(|error| {
         SettingsProblem::Invalid(format!("Einstellungen konnten nicht geschrieben werden: {error}"))
     })?;
@@ -1002,7 +1035,7 @@ pub fn save_values(
 
 /// Pfad der gespeicherten Daten eines Plugins (Phase M1).
 pub fn data_file(app: &App, id: &str) -> PathBuf {
-    plugin_dir(app, id).join(DATA_FILE)
+    data_plugin_dir(app, id).join(DATA_FILE)
 }
 
 /// Liest die freien Daten eines Plugins (fehlende/kaputte Datei = leeres Objekt).
@@ -1034,6 +1067,7 @@ pub fn save_data(
             DATA_MAX_BYTES
         ));
     }
+    let _ = std::fs::create_dir_all(data_plugin_dir(app, id));
     std::fs::write(data_file(app, id), text).map_err(|error| {
         format!("Daten konnten nicht geschrieben werden: {error}")
     })?;
@@ -1184,13 +1218,51 @@ fn parse_catalog(text: &str) -> Vec<CatalogEntry> {
 /// Laedt eine Datei ueber `curl.exe` (Windows-Bordmittel) als Text.
 /// Gibt (Inhalt, SHA-256-Hex) zurück. Downloads sind lesend und laufen auch
 /// im Simulationsmodus.
+fn validate_download_url(url: &str) -> Result<(), String> {
+    if url.trim().is_empty() {
+        return Err("Download-URL fehlt".to_string());
+    }
+    if !url.starts_with("https://") {
+        return Err("Downloads sind nur ueber HTTPS erlaubt".to_string());
+    }
+    Ok(())
+}
+
 fn download(_app: &App, url: &str) -> Option<(String, String)> {
-    if url.trim().is_empty() || !url.starts_with("http://") && !url.starts_with("https://") {
+    if validate_download_url(url).is_err() {
         return None;
     }
-    let target = std::env::temp_dir().join(format!("pc-plugin-{}.tmp", sanitize_file_name(url)));
+    // Eindeutiger Temp-Name (PID + Zeitstempel + Zaehler), damit parallele
+    // Downloads sich nicht ueberschreiben und der Name nicht vorhersagbar ist.
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or_default();
+    let serial = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let target = std::env::temp_dir().join(format!(
+        "pc-plugin-{}-{}-{}-{}.tmp",
+        std::process::id(),
+        nanos,
+        serial,
+        sanitize_file_name(url)
+    ));
     let (code, _out) =
-        crate::commands::run(&["curl", "-fsSL", "--max-time", "20", "-o", &target.to_string_lossy(), url], false, false);
+        crate::commands::run(
+            &[
+                "curl",
+                "-fsSL",
+                "--proto",
+                "=https",
+                "--max-time",
+                "20",
+                "-o",
+                &target.to_string_lossy(),
+                url,
+            ],
+            false,
+            false,
+        );
     if code != 0 {
         let _ = std::fs::remove_file(&target);
         return None;
@@ -1228,15 +1300,18 @@ pub fn install_from_url(
     version: &str,
     expected_sha256: Option<&str>,
 ) -> Result<Manifest, String> {
+    validate_download_url(url).map_err(|error| format!("Paket konnte nicht geladen werden: {error}"))?;
+    // SHA-256 ist Pflicht: ohne erwarteten Hash wird kein Paket installiert.
+    let expected = expected_sha256
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "Paket ohne SHA-256-Pruefsumme wird abgelehnt".to_string())?;
     let (text, hash) = download(app, url)
         .ok_or_else(|| format!("Paket konnte nicht geladen werden: {url}"))?;
-    // SHA-256 Integritätsprüfung, wenn im Katalog angegeben.
-    if let Some(expected) = expected_sha256 {
-        if !hash.eq_ignore_ascii_case(expected) {
-            return Err(format!(
-                "Paket-Hash stimmt nicht ueberein (erwartet {expected}, erhalten {hash})"
-            ));
-        }
+    if !hash.eq_ignore_ascii_case(expected) {
+        return Err(format!(
+            "Paket-Hash stimmt nicht ueberein (erwartet {expected}, erhalten {hash})"
+        ));
     }
     let bundle: Bundle =
         serde_json::from_str(&text).map_err(|error| format!("Paket ist kein gueltiges Plugin: {error}"))?;
@@ -1280,8 +1355,8 @@ pub fn plugin_update(app: &Arc<App>, id: &str) -> Result<Manifest, String> {
             installed.version, entry.version
         ));
     }
-    let dir = plugin_dir(app, id);
-    let bak = plugin_dir(app, id).with_extension("bak");
+    let dir = data_plugin_dir(app, id);
+    let bak = data_plugin_dir(app, id).with_extension("bak");
     // Altes Backup entfernen, falls vorhanden.
     let _ = std::fs::remove_dir_all(&bak);
     // Alten Ordner sichern.
@@ -1389,13 +1464,6 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
     let source = std::fs::read_to_string(&entry)
         .map_err(|_| format!("Datei '{}' fehlt", manifest.entry))?;
 
-    {
-        let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
-        if state.runs.contains_key(&manifest.id) {
-            return Err(format!("Plugin '{}' laeuft bereits", manifest.id));
-        }
-    }
-
     let (tx, rx) = mpsc::channel::<Command>();
     let done = Arc::new(AtomicBool::new(false));
     let host = Arc::new(HostCtx {
@@ -1403,23 +1471,14 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
         plugin_id: manifest.id.clone(),
         permissions: manifest.permissions.iter().cloned().collect(),
     });
-
-    let thread_app = Arc::clone(app);
-    let thread_id = manifest.id.clone();
-    let thread_manifest = manifest.clone();
-    let thread_done = Arc::clone(&done);
-    let thread_host = Arc::clone(&host);
-    std::thread::Builder::new()
-        .name(format!("plugin-{id}"))
-        .spawn(move || {
-            run_plugin(thread_app, thread_id, thread_manifest, source, thread_host, rx);
-            thread_done.store(true, Ordering::SeqCst);
-        })
-        .map_err(|error| format!("Plugin-Thread konnte nicht gestartet werden: {error}"))?;
-
     let started_at = now_epoch();
+    // Reservierung unter derselben Sperre wie die Pruefung: zwei parallele
+    // Start-Requests koennen so keinen zweiten Thread erzeugen.
     {
         let mut state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+        if state.runs.contains_key(&manifest.id) {
+            return Err(format!("Plugin '{}' laeuft bereits", manifest.id));
+        }
         state.output.insert(manifest.id.clone(), VecDeque::new());
         state.runs.insert(
             manifest.id.clone(),
@@ -1428,12 +1487,31 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
                 started_at,
                 game: game.clone(),
                 auto,
-                done,
+                done: Arc::clone(&done),
                 idle_timeout_s: manifest.idle_timeout_s,
                 last_seen: Arc::new(Mutex::new(Instant::now())),
                 host: Arc::clone(&host),
             },
         );
+    }
+
+    let thread_app = Arc::clone(app);
+    let thread_id = manifest.id.clone();
+    let thread_manifest = manifest.clone();
+    let thread_done = Arc::clone(&done);
+    let thread_host = Arc::clone(&host);
+    let spawned = std::thread::Builder::new()
+        .name(format!("plugin-{id}"))
+        .spawn(move || {
+            // Auch bei Panik `done` setzen, damit der Lauf nicht ewig als aktiv gilt.
+            let _guard = DoneOnDrop(thread_done);
+            run_plugin(thread_app, thread_id, thread_manifest, source, thread_host, rx);
+        });
+    if let Err(error) = spawned {
+        let mut state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+        state.runs.remove(&manifest.id);
+        state.output.remove(&manifest.id);
+        return Err(format!("Plugin-Thread konnte nicht gestartet werden: {error}"));
     }
     let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
     log_event(app, &mut guard, "plugin", &format!("{} gestartet", manifest.name), true);
@@ -1447,26 +1525,41 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
     }))
 }
 
+/// Setzt `done` beim Verlassen des Threads (auch bei Panik).
+struct DoneOnDrop(Arc<AtomicBool>);
+
+impl Drop for DoneOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Stoppt ein Plugin (wartet bis zu drei Sekunden auf das Ende).
 pub fn stop(app: &Arc<App>, id: &str) -> Result<String, String> {
-    let run = {
-        let mut state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
-        state.runs.remove(id)
-    }
-    .ok_or_else(|| format!("Plugin '{id}' laeuft nicht"))?;
+    let (tx, done) = {
+        let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+        let run = state
+            .runs
+            .get(id)
+            .ok_or_else(|| format!("Plugin '{id}' laeuft nicht"))?;
+        (run.tx.clone(), Arc::clone(&run.done))
+    };
 
-    let _ = run.tx.send(Command::Stop);
+    let _ = tx.send(Command::Stop);
     for _ in 0..30 {
-        if run.done.load(Ordering::SeqCst) {
+        if done.load(Ordering::SeqCst) {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let detail = if run.done.load(Ordering::SeqCst) {
-        "beendet".to_string()
-    } else {
-        "beendet sich nicht".to_string()
-    };
+    let finished = done.load(Ordering::SeqCst);
+    // Einen haengenden Lauf NICHT aus `runs` entfernen: er bleibt sichtbar
+    // und ein zweiter Start ist gesperrt, bis der Thread wirklich endet.
+    if finished {
+        let mut state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+        state.runs.remove(id);
+    }
+    let detail = if finished { "beendet" } else { "beendet sich nicht" }.to_string();
     let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
     log_event(app, &mut guard, "plugin", &format!("{id} {detail}"), true);
     Ok(detail)
@@ -1645,6 +1738,17 @@ fn call_global(context: &mut JsContext, name: &str) -> Result<(), String> {
 }
 
 /// Thread-Hauptschleife eines Plugins.
+/// Maximale Schleifen-Iterationen je JS-Aufruf (Schutz vor Endlosschleifen).
+pub const MAX_LOOP_ITERATIONS: u64 = 1_000_000;
+
+fn new_context() -> JsContext {
+    let mut context = JsContext::default();
+    let mut limits = context.runtime_limits();
+    limits.set_loop_iteration_limit(MAX_LOOP_ITERATIONS);
+    context.set_runtime_limits(limits);
+    context
+}
+
 fn run_plugin(
     app: Arc<App>,
     id: String,
@@ -1653,7 +1757,7 @@ fn run_plugin(
     host: Arc<HostCtx>,
     rx: Receiver<Command>,
 ) {
-    let mut context = JsContext::default();
+    let mut context = new_context();
     register_host(&mut context, Arc::as_ptr(&host) as usize);
 
     let failed = |app: &Arc<App>, id: &str, message: String| {
@@ -1719,9 +1823,12 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
         "games" | "scanGames" => Some("games"),
         "steam" => Some("steam"),
         "settings" => Some("settings"),
-        "data" => Some("data"),
+        "data" | "dataSet" => Some("data"),
         "emit" => Some("emit"),
         "clearLog" => Some("log"),
+        // `setStatus` ist bewusst ohne Freigabe: es setzt nur den kurzen
+        // Anzeigetext in der Plugin-Kachel (kein Zugriff, keine Aktion), und
+        // eingebaute Plugins wie system-monitor nutzen es ohne `status`-Recht.
         "killProcesses" | "boost" | "cleanMemory" | "isAdmin" => Some("process"),
         "steamPauseDownload" | "steamResumeDownload" | "steamSetPriority" | "steamSetBandwidthLimit" | "steamLaunchGame" | "steamLaunchWithMillennium" => Some("steam_control"),
         _ => None,
@@ -2087,30 +2194,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Kleiner HTTP-Server, der genau eine Datei ausliefert.
-    fn serve_once(body: String) -> (u16, std::thread::JoinHandle<()>) {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let handle = std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let mut stream = stream;
-                let mut buffer = [0u8; 2048];
-                let _ = stream.read(&mut buffer);
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                let _ = stream.write_all(response.as_bytes());
-            }
-        });
-        (port, handle)
-    }
-
     #[test]
-    fn paket_vom_server_wird_installiert() {
+    fn paket_download_nur_https_mit_pflicht_hash() {
         let (app, dir) = test_app("install-http");
+        // HTTP (auch localhost) wird abgelehnt, bevor irgendein Download startet.
+        let error = install_from_url(&app, "demo", "http://127.0.0.1:9/demo.json", "1", Some("00"))
+            .unwrap_err();
+        assert!(error.contains("nur ueber HTTPS"), "unerwartet: {error}");
+        assert!(!is_installed(&app, "demo"));
+
+        // HTTPS ohne SHA-256 wird abgelehnt (Pflicht-Hash).
+        let error = install_from_url(&app, "demo", "https://example.invalid/demo.json", "1", None)
+            .unwrap_err();
+        assert!(error.contains("SHA-256"), "unerwartet: {error}");
+        let error = install_from_url(&app, "demo", "https://example.invalid/demo.json", "1", Some("  "))
+            .unwrap_err();
+        assert!(error.contains("SHA-256"), "unerwartet: {error}");
+        assert!(validate_download_url("https://example.invalid/x.json").is_ok());
+        assert!(validate_download_url("file:///C:/x.json").is_err());
+        assert!(validate_download_url("").is_err());
+
+        // Paketinstallation selbst (ohne Netz) ueber install_bundle.
         let bundle = Bundle {
             id: "demo".to_string(),
             name: "Demo".to_string(),
@@ -2120,20 +2224,18 @@ mod tests {
             )]),
             ..Default::default()
         };
-        let (port, server) = serve_once(serde_json::to_string(&bundle).unwrap());
-        let url = format!("http://127.0.0.1:{port}/demo.json");
-        let manifest = install_from_url(&app, "demo", &url, "1", None).unwrap();
+        let manifest = install_bundle(&app, &bundle, bundle.manifest()).unwrap();
         assert_eq!(manifest.id, "demo");
         assert!(is_installed(&app, "demo"));
         let code = std::fs::read_to_string(plugin_dir(&app, "demo").join(DEFAULT_ENTRY)).unwrap();
         assert!(code.contains("activate"));
 
-        // Falsche ID im Paket wird abgelehnt.
-        let error = install_from_url(&app, "fremd", &url, "1", None).unwrap_err();
-        assert!(error.contains("gehoert zu 'demo'"));
-
-        // Der Server laeuft bis zum Ende des Testprogramms weiter.
-        drop(server);
+        // Unsichere Dateinamen im Paket werden abgelehnt.
+        let mut unsafe_bundle = bundle.clone();
+        unsafe_bundle.id = "boese".to_string();
+        unsafe_bundle.files.insert("../evil.js".to_string(), "x".to_string());
+        let error = install_bundle(&app, &unsafe_bundle, unsafe_bundle.manifest()).unwrap_err();
+        assert!(error.contains("Unsicherer Dateiname"), "unerwartet: {error}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2509,6 +2611,12 @@ mod tests {
         let bundle = bundle_of(&app, "demo").unwrap();
         assert!(!bundle.files.contains_key(SETTINGS_FILE));
         assert!(bundle.files.contains_key(DEFAULT_ENTRY));
+        // Laufzeitdaten (`data.json`) gehoeren ebenfalls nicht ins Paket.
+        let mut data = Map::new();
+        data.insert("geheim".to_string(), json!("wert"));
+        save_data(&app, "demo", &data).unwrap();
+        let bundle = bundle_of(&app, "demo").unwrap();
+        assert!(!bundle.files.contains_key(DATA_FILE));
         // Deinstallieren loescht auch die Einstellungen.
         uninstall(&app, "demo").unwrap();
         assert!(!settings_file(&app, "demo").exists());
@@ -2676,6 +2784,90 @@ mod tests {
         assert!(error.contains("Kein Update")
             || error.contains("nicht im Katalog")
             || error.contains("konnte nicht geladen werden"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn data_set_braucht_freigabe_data() {
+        let (app, dir) = test_app("data-perm");
+        write_plugin(&app, "x", Vec::new());
+        let denied = HostCtx {
+            app: Arc::clone(&app),
+            plugin_id: "x".to_string(),
+            permissions: HashSet::new(),
+        };
+        let error = host_call(&denied, "dataSet", &json!([{"a": 1}])).unwrap_err();
+        assert!(error.contains("Berechtigung 'data' fehlt"), "unerwartet: {error}");
+        let error = host_call(&denied, "data", &json!([])).unwrap_err();
+        assert!(error.contains("Berechtigung 'data' fehlt"), "unerwartet: {error}");
+        // setStatus bleibt bewusst ohne Freigabe (nur Anzeigetext).
+        host_call(&denied, "setStatus", &json!(["ok"])).unwrap();
+
+        let allowed = HostCtx {
+            app: Arc::clone(&app),
+            plugin_id: "x".to_string(),
+            permissions: HashSet::from(["data".to_string()]),
+        };
+        host_call(&allowed, "dataSet", &json!([{"a": 1}])).unwrap();
+        let value = host_call(&allowed, "data", &json!([])).unwrap();
+        assert_eq!(value["a"], json!(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn boa_loop_limit_bricht_endlosschleife_ab() {
+        let mut context = new_context();
+        let started = Instant::now();
+        let result = context.eval(Source::from_bytes(b"while (true) {}"));
+        assert!(result.is_err(), "Endlosschleife muss abgebrochen werden");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn uninstall_stoppt_laufendes_plugin_und_raeumt_auf() {
+        let (app, dir) = test_app("uninstall-running");
+        let manifest = Manifest {
+            id: "demo".to_string(),
+            name: "Demo".to_string(),
+            entry: DEFAULT_ENTRY.to_string(),
+            interval_ms: 50,
+            permissions: vec!["log".to_string(), "emit".to_string()],
+            ..Default::default()
+        };
+        let bundle = Bundle {
+            id: "demo".to_string(),
+            name: "Demo".to_string(),
+            entry: DEFAULT_ENTRY.to_string(),
+            files: HashMap::from([(
+                DEFAULT_ENTRY.to_string(),
+                "function tick() { pc.emit('ping', {}); }".to_string(),
+            )]),
+            ..Default::default()
+        };
+        install_bundle(&app, &bundle, manifest).unwrap();
+        start(&app, "demo", None, false).unwrap();
+        // Zweiter Start waehrend der Lauf aktiv ist, wird abgelehnt.
+        let error = start(&app, "demo", None, false).unwrap_err();
+        assert!(error.contains("laeuft bereits"));
+        // Ein kurzes Ereignis erzeugen und warten.
+        for _ in 0..40 {
+            let has_event = {
+                let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+                state.events.get("demo").is_some_and(|events| !events.is_empty())
+            };
+            if has_event {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        uninstall(&app, "demo").unwrap();
+        assert!(!plugin_dir(&app, "demo").exists());
+        let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!state.runs.contains_key("demo"));
+        assert!(!state.output.contains_key("demo"));
+        assert!(!state.events.contains_key("demo"));
+        assert!(!state.status.contains_key("demo"));
+        drop(state);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -89,6 +89,9 @@ fn last_stop_fields() -> (String, bool) {
 const PORT: u16 = 8001;
 const MAIN_PORT: u16 = 8000;
 const MAX_BODY: usize = 64 * 1024;
+/// Obergrenzen fuer Kopfzeilen (Schutz gegen langsame/riesige Header).
+const MAX_HEADER_LINES: usize = 64;
+const MAX_HEADER_BYTES: usize = 16 * 1024;
 const CSRF_HEADER: &str = "x-pc-steuerung";
 
 #[derive(Deserialize, Clone, Default)]
@@ -495,6 +498,8 @@ fn handle_client(mut stream: TcpStream) {
 
     let mut headers = HashMap::new();
     let mut line = String::new();
+    let mut header_lines = 0usize;
+    let mut header_bytes = 0usize;
     loop {
         line.clear();
         if reader.read_line(&mut line).is_err()
@@ -503,6 +508,12 @@ fn handle_client(mut stream: TcpStream) {
             || line.is_empty()
         {
             break;
+        }
+        header_lines += 1;
+        header_bytes = header_bytes.saturating_add(line.len());
+        if header_lines > MAX_HEADER_LINES || header_bytes > MAX_HEADER_BYTES {
+            // Zu viele/zu grosse Kopfzeilen: Verbindung ohne Antwort schliessen.
+            return;
         }
         if let Some((key, value)) = line.trim_end_matches(['\r', '\n']).split_once(':') {
             headers.insert(key.trim().to_lowercase(), value.trim().to_string());
@@ -605,7 +616,10 @@ fn route(
                         ),
                     )
                 }
-                Err(error) => ("500 Internal Server Error", format!(r#"{{"detail":"{error}"}}"#)),
+                Err(error) => (
+                    "500 Internal Server Error",
+                    serde_json::json!({ "detail": error }).to_string(),
+                ),
             }
         }
         ("POST", "/mini/stop-main") => {
@@ -623,7 +637,10 @@ fn route(
                     ));
                     ("200 OK", format!(r#"{{"ok":true,"stopped":{stopped}}}"#))
                 }
-                Err(error) => ("500 Internal Server Error", format!(r#"{{"detail":"{error}"}}"#)),
+                Err(error) => (
+                    "500 Internal Server Error",
+                    serde_json::json!({ "detail": error }).to_string(),
+                ),
             }
         }
         ("POST", "/wake") => {
@@ -640,9 +657,15 @@ fn route(
             match send_magic_packet(mac, port) {
                 Ok(()) => {
                     log(&format!("wake: {mac} port={port}"));
-                    ("200 OK", format!(r#"{{"ok":true,"mac":"{mac}","port":{port}}}"#))
+                    (
+                        "200 OK",
+                        serde_json::json!({ "ok": true, "mac": mac, "port": port }).to_string(),
+                    )
                 }
-                Err(error) => ("400 Bad Request", format!(r#"{{"detail":"{error}"}}"#)),
+                Err(error) => (
+                    "400 Bad Request",
+                    serde_json::json!({ "detail": error }).to_string(),
+                ),
             }
         }
         _ => ("404 Not Found", r#"{"detail":"not found"}"#.to_string()),

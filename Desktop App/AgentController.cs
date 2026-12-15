@@ -98,7 +98,24 @@ internal sealed class AgentController
             host = $"[{host}]";
         }
 
-        return new Uri($"http://{host}:{Port}/");
+        // Ungueltige/alten gespeicherten Bind-Adressen duerfen die App nicht
+        // beim Start abstuerzen lassen: Fallback auf localhost.
+        var fallback = new Uri($"http://127.0.0.1:{Port}/");
+        if (!Uri.TryCreate($"http://{host}:{Port}/", UriKind.Absolute, out Uri? candidate))
+        {
+            return fallback;
+        }
+        // Nur eine reine http-Basis ohne Pfad/Query/Benutzerinfo akzeptieren.
+        if (candidate.Scheme != Uri.UriSchemeHttp
+            || candidate.Port != Port
+            || candidate.AbsolutePath != "/"
+            || candidate.UserInfo.Length > 0
+            || candidate.Query.Length > 0
+            || candidate.Fragment.Length > 0)
+        {
+            return fallback;
+        }
+        return candidate;
     }
 
     /// <summary>`GET /status`; null = keine (brauchbare) Antwort.</summary>
@@ -450,7 +467,8 @@ internal sealed class AgentController
     {
         if (expectedPath is null)
         {
-            return true;
+            // Ohne bekannten eigenen EXE-Pfad keine fremden Prozesse beenden.
+            return false;
         }
 
         try

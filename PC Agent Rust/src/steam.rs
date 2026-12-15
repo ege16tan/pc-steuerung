@@ -407,7 +407,8 @@ pub fn steam_resume_download(_app: &App, app_id: &str) -> Result<Value, String> 
 
 /// Setzt Download-Prioritaet (high/normal/low).
 pub fn steam_set_priority(_app: &App, app_id: &str, priority: &str) -> Result<Value, String> {
-    steam_download_control(app_id, &format!("priority {}", priority))
+    let priority = validate_priority(priority)?;
+    steam_download_control(app_id, &format!("priority {priority}"))
 }
 
 /// Setzt globales Bandbreitenlimit in KB/s (0 = unbegrenzt).
@@ -427,30 +428,75 @@ pub fn steam_set_bandwidth_limit(_app: &App, limit_kbps: u32) -> Result<Value, S
     Ok(json!({ "ok": true, "limit_kbps": limit_kbps }))
 }
 
-/// Startet ein Spiel ueber Steam-Protokoll.
-pub fn steam_launch_game(_app: &App, app_id: &str, _args: &str) -> Result<Value, String> {
-    let uri = format!("steam://run/{}", app_id);
-    let (code, out) = run(&["cmd", "/c", "start", "", &uri], false, true);
+/// Steam-App-ID: nur Ziffern, 1 bis 10 Stellen (kein Shell-/Options-Inhalt).
+pub fn validate_app_id(app_id: &str) -> Result<&str, String> {
+    if (1..=10).contains(&app_id.len()) && app_id.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(app_id)
+    } else {
+        Err("Ungueltige Steam-App-ID (nur 1 bis 10 Ziffern)".to_string())
+    }
+}
+
+/// Download-Prioritaet: nur high, normal oder low.
+pub fn validate_priority(priority: &str) -> Result<&str, String> {
+    match priority {
+        "high" | "normal" | "low" => Ok(priority),
+        _ => Err("Ungueltige Prioritaet (high, normal oder low)".to_string()),
+    }
+}
+
+/// Baut die Argumentliste fuer `steam.exe -applaunch <id> [args...]`.
+/// Ohne Shell: jeder Eintrag geht als eigenes Argument an den Prozess.
+fn launch_argv<'a>(exe: &'a str, app_id: &'a str, args: &'a str) -> Result<Vec<&'a str>, String> {
+    let app_id = validate_app_id(app_id)?;
+    if args.len() > 512 || args.chars().any(|c| c.is_control()) {
+        return Err("Ungueltige Start-Argumente".to_string());
+    }
+    let mut argv = vec![exe, "-applaunch", app_id];
+    argv.extend(args.split_whitespace());
+    Ok(argv)
+}
+
+fn launch_game(app_id: &str, args: &str) -> Result<Value, String> {
+    // Erst validieren, bevor Steam gesucht wird (klare Fehlermeldung).
+    let app_id = validate_app_id(app_id)?;
+    let Some(steam) = steam_path() else {
+        return Err("Steam nicht gefunden".to_string());
+    };
+    let steam_exe = steam.join("steam.exe");
+    if !steam_exe.exists() {
+        return Err("steam.exe nicht gefunden".to_string());
+    }
+    let Some(exe) = steam_exe.to_str() else {
+        return Err("Steam-Pfad ist kein gueltiger Text".to_string());
+    };
+    let argv = launch_argv(exe, app_id, args)?;
+    let (code, out) = run(&argv, false, true);
     if code != 0 {
         return Err(format!("Spiel-Start fehlgeschlagen: {out}"));
     }
     Ok(json!({ "ok": true, "app_id": app_id }))
 }
 
-/// Startet ein Spiel mit Millennium (falls installiert).
+/// Startet ein Spiel direkt ueber `steam.exe -applaunch` (ohne cmd.exe).
+/// `args` werden als einzelne Argumente angehaengt, nie durch eine Shell geleitet.
+pub fn steam_launch_game(_app: &App, app_id: &str, args: &str) -> Result<Value, String> {
+    launch_game(app_id, args)
+}
+
+/// Startet ein Spiel wie [`steam_launch_game`]. Millennium wird hier nur als
+/// Profilname zurueckgemeldet; es gibt keine eigene Millennium-Anbindung.
 pub fn steam_launch_with_millennium(_app: &App, app_id: &str, profile: &str) -> Result<Value, String> {
-    // Millennium startet Spiele ueber seinen eigenen Launcher
-    // Hier vereinfacht: normales steam://run + Info
-    let uri = format!("steam://run/{}", app_id);
-    let (code, out) = run(&["cmd", "/c", "start", "", &uri], false, true);
-    if code != 0 {
-        return Err(format!("Spiel-Start fehlgeschlagen: {out}"));
+    let mut result = launch_game(app_id, "")?;
+    if let Some(object) = result.as_object_mut() {
+        object.insert("millennium_profile".to_string(), json!(profile));
     }
-    Ok(json!({ "ok": true, "app_id": app_id, "millennium_profile": profile }))
+    Ok(result)
 }
 
 /// Interne Hilfsfunktion fuer Steam-Download-Steuerung ueber steam.exe CLI.
 fn steam_download_control(app_id: &str, action: &str) -> Result<Value, String> {
+    let app_id = validate_app_id(app_id)?;
     let Some(steam) = steam_path() else {
         return Err("Steam nicht gefunden".to_string());
     };
@@ -601,5 +647,48 @@ mod tests {
 
         std::fs::remove_dir_all(&basis).unwrap();
     }
-}
 
+    #[test]
+    fn app_id_nur_ziffern_1_bis_10() {
+        assert_eq!(validate_app_id("730"), Ok("730"));
+        assert_eq!(validate_app_id("1234567890"), Ok("1234567890"));
+        for bad in [
+            "", "0x10", "73a", "730&calc", "730 1", "730;calc", "x&calc", "12345678901",
+            " 730", "730\n", "-730",
+        ] {
+            assert!(validate_app_id(bad).is_err(), "app_id {bad:?} muss abgelehnt werden");
+        }
+    }
+
+    #[test]
+    fn priority_nur_high_normal_low() {
+        for good in ["high", "normal", "low"] {
+            assert_eq!(validate_priority(good), Ok(good));
+        }
+        for bad in ["", "HIGH", "high&calc", "priority high", "urgent", "low\n"] {
+            assert!(validate_priority(bad).is_err(), "priority {bad:?} muss abgelehnt werden");
+        }
+    }
+
+    #[test]
+    fn start_ohne_shell_und_mit_validierter_id() {
+        let argv = launch_argv(r"C:\Program Files (x86)\Steam\steam.exe", "730", " -novid  +foo bar").unwrap();
+        assert_eq!(
+            argv,
+            vec![
+                r"C:\Program Files (x86)\Steam\steam.exe",
+                "-applaunch",
+                "730",
+                "-novid",
+                "+foo",
+                "bar"
+            ]
+        );
+        // Kein cmd.exe / Shell-Interpreter in der Argumentliste.
+        assert!(!argv.iter().any(|part| part.eq_ignore_ascii_case("cmd") || *part == "/c"));
+        // Boesartige IDs oder Steuerzeichen in Argumenten werden abgelehnt.
+        assert!(launch_argv("steam.exe", "730&calc", "").is_err());
+        assert!(launch_argv("steam.exe", "730", "a\nb").is_err());
+        assert!(launch_argv("steam.exe", "730", &"x ".repeat(300)).is_err());
+    }
+}

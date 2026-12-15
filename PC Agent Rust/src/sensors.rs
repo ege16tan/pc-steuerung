@@ -384,7 +384,7 @@ fn network_now(state: &Mutex<SensorsState>) -> Network {
         return Network::unavailable("keine aktiven Schnittstellen");
     };
     let now = Instant::now();
-    let mut guard = state.lock().expect("Sensor-Sperre");
+    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, prev_rx, prev_tx)) = guard.network {
         let elapsed = now.saturating_duration_since(at);
         if elapsed < NET_MIN_GAP {
@@ -514,7 +514,7 @@ fn wide_string(text: &str) -> Vec<u16> {
 #[cfg(windows)]
 fn gpu_cached(state: &Mutex<SensorsState>) -> Gpu {
     {
-        let guard = state.lock().expect("Sensor-Sperre");
+        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((gpu, at)) = guard.gpu.as_ref() {
             if at.elapsed() < GPU_TTL {
                 return gpu.clone();
@@ -866,4 +866,3 @@ mod tests {
         assert_eq!(std::mem::offset_of!(win::MibIfTable2, table), 8);
     }
 }
-

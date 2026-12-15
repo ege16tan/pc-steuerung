@@ -15,7 +15,7 @@
 //! Neuere Plugins laufen als JavaScript direkt im Agenten (`jsplugins.rs`);
 //! dieses Modul ist fuer alte EXE-Plugins weiter da.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -71,6 +71,8 @@ pub struct PluginRun {
 pub struct PluginState {
     runs: HashMap<String, PluginRun>,
     output: HashMap<String, VecDeque<String>>,
+    /// IDs, deren Prozess gerade gestartet wird (atomare Reservierung).
+    starting: HashSet<String>,
 }
 
 fn now_epoch() -> f64 {
@@ -220,12 +222,25 @@ pub fn start(
         .ok_or_else(|| format!("Plugin '{id}' ist unbekannt"))?;
     let bin = resolve_bin(app, &manifest)
         .ok_or_else(|| format!("Plugin-Datei '{}' wurde nicht gefunden", manifest.bin))?;
+    // Reservierung unter derselben Sperre wie die Pruefung, damit parallele
+    // Start-Requests keinen doppelten Prozess erzeugen.
     {
-        let state = app.plugins.lock().unwrap_or_else(|e| e.into_inner());
-        if state.runs.contains_key(&manifest.id) {
+        let mut state = app.plugins.lock().unwrap_or_else(|e| e.into_inner());
+        if state.runs.contains_key(&manifest.id) || !state.starting.insert(manifest.id.clone()) {
             return Err(format!("Plugin '{}' laeuft bereits", manifest.id));
         }
     }
+    struct StartingGuard<'a> {
+        app: &'a Arc<App>,
+        id: String,
+    }
+    impl Drop for StartingGuard<'_> {
+        fn drop(&mut self) {
+            let mut state = self.app.plugins.lock().unwrap_or_else(|e| e.into_inner());
+            state.starting.remove(&self.id);
+        }
+    }
+    let _starting = StartingGuard { app, id: manifest.id.clone() };
 
     let mut command = Command::new(&bin);
     command.args(&manifest.args);
@@ -257,6 +272,7 @@ pub fn start(
 
     {
         let mut state = app.plugins.lock().unwrap_or_else(|e| e.into_inner());
+        state.starting.remove(&manifest.id);
         state.output.insert(manifest.id.clone(), VecDeque::new());
         state.runs.insert(
             manifest.id.clone(),
@@ -434,5 +450,4 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-
 
