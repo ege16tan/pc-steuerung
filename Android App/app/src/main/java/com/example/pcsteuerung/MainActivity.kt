@@ -165,16 +165,16 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            val targetScheme = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            } else {
-                if (darkTheme) darkColorScheme() else lightColorScheme()
-            }
+            val targetScheme = themeColorScheme(context, settings.paletteMode, darkTheme)
             // Sanfter Theme-Wechsel: die Farben des Schemas werden einzeln animiert
             // (echter Crossfade) statt den Inhalt abzublenden oder hart umzuschalten.
             val colorScheme = animatedColorScheme(targetScheme)
 
-            MaterialTheme(colorScheme = colorScheme) {
+            MaterialTheme(
+                colorScheme = colorScheme,
+                typography = themeTypography(settings.paletteMode),
+                shapes = themeShapes(settings.paletteMode),
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -5292,7 +5292,7 @@ private fun SettingsTab(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         SettingsDetailCard {
-                            Text("Farbschema", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Hell / Dunkel", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 "Wähle, ob PC Steuerung dem System folgt oder immer hell bzw. dunkel bleibt.",
                                 fontSize = 13.sp,
@@ -5304,6 +5304,28 @@ private fun SettingsTab(
                                         selected = settings.themeMode == mode,
                                         onClick = { onSettingsChange(settings.copy(themeMode = mode)) },
                                         label = { Text(themeModeLabel(mode)) },
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsDetailCard {
+                            Text(
+                                stringResource(R.string.settings_palette),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                stringResource(R.string.settings_palette_sub),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PaletteMode.entries.forEach { palette ->
+                                    FilterChip(
+                                        selected = settings.paletteMode == palette,
+                                        onClick = { onSettingsChange(settings.copy(paletteMode = palette)) },
+                                        label = { Text(paletteModeLabel(palette)) },
                                     )
                                 }
                             }
@@ -5765,6 +5787,12 @@ private fun SettingsOverview(
                     "appearance",
                     stringResource(R.string.settings_appearance),
                     themeModeLabel(settings.themeMode),
+                    appearanceSection,
+                ),
+                searchEntry(
+                    "palette",
+                    stringResource(R.string.settings_palette),
+                    paletteModeLabel(settings.paletteMode),
                     appearanceSection,
                 ),
                 searchEntry(
@@ -6237,6 +6265,12 @@ private fun themeModeLabel(mode: ThemeMode): String = when (mode) {
     ThemeMode.SYSTEM -> "System"
     ThemeMode.LIGHT -> "Hell"
     ThemeMode.DARK -> "Dunkel"
+}
+
+@Composable
+private fun paletteModeLabel(palette: PaletteMode): String = when (palette) {
+    PaletteMode.MATERIAL_YOU -> stringResource(R.string.settings_palette_material_you)
+    PaletteMode.ONE_UI -> stringResource(R.string.settings_palette_oneui)
 }
 
 @Composable
@@ -8936,5 +8970,3 @@ private fun HistoryEventCard(event: AgentEvent) {
         }
     }
 }
-
-

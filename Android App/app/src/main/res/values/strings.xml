@@ -49,6 +49,11 @@
     <!-- Darstellung: Akzentfarbe und Kachelanzahl -->
     <string name="settings_accent_color">Akzentfarbe</string>
     <string name="settings_accent_color_sub">Farbe für Schalter, Kacheln und aktive Elemente</string>
+    <!-- Darstellung: Design-Stil / Palette (Material You oder One UI) -->
+    <string name="settings_palette">Design-Stil</string>
+    <string name="settings_palette_sub">Farbschema der App: dynamische Systemfarben (Material You) oder ein ruhiges, festes One-UI-artiges Schema mit stärkeren Rundungen.</string>
+    <string name="settings_palette_material_you">Material You</string>
+    <string name="settings_palette_oneui">One UI</string>
     <string name="settings_accent_primary">Primär</string>
     <string name="settings_accent_secondary">Sekundär</string>
     <string name="settings_accent_tertiary">Tertiär</string>

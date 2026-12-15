@@ -111,6 +111,7 @@ class SettingsTest {
     /** Alle Felder bewusst vom Standard weg - so faellt jede Aenderung auf. */
     private val changedSettings = AppSettings(
         themeMode = ThemeMode.DARK,
+        paletteMode = PaletteMode.ONE_UI,
         refreshSeconds = 30,
         updateInstallMethod = UpdateInstallMethod.SHIZUKU,
         onlineCard = false,
@@ -123,6 +124,7 @@ class SettingsTest {
     fun `Reset Darstellung setzt nur Darstellung zurueck`() {
         val reset = resetSettingsArea(changedSettings, SettingsArea.APPEARANCE)
         assertEquals(ThemeMode.SYSTEM, reset.themeMode)
+        assertEquals(PaletteMode.MATERIAL_YOU, reset.paletteMode)
         assertEquals(5, reset.refreshSeconds)
         // Alles andere bleibt, wie es war.
         assertEquals(UpdateInstallMethod.SHIZUKU, reset.updateInstallMethod)
@@ -176,7 +178,7 @@ class SettingsTest {
         assertEquals(AppSettings(), settings)
         // Jeder Bereich nennt genau seine Felder.
         assertEquals(
-            listOf("theme_mode", "refresh_seconds", "accent_color", "tile_columns"),
+            listOf("theme_mode", "palette_mode", "refresh_seconds", "accent_color", "tile_columns"),
             settingsAreaFields(SettingsArea.APPEARANCE),
         )
         assertEquals(listOf("online_card", "mini_auto_start"), settingsAreaFields(SettingsArea.CONTROL))
@@ -224,6 +226,7 @@ class SettingsTest {
 
         val settings = json.getJSONObject("settings")
         assertEquals("dark", settings.getString("theme_mode"))
+        assertEquals("one_ui", settings.getString("palette_mode"))
         assertEquals(30, settings.getInt("refresh_seconds"))
         assertEquals("shizuku", settings.getString("update_install_method"))
         assertFalse(settings.getBoolean("online_card"))
@@ -315,8 +318,32 @@ class SettingsTest {
         // Nicht genannt = Standardwert, unbekannte Module bleiben erhalten.
         assertEquals(UpdateInstallMethod.SYSTEM, ok.settings.updateInstallMethod)
         assertTrue(ok.settings.miniAutoStart)
+        assertEquals(PaletteMode.MATERIAL_YOU, ok.settings.paletteMode)
         assertEquals(setOf("timer", "unbekannt"), ok.modules)
         assertFalse(ok.profilesIgnored)
+    }
+
+    @Test
+    fun `Import uebernimmt One UI als Palette unabhaengig von der Schreibweise`() {
+        val body = """
+            {
+              "format": "pc-steuerung-settings",
+              "version": 1,
+              "settings": { "palette_mode": "one_ui" }
+            }
+        """.trimIndent()
+        val ok = parseSettingsImport(body) as SettingsImportResult.Ok
+        assertEquals(PaletteMode.ONE_UI, ok.settings.paletteMode)
+        // Unbekannter Palettenname faellt auf den Standard zurueck.
+        val bad = """
+            {
+              "format": "pc-steuerung-settings",
+              "version": 1,
+              "settings": { "palette_mode": "neon" }
+            }
+        """.trimIndent()
+        val fallback = parseSettingsImport(bad) as SettingsImportResult.Ok
+        assertEquals(PaletteMode.MATERIAL_YOU, fallback.settings.paletteMode)
     }
 
     @Test
@@ -509,6 +536,5 @@ class SettingsTest {
         assertEquals(PluginSettingsSave.Rejected(null, ""), parsePluginSettingsSave("kaputt"))
     }
 }
-
 
 

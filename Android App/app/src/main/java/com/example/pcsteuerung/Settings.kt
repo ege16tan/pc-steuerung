@@ -85,7 +85,7 @@ enum class SettingsArea { APPEARANCE, CONTROL, HISTORY, PLUGINS, LIVE_CARD, UPDA
 
 /** Felder eines Bereichs (Schluessel wie im Export, `settingsToJson`). */
 fun settingsAreaFields(area: SettingsArea): List<String> = when (area) {
-    SettingsArea.APPEARANCE -> listOf("theme_mode", "refresh_seconds", "accent_color", "tile_columns")
+    SettingsArea.APPEARANCE -> listOf("theme_mode", "palette_mode", "refresh_seconds", "accent_color", "tile_columns")
     SettingsArea.CONTROL -> listOf("online_card", "mini_auto_start")
     SettingsArea.HISTORY -> listOf("history_lines")
     SettingsArea.PLUGINS -> listOf("plugin_auto_close")
@@ -103,6 +103,7 @@ fun resetSettingsArea(current: AppSettings, area: SettingsArea): AppSettings {
     return when (area) {
         SettingsArea.APPEARANCE -> current.copy(
             themeMode = defaults.themeMode,
+            paletteMode = defaults.paletteMode,
             refreshSeconds = defaults.refreshSeconds,
             accentColor = defaults.accentColor,
             tileColumns = defaults.tileColumns,
@@ -144,6 +145,7 @@ fun settingsToJson(settings: AppSettings): JSONObject {
     val mapType: Type = object : TypeToken<Map<String, Boolean>>() {}.type
     return JSONObject()
         .put("theme_mode", settings.themeMode.name.lowercase(Locale.ROOT))
+        .put("palette_mode", settings.paletteMode.name.lowercase(Locale.ROOT))
         .put("refresh_seconds", settings.refreshSeconds)
         .put("update_install_method", settings.updateInstallMethod.name.lowercase(Locale.ROOT))
         .put("online_card", settings.onlineCard)
@@ -277,6 +279,10 @@ fun parseSettingsImport(body: String): SettingsImportResult {
             .takeIf { it.isNotEmpty() }
             ?.let { name -> ThemeMode.entries.firstOrNull { it.name.equals(name, true) } }
             ?: defaults.themeMode,
+        paletteMode = raw.optString("palette_mode").trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let { name -> PaletteMode.entries.firstOrNull { it.name.equals(name, true) } }
+            ?: defaults.paletteMode,
         refreshSeconds = refresh,
         updateInstallMethod = raw.optString("update_install_method").trim()
             .takeIf { it.isNotEmpty() }
@@ -497,7 +503,6 @@ fun parsePluginSettingsSave(body: String): PluginSettingsSave {
     }
     return PluginSettingsSave.Saved(settingsScalarMap(root.optJSONObject("values")))
 }
-
 
 
 

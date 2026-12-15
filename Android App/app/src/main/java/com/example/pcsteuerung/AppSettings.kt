@@ -7,6 +7,12 @@ import java.lang.reflect.Type
 
 /** Darstellung: der Systemeinstellung folgen oder fest hell/dunkel. */
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+/**
+ * Theme-Palette ("Design-Stil"), unabhaengig vom Hell/Dunkel-Modus:
+ * MATERIAL_YOU = dynamische Systemfarben ab Android 12 (sonst M3-Basis),
+ * ONE_UI = festes, ruhiges Farbschema im One-UI-Stil (keine Samsung-Assets).
+ */
+enum class PaletteMode { MATERIAL_YOU, ONE_UI }
 enum class UpdateInstallMethod { SYSTEM, SHIZUKU }
 enum class AccentColor { PRIMARY, SECONDARY, TERTIARY, ERROR, SURFACE }
 /** Akzentfarbe fuer die UI (fester Material-Palette-Katalog). */
@@ -18,6 +24,8 @@ val ACCENT_COLOR_DEFAULT = AccentColor.PRIMARY
  */
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** Farbschema/Design-Stil: Material You (dynamisch) oder One UI (statisch). */
+    val paletteMode: PaletteMode = PaletteMode.MATERIAL_YOU,
     val refreshSeconds: Int = 5,
     val updateInstallMethod: UpdateInstallMethod = UpdateInstallMethod.SYSTEM,
     /** Dauerkarte in der Statusleiste ("PC ist an" mit zwei Knoepfen). */
@@ -56,6 +64,7 @@ object AppSettingsStore {
 
     private const val PREFS = "settings"
     private const val KEY_THEME = "theme_mode"
+    private const val KEY_PALETTE = "palette_mode"
     private const val KEY_REFRESH = "refresh_seconds"
     private const val KEY_UPDATE_INSTALL_METHOD = "update_install_method"
     private const val KEY_ONLINE_CARD = "online_card"
@@ -80,6 +89,9 @@ object AppSettingsStore {
         val theme = prefs.getString(KEY_THEME, null)
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM
+        val palette = prefs.getString(KEY_PALETTE, null)
+            ?.let { runCatching { PaletteMode.valueOf(it) }.getOrNull() }
+            ?: PaletteMode.MATERIAL_YOU
         val saved = prefs.getInt(KEY_REFRESH, 5)
         val refresh = if (saved in REFRESH_CHOICES) saved else 5
         val installMethod = prefs.getString(KEY_UPDATE_INSTALL_METHOD, null)
@@ -103,6 +115,7 @@ object AppSettingsStore {
         val tileColumnsSafe = if (tileColumns in listOf(2, 3)) tileColumns else 2
         return AppSettings(
             themeMode = theme,
+            paletteMode = palette,
             refreshSeconds = refresh,
             updateInstallMethod = installMethod,
             onlineCard = prefs.getBoolean(KEY_ONLINE_CARD, true),
@@ -122,6 +135,7 @@ object AppSettingsStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_THEME, settings.themeMode.name)
+            .putString(KEY_PALETTE, settings.paletteMode.name)
             .putInt(KEY_REFRESH, settings.refreshSeconds)
             .putString(KEY_UPDATE_INSTALL_METHOD, settings.updateInstallMethod.name)
             .putBoolean(KEY_ONLINE_CARD, settings.onlineCard)
