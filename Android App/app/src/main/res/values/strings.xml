@@ -18,6 +18,9 @@
     <string name="status_header">Status · %1$s</string>
     <string name="mode_simulation">Modus: SIMULATION (nur Log)</string>
     <string name="mode_real">Modus: ECHT – Befehle werden ausgeführt</string>
+    <string name="home_hero_shutdown">Herunterfahren</string>
+    <string name="home_hero_abort">Abbrechen</string>
+    <string name="home_hero_control">Steuerung</string>
     <string name="banner_simulation">SIMULATION AKTIV – es wird nur geloggt, nichts ausgeführt.</string>
     <string name="error_credentials">Bitte Benutzername/Passwort in den Einstellungen prüfen.</string>
     <string name="action_open_settings">Einstellungen öffnen</string>
@@ -255,6 +258,7 @@
     <!-- Aktionsseite Routinen -->
     <string name="routines_loading">Lade Routinen …</string>
     <string name="routines_empty">Keine Routinen angelegt.</string>
+    <string name="routines_empty_hint">Lege eine neue Routine an oder starte mit einer der Vorlagen.</string>
     <string name="routines_hint">Routinen liegen im Agenten und gelten für alle Geräte.</string>
     <string name="routines_next">Nächster Lauf: %1$s</string>
     <string name="routines_last">Zuletzt: %1$s</string>
@@ -314,6 +318,8 @@
     <string name="sensors_gpu_memory">%1$s von %2$s</string>
     <string name="sensors_disk_free">%1$s frei von %2$s</string>
     <string name="sensors_down_up">↓ %1$s · ↑ %2$s</string>
+    <string name="sensors_download">Download</string>
+    <string name="sensors_upload">Upload</string>
     <string name="sensors_no_disks">Keine Datenträger gemeldet</string>
 
     <!-- Warnungen (GET /warnings, Phase C) -->

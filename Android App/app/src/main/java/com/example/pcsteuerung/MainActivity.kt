@@ -2733,6 +2733,8 @@ fun MainApp(
                             refreshing = true
                             refresh++
                         },
+                        onShutdown = { showShutdownConfirm = true },
+                        onAbort = { runAction("/abort", context.getString(R.string.abort_triggered)) },
                         onOpen = { route = it },
                     )
 
@@ -3455,23 +3457,6 @@ private fun ControlTab(
                             )
                         }
                     }
-                    state.simulate?.let { sim ->
-                        val modeColor by animateColorAsState(
-                            targetValue = if (sim) Color(0xFFF9A825) else Color(0xFFE53935),
-                            animationSpec = tween(320, easing = FastOutSlowInEasing),
-                            label = "modeColor"
-                        )
-                        Text(
-                            text = if (sim) {
-                                stringResource(R.string.mode_simulation)
-                            } else {
-                                stringResource(R.string.mode_real)
-                            },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = modeColor
-                        )
-                    }
                 }
             }
 
@@ -3653,6 +3638,27 @@ private fun ControlTab(
                 when (status) {
                     PcStatus.ONLINE -> {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            // Kompakter Hinweis statt roter Zeile oben in der
+                            // Statuskarte: direkt vor den ausfuehrenden Aktionen.
+                            if (state.simulate == false) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(MaterialTheme.colorScheme.error),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.mode_real),
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             Button(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -6601,6 +6607,127 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit) {
     }
 }
 
+/** Kleine Kennzahl-Pille im Status-/Aktionspanel der Startseite. */
+@Composable
+private fun HeroChip(label: String, value: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = value,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+/**
+ * Status-/Aktionspanel oben auf der Startseite: PC-Status, Energieplan,
+ * echte CPU/RAM-Werte und die wichtigsten Aktionen (Herunterfahren/Abbrechen
+ * und Steuerung) auf einen Blick.
+ */
+@Composable
+private fun HomeHeroPanel(
+    state: AgentState,
+    active: Profile,
+    sensors: SensorsStatus?,
+    pendingLeft: Int,
+    busy: Boolean,
+    onShutdown: () -> Unit,
+    onAbort: () -> Unit,
+    onOpenControl: () -> Unit,
+) {
+    val planText = planLabelRes(state.plan).let { res ->
+        if (res != -1) stringResource(res) else planLabel(state.plan)
+    }
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(
+                    color = statusColor(state.status),
+                    pulsing = state.status == PcStatus.ONLINE,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${statusLabel(state.status)} · ${active.name}",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = listOf(planText, active.host)
+                            .filter(String::isNotBlank)
+                            .joinToString(" · "),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                sensors?.cpu?.percent?.let { HeroChip("CPU", sensorPercentText(it)) }
+                sensors?.ram?.percent?.let { HeroChip("RAM", sensorPercentText(it)) }
+            }
+            if (pendingLeft > 0) {
+                Text(
+                    text = "Herunterfahren läuft: noch ${fmtDuration(pendingLeft)}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = if (pendingLeft > 0) onAbort else onShutdown,
+                    enabled = state.status == PcStatus.ONLINE && !busy,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (pendingLeft > 0) R.string.home_hero_abort else R.string.home_hero_shutdown
+                        ),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenControl,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_hero_control),
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * Startseite: 2-Spalten-Raster mit Kurzstatus je Kachel. Die Inhalte selbst
  * liegen auf den Aktionsseiten; hier bleibt bewusst nur der Ueberblick.
@@ -6629,6 +6756,8 @@ private fun HomeScreen(
     mini: MiniStatus? = null,
     tileColumns: Int,
     onRefresh: () -> Unit,
+    onShutdown: () -> Unit,
+    onAbort: () -> Unit,
     onOpen: (Route) -> Unit,
 ) {
     val runningPlugins = plugins.count { it.running }
@@ -6709,14 +6838,6 @@ private fun HomeScreen(
             icon = Icons.Default.PlayArrow,
             dotColor = if (autoLogon?.enabled == true) statusColor(PcStatus.ONLINE) else null,
         ),
-        HomeTileSpec(
-            route = Route.Steam,
-            title = stringResource(R.string.tile_steam),
-            status = steamStatus,
-            icon = Icons.Default.PlayArrow,
-            dotColor = if (steam?.downloading == true) statusColor(PcStatus.ONLINE) else null,
-            pulsing = steam?.downloading == true,
-        ),
         // Systemwerte: Icons.Default.Memory liegt nur in material-icons-extended,
         // das die App bewusst nicht einbindet - daher das vorhandene Info-Symbol.
         HomeTileSpec(
@@ -6724,6 +6845,14 @@ private fun HomeScreen(
             title = stringResource(R.string.tile_sensors),
             status = sensorsStatus,
             icon = Icons.Default.Info,
+        ),
+        HomeTileSpec(
+            route = Route.Steam,
+            title = stringResource(R.string.tile_steam),
+            status = steamStatus,
+            icon = Icons.Default.PlayArrow,
+            dotColor = if (steam?.downloading == true) statusColor(PcStatus.ONLINE) else null,
+            pulsing = steam?.downloading == true,
         ),
         HomeTileSpec(
             route = Route.GameOptimization,
@@ -6846,6 +6975,17 @@ private fun HomeScreen(
                             " · alle $refreshSeconds s",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.outline,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HomeHeroPanel(
+                        state = state,
+                        active = active,
+                        sensors = sensors,
+                        pendingLeft = pendingLeft,
+                        busy = busy,
+                        onShutdown = onShutdown,
+                        onAbort = onAbort,
+                        onOpenControl = { onOpen(Route.Control) },
                     )
                 }
             }
@@ -7168,18 +7308,42 @@ private fun SensorNetworkTile(network: SensorNetwork, modifier: Modifier = Modif
             SensorUnavailable(network.reason)
         } else {
             val hasRate = network.rxBps != null || network.txBps != null
-            SensorValue(
-                text = if (!hasRate) {
-                    unavailable
-                } else {
-                    stringResource(
-                        R.string.sensors_down_up,
-                        network.rxBps?.let { sensorRateText(it) } ?: unavailable,
-                        network.txBps?.let { sensorRateText(it) } ?: unavailable,
-                    )
-                },
-                available = hasRate,
-            )
+            if (!hasRate) {
+                SensorValue(text = unavailable, available = false)
+            } else {
+                // Download und Upload getrennt hervorheben statt in einer Zeile.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.sensors_download),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                        Text(
+                            text = network.rxBps?.let { sensorRateText(it) } ?: unavailable,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.sensors_upload),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                        Text(
+                            text = network.txBps?.let { sensorRateText(it) } ?: unavailable,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
             if (network.name.isNotBlank()) SensorDetail(network.name)
         }
     }
@@ -7345,7 +7509,13 @@ private fun WarningsContent(
         }
     }
 
-    // Neue Regel anlegen
+    // Neue Regel anlegen: eigener Abschnitt mit klarem Abstand, damit das
+    // Formular nicht direkt an der vorherigen Liste klebt.
+    Spacer(modifier = Modifier.height(6.dp))
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f),
+    )
+    Spacer(modifier = Modifier.height(6.dp))
     WarningEditor(onSaveRules = onSaveRules, busy = busy)
 }
 
@@ -8102,15 +8272,24 @@ private fun GameRow(
                     }
                 }
             }
-            Text(
-                text = listOf(game.source, game.exe)
-                    .filter(String::isNotBlank)
-                    .joinToString(" · "),
-                fontSize = 11.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.outline,
-            )
+            if (game.source.isNotBlank()) {
+                Text(
+                    text = game.source,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+            if (game.exe.isNotBlank()) {
+                Text(
+                    text = game.exe,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(enabled = !busy && configurable, onClick = onToggleHidden) {
                     Text(
@@ -8191,15 +8370,19 @@ private fun RoutinesPage(
         }
 
         if (routines.isEmpty()) {
-            Text(
-                text = if (loading) {
-                    stringResource(R.string.routines_loading)
-                } else {
-                    stringResource(R.string.routines_empty)
-                },
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
+            if (loading) {
+                Text(
+                    text = stringResource(R.string.routines_loading),
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            } else {
+                EmptyStateCard(
+                    icon = Icons.Default.DateRange,
+                    title = stringResource(R.string.routines_empty),
+                    hint = stringResource(R.string.routines_empty_hint),
+                )
+            }
         }
 
         routines.forEach { routine ->

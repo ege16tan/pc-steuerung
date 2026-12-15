@@ -162,7 +162,7 @@ fun WakeLoginPage(
                     // der naechste konkrete Schritt steht als eigene Zeile davor.
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -171,15 +171,15 @@ fun WakeLoginPage(
                         ) {
                             Text(
                                 text = stringResource(R.string.autologon_next_step),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                             Text(
                                 text = stringResource(R.string.autologon_task_missing),
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         }
                     }
