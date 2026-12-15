@@ -1,12 +1,14 @@
 package com.example.pcsteuerung
 
-import androidx.compose.foundation.background
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,14 +21,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -34,7 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,10 +49,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -212,13 +225,11 @@ private const val CHAT_POLL_MS = 2000L
 private const val CHAT_LIMIT = 80
 
 /**
- * Live-Ansicht der DSH-Unterhaltung. Fragt nur nach, solange die Ansicht
- * sichtbar ist (LaunchedEffect + repeatOnLifecycle(STARTED)): alle 2 s werden
- * die Sitzungen und die Nachrichten der gewaehlten Sitzung gelesen. Beim
- * Verlassen der Seite bricht der Effekt die Schleife ab.
- *
- * [baseUrl] und [authHeader] werden vom Aufrufer aus dem aktiven Profil
- * geliefert; der blockierende [httpCall] laeuft auf Dispatchers.IO.
+ * Live-Ansicht der DSH-Unterhaltung im Stil moderner Chat-Apps:
+ * Assistent links mit Avatar und Markdown-Darstellung, Nutzer rechts als
+ * farbige Blase, oben Sitzungswahl + Live-Anzeige, unten ein ruhiger
+ * Hinweis (noch kein Eingabefeld). Fragt nur nach, solange die Ansicht
+ * sichtbar ist, und bricht beim Verlassen der Seite ab.
  */
 @Composable
 fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
@@ -235,12 +246,14 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
     var menuOpen by remember { mutableStateOf(false) }
 
     val current = sessions.firstOrNull { it.id == selectedId } ?: sessions.firstOrNull()
-    // Nur Nachrichten anzeigen, die zur sichtbaren Sitzung gehoeren (kein
-    // kurzes Aufblitzen der alten Unterhaltung nach einem Sitzungswechsel).
     val shownDetail = detail?.takeIf { loaded ->
         current != null && (loaded.sessionId.isBlank() || loaded.sessionId == current.id)
     }
     val messages = shownDetail?.messages.orEmpty()
+    val title = shownDetail?.title?.takeIf { it.isNotBlank() }
+        ?: current?.title?.takeIf { it.isNotBlank() }
+        ?: current?.let { sessionFallback(it) }
+        ?: stringResource(R.string.chat_title)
 
     LaunchedEffect(baseUrl, selectedId, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -273,7 +286,6 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                 }
                 sessions = result.sessions ?: sessions
                 if (result.unavailable) {
-                    // Fehler: alte Nachrichten nicht faelschlich als aktuell zeigen.
                     detail = null
                     unavailable = true
                     live = false
@@ -288,14 +300,24 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
         }
     }
 
-    // Bei neuen Nachrichten (auch beim ersten Laden) zur letzten Nachricht scrollen.
     val listState = rememberLazyListState()
     val lastMessage = messages.lastOrNull()
+    var lastScrolledSession by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(current?.id, messages.size, lastMessage?.seq, lastMessage?.text) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            // Nur automatisch ans Ende springen, wenn der Nutzer unten liest -
+            // wer gerade weiter oben scrollt, soll nicht weggerissen werden.
+            // Beim ersten Laden einer Sitzung immer ans Ende springen.
+            val info = listState.layoutInfo
+            val firstVisible = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+            val sessionChanged = lastScrolledSession != current?.id
+            val atBottom = sessionChanged || info.visibleItemsInfo.isEmpty() ||
+                firstVisible + info.visibleItemsInfo.size >= messages.size - 2
+            if (atBottom) listState.animateScrollToItem(messages.lastIndex)
+            lastScrolledSession = current?.id
         }
     }
+
     // Sanft atmender Live-Punkt, solange die Abfrage erfolgreich ist.
     val livePulse by rememberInfiniteTransition(label = "chatLivePulse").animateFloat(
         initialValue = 0.35f,
@@ -307,80 +329,101 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
         label = "chatLivePulseAlpha",
     )
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        // Dezenter Live-Hinweis: Punkt farbig, solange die letzte Abfrage geklappt hat.
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Kopf: Sitzungswahl als ruhige Pille + Live-Anzeige.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (live) MaterialTheme.colorScheme.primary.copy(alpha = livePulse)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                    )
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.chat_live),
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
-
-        // Sitzungswahl: Titel der aktuellen Sitzung als Knopf, Menue mit allen Sitzungen.
-        Box(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
-            val currentTitle = current?.let { sessionLabel(it) } ?: stringResource(R.string.chat_title)
-            TextButton(
-                onClick = { menuOpen = true },
-                enabled = sessions.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = currentTitle,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(
-                    imageVector = Icons.Default.ArrowDropDown,
-                    contentDescription = stringResource(R.string.chat_sessions),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                sessions.forEach { session ->
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(
-                                    text = sessionLabel(session),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (session.workspace.isNotBlank()) {
+            Box(modifier = Modifier.weight(1f)) {
+                Surface(
+                    onClick = { menuOpen = true },
+                    enabled = sessions.isNotEmpty(),
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = title,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = stringResource(R.string.chat_sessions),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    sessions.forEach { session ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
                                     Text(
-                                        text = session.workspace,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.outline,
+                                        text = session.title.ifBlank { sessionFallback(session) },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (session.workspace.isNotBlank()) {
+                                        Text(
+                                            text = session.workspace,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.outline,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                            }
-                        },
-                        onClick = {
-                            menuOpen = false
-                            // Sofort neu laden; alte Nachrichten bis zur Antwort ausblenden.
-                            selectedId = session.id
-                            detail = null
-                            loading = true
-                        },
+                            },
+                            onClick = {
+                                menuOpen = false
+                                selectedId = session.id
+                                detail = null
+                                loading = true
+                            },
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (live) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (live) MaterialTheme.colorScheme.primary.copy(alpha = livePulse)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            )
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.chat_live_short),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (live) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -394,7 +437,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = stringResource(R.string.chat_loading),
                             color = MaterialTheme.colorScheme.outline,
@@ -406,7 +449,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                 unavailable -> {
                     Text(
                         text = stringResource(R.string.chat_unavailable),
-                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp),
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center,
@@ -418,7 +461,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         text = stringResource(
                             if (sessions.isEmpty()) R.string.chat_no_sessions else R.string.chat_empty
                         ),
-                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center,
@@ -429,82 +472,305 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        items(
+                        itemsIndexed(
                             items = messages,
-                            key = { message -> "${message.seq}:${message.role}:${message.time}" },
-                        ) { message ->
-                            ChatBubble(message, Modifier.animateItem())
+                            key = { _, message -> "${message.seq}:${message.role}:${message.time}" },
+                        ) { _, message ->
+                            ChatMessageRow(message, Modifier.animateItem())
                         }
                     }
                 }
             }
         }
 
-        // Bewusst kein Eingabefeld: Senden an den Assistenten folgt spaeter.
-        Text(
-            text = stringResource(R.string.chat_readonly_hint),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            color = MaterialTheme.colorScheme.outline,
-            fontSize = 11.sp,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-/** Titel einer Sitzung; ohne Titel ein kurzer Fallback aus der ID. */
-@Composable
-private fun sessionLabel(session: ChatSession): String {
-    if (session.title.isNotBlank()) return session.title
-    val short = if (session.id.length > 8) session.id.takeLast(8) else session.id
-    return stringResource(R.string.chat_session_fallback, short)
-}
-
-/** Eine Nachricht als Blase: `user` rechts, `assistant` links. */
-@Composable
-private fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier) {
-    val fromUser = message.role == "user"
-    val bubbleColor = if (fromUser) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val textColor = if (fromUser) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val shape = if (fromUser) {
-        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp)
-    } else {
-        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 6.dp, bottomEnd = 18.dp)
-    }
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start,
-    ) {
+        // Ruhige, klar als "nur lesen" erkennbare Fusszeile.
         Surface(
-            modifier = Modifier.weight(0.86f, fill = false),
-            shape = shape,
-            color = bubbleColor,
-            contentColor = textColor,
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+            ),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                SelectionContainer {
-                    Text(text = message.text, fontSize = 14.sp, color = textColor)
+            Text(
+                text = stringResource(R.string.chat_readonly_hint),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/** Kurzer Fallback fuer Sitzungen ohne Titel (letzte 8 Zeichen der ID). */
+private fun sessionFallback(session: ChatSession): String =
+    session.id.takeLast(8).ifBlank { "?" }
+
+/** Eine Nachricht: Nutzer rechts als farbige Blase, Assistent links mit Avatar. */
+@Composable
+private fun ChatMessageRow(message: ChatMessage, modifier: Modifier = Modifier) {
+    if (message.role == "user") {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            val bubble = MaterialTheme.colorScheme.primary
+            val onBubble = MaterialTheme.colorScheme.onPrimary
+            Surface(
+                modifier = Modifier.weight(0.82f, fill = false),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                color = bubble,
+                contentColor = onBubble,
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    SelectionContainer {
+                        MarkdownText(
+                            text = message.text,
+                            color = onBubble,
+                            codeColor = onBubble,
+                            codeBackground = onBubble.copy(alpha = 0.16f),
+                            linkColor = onBubble,
+                        )
+                    }
+                    val time = chatTimeText(message.time)
+                    if (time.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = time,
+                            fontSize = 10.sp,
+                            color = onBubble.copy(alpha = 0.7f),
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
                 }
+            }
+        }
+    } else {
+        Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            // Assistenten-Avatar: kleiner Farbverlauf-Kreis.
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.tertiary,
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Star,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 val time = chatTimeText(message.time)
-                if (time.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = time,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.align(Alignment.End),
+                        text = stringResource(R.string.chat_assistant_name),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (time.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = time,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                SelectionContainer {
+                    MarkdownText(
+                        text = message.text,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        codeColor = MaterialTheme.colorScheme.primary,
+                        codeBackground = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        linkColor = MaterialTheme.colorScheme.primary,
                     )
                 }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Markdown-Darstellung (bewusst leichtgewichtig, ohne neue Abhaengigkeit)
+// ---------------------------------------------------------------------------
+
+/** Block einer Chat-Nachricht: normaler Text oder Codeblock. */
+internal data class ChatMarkdownBlock(val code: Boolean, val text: String)
+
+/** Zerlegt Markdown in Text- und Codebloecke (```-Zaeune). */
+internal fun parseChatMarkdownBlocks(text: String): List<ChatMarkdownBlock> {
+    val blocks = ArrayList<ChatMarkdownBlock>()
+    val current = StringBuilder()
+    val code = StringBuilder()
+    var inCode = false
+    fun flushText() {
+        val raw = current.toString().trim('\n')
+        if (raw.isNotBlank()) blocks.add(ChatMarkdownBlock(code = false, text = raw))
+        current.setLength(0)
+    }
+    fun flushCode() {
+        val raw = code.toString().trimEnd('\n')
+        if (raw.isNotBlank()) blocks.add(ChatMarkdownBlock(code = true, text = raw))
+        code.setLength(0)
+    }
+    text.replace("\r\n", "\n").split('\n').forEach { line ->
+        if (line.trimStart().startsWith("```")) {
+            if (inCode) {
+                flushCode()
+                inCode = false
+            } else {
+                flushText()
+                inCode = true
+            }
+        } else if (inCode) {
+            code.append(line).append('\n')
+        } else {
+            current.append(line).append('\n')
+        }
+    }
+    if (inCode) flushCode() else flushText()
+    return blocks
+}
+
+/** Einfache Inline-Auszeichnung: **fett**, `code`, [Text](URL), # Ueberschriften, Listen. */
+internal fun buildChatMarkdown(text: String, codeColor: Color, codeBackground: Color?, linkColor: Color): AnnotatedString {
+    val builder = AnnotatedString.Builder()
+    fun appendInline(raw: String) {
+        var i = 0
+        while (i < raw.length) {
+            when {
+                raw.startsWith("**", i) -> {
+                    val end = raw.indexOf("**", i + 2)
+                    if (end > i + 2) {
+                        builder.withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                            append(raw.substring(i + 2, end))
+                        }
+                        i = end + 2
+                    } else {
+                        builder.append("**")
+                        i += 2
+                    }
+                }
+                raw[i] == '`' -> {
+                    val end = raw.indexOf('`', i + 1)
+                    if (end > i + 1) {
+                        builder.withStyle(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                color = codeColor,
+                                background = codeBackground ?: Color.Transparent,
+                            )
+                        ) {
+                            append(raw.substring(i + 1, end))
+                        }
+                        i = end + 1
+                    } else {
+                        builder.append('`')
+                        i++
+                    }
+                }
+                raw.startsWith("[", i) -> {
+                    val closeLabel = raw.indexOf("](", i + 1)
+                    val closeUrl = if (closeLabel > 0) raw.indexOf(')', closeLabel + 2) else -1
+                    if (closeLabel > 0 && closeUrl > closeLabel) {
+                        builder.withStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)) {
+                            append(raw.substring(i + 1, closeLabel))
+                        }
+                        i = closeUrl + 1
+                    } else {
+                        builder.append('[')
+                        i++
+                    }
+                }
+                else -> {
+                    builder.append(raw[i])
+                    i++
+                }
+            }
+        }
+    }
+    val headingRegex = Regex("^(#{1,4})\\s+")
+    text.split('\n').forEachIndexed { index, line ->
+        if (index > 0) builder.append('\n')
+        val heading = headingRegex.find(line)
+        val trimmed = line.trimStart()
+        when {
+            heading != null -> {
+                val content = line.substring(heading.range.last + 1)
+                builder.withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 15.5.sp)) {
+                    appendInline(content)
+                }
+            }
+            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                builder.append("•  ")
+                appendInline(line.substring(line.indexOf('-') + 2).let { if (trimmed.startsWith("* ")) line.substring(line.indexOf('*') + 2) else it })
+            }
+            trimmed == "---" || trimmed == "***" -> builder.append("────────")
+            else -> appendInline(line)
+        }
+    }
+    return builder.toAnnotatedString()
+}
+
+/** Rendert eine Nachricht mit Markdown-Bloecken passend zum Theme. */
+@Composable
+private fun MarkdownText(
+    text: String,
+    color: Color,
+    codeColor: Color,
+    codeBackground: Color?,
+    linkColor: Color,
+) {
+    val blocks = remember(text) { parseChatMarkdownBlocks(text) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEach { block ->
+            if (block.code) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = block.text,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(12.dp),
+                    )
+                }
+            } else {
+                val styled = remember(block.text, codeColor, codeBackground, linkColor) {
+                    buildChatMarkdown(block.text, codeColor, codeBackground, linkColor)
+                }
+                Text(
+                    text = styled,
+                    style = TextStyle(
+                        color = color,
+                        fontSize = 14.5.sp,
+                        lineHeight = 22.sp,
+                    ),
+                )
             }
         }
     }

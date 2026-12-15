@@ -6560,20 +6560,18 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
     // Gestaffeltes Einfliegen beim Oeffnen der Startseite + sanftes Druecken.
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
-    val appearDelay = (index * 45).coerceAtMost(360)
+    // Kurz und knackig: die Kacheln sollen nicht spuerbar "nachlaufen".
+    val appearDelay = (index * 16).coerceAtMost(96)
     val appear by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(durationMillis = 320, delayMillis = appearDelay, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 160, delayMillis = appearDelay, easing = FastOutSlowInEasing),
         label = "tileAppear",
     )
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.955f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
         label = "tilePress",
     )
     Surface(
@@ -6584,7 +6582,7 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
                 scaleX = pressScale
                 scaleY = pressScale
                 alpha = appear
-                translationY = (1f - appear) * 18.dp.toPx()
+                translationY = (1f - appear) * 8.dp.toPx()
             }
             .clip(RoundedCornerShape(24.dp))
             .clickable(
