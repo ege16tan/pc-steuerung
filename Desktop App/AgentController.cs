@@ -123,6 +123,7 @@ internal sealed class AgentController
                         ? plan.GetString() ?? "?"
                         : "?",
                 PendingShutdown: root.TryGetProperty("pending_shutdown", out JsonElement pending) &&
+                    pending.ValueKind == JsonValueKind.Number &&
                     pending.TryGetInt32(out int seconds)
                         ? Math.Max(seconds, 0)
                         : 0,
@@ -191,7 +192,10 @@ internal sealed class AgentController
             JsonElement root = document.RootElement;
             bool mainRunning = root.TryGetProperty("main_running", out JsonElement running) &&
                 running.ValueKind == JsonValueKind.True;
+            // "last_stop_seconds" ist vor dem ersten Stopp null - TryGetInt32
+            // wirft bei Null (kein false), deshalb vorher den Typ pruefen.
             int? lastStopSeconds = root.TryGetProperty("last_stop_seconds", out JsonElement stop) &&
+                stop.ValueKind == JsonValueKind.Number &&
                 stop.TryGetInt32(out int seconds)
                     ? Math.Max(seconds, 0)
                     : null;
