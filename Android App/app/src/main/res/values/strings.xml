@@ -250,6 +250,7 @@
     <string name="steam_not_running">Steam ist aus</string>
     <string name="steam_downloads_title">DOWNLOADS</string>
     <string name="steam_no_downloads">Keine Downloads</string>
+    <string name="steam_no_downloads_hint">Sobald ein Download läuft, erscheint er hier.</string>
 
     <!-- Aktionsseite Routinen -->
     <string name="routines_loading">Lade Routinen …</string>
@@ -540,6 +541,7 @@
     <string name="autologon_ok_disarmed">Vormerkung aufgehoben, Kennwort aus der Registry entfernt.</string>
     <string name="autologon_simulated">Simulation aktiv – es wurde nichts geschrieben.</string>
     <string name="autologon_task_missing">Der Import-Task fehlt auf dem PC. Den Service einmalig als Administrator starten, damit der Agent ihn anlegen kann.</string>
+    <string name="autologon_next_step">Nächster Schritt</string>
     <string name="autologon_not_supported">Dieser Agent kennt /auto-logon noch nicht (ältere Version).</string>
     <string name="autologon_confirm_title">Auto-Login vormerken</string>
     <string name="autologon_confirm_text">Windows-Kennwort im Klartext über das LAN senden und den PC beim nächsten Start einmalig automatisch anmelden?</string>

@@ -157,12 +157,32 @@ fun WakeLoginPage(
                     )
                 }
                 if (status?.taskReady == false) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.autologon_task_missing),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    Spacer(Modifier.height(10.dp))
+                    // Wichtiger Admin-Hinweis, aber tonal statt schreiend rot:
+                    // der naechste konkrete Schritt steht als eigene Zeile davor.
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.autologon_next_step),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
+                            )
+                            Text(
+                                text = stringResource(R.string.autologon_task_missing),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
                 }
                 if (simulate == true) {
                     Spacer(Modifier.height(8.dp))

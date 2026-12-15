@@ -66,6 +66,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -6534,6 +6536,7 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit) {
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -6560,7 +6563,15 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit) {
                 Spacer(modifier = Modifier.weight(1f))
                 if (tile.dotColor != null) {
                     StatusDot(color = tile.dotColor, pulsing = tile.pulsing)
+                    Spacer(modifier = Modifier.width(2.dp))
                 }
+                // Dezenter Pfeil: macht das Oeffnen der Kachel klarer.
+                Text(
+                    text = "\u203a",
+                    fontSize = 22.sp,
+                    lineHeight = 22.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                )
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -6696,6 +6707,7 @@ private fun HomeScreen(
                 stringResource(R.string.tile_wake_login_off)
             },
             icon = Icons.Default.PlayArrow,
+            dotColor = if (autoLogon?.enabled == true) statusColor(PcStatus.ONLINE) else null,
         ),
         HomeTileSpec(
             route = Route.Steam,
@@ -6730,12 +6742,15 @@ private fun HomeScreen(
             title = stringResource(R.string.tile_routines),
             status = routineStatus,
             icon = Icons.Default.DateRange,
+            dotColor = if (routines.isNotEmpty()) MaterialTheme.colorScheme.primary else null,
         ),
         HomeTileSpec(
             route = Route.Plugins,
             title = stringResource(R.string.tile_plugins),
             status = pluginStatus,
             icon = Icons.Default.Build,
+            dotColor = if (runningPlugins > 0) statusColor(PcStatus.ONLINE) else null,
+            pulsing = runningPlugins > 0,
         ),
         HomeTileSpec(
             route = Route.Warnings,
@@ -6747,6 +6762,8 @@ private fun HomeScreen(
                 else -> stringResource(R.string.warnings_ok)
             },
             icon = Icons.Default.Warning,
+            dotColor = if (warnings?.active?.isNotEmpty() == true) statusColor(PcStatus.ERROR) else null,
+            pulsing = warnings?.active?.isNotEmpty() == true,
         ),
         HomeTileSpec(
             route = Route.Market,
@@ -6773,9 +6790,15 @@ private fun HomeScreen(
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
+        // Auf Tablets/breiten Screens nicht auseinanderziehen: max. 720 dp,
+        // zentriert - die Kacheln bleiben kompakt und lesbar.
+        Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(tileColumns.coerceIn(2, 3)),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(max = 720.dp)
+                .align(Alignment.TopCenter),
             contentPadding = PaddingValues(20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -6829,6 +6852,7 @@ private fun HomeScreen(
             items(tiles) { tile ->
                 HomeTile(tile = tile, onClick = { onOpen(tile.route) })
             }
+        }
         }
     }
 }
@@ -7292,10 +7316,9 @@ private fun WarningsContent(
         color = MaterialTheme.colorScheme.onSurface,
     )
     if (status.active.isEmpty()) {
-        Text(
+        StatusNotice(
+            icon = Icons.Default.Check,
             text = stringResource(R.string.warnings_no_active),
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.outline,
         )
     } else {
         status.active.forEach { alert ->
@@ -7544,6 +7567,90 @@ private fun WarningEditor(
  * stuerzt nie ab und blockiert keine andere Funktion.
  */
 @Composable
+private fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    hint: String? = null,
+    tint: Color = MaterialTheme.colorScheme.primary,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tint.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            }
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (hint != null) {
+                Text(
+                    text = hint,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** Kompakte positive Zustandsmeldung (z. B. "Keine aktiven Warnungen"). */
+@Composable
+private fun StatusNotice(icon: ImageVector, text: String) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = text,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SteamPage(
     steam: SteamStatus?,
     loading: Boolean,
@@ -7656,10 +7763,10 @@ private fun SteamDetails(steam: SteamStatus) {
     )
 
     if (steam.downloads.isEmpty()) {
-        Text(
-            text = stringResource(R.string.steam_no_downloads),
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.outline,
+        EmptyStateCard(
+            icon = Icons.Default.PlayArrow,
+            title = stringResource(R.string.steam_no_downloads),
+            hint = stringResource(R.string.steam_no_downloads_hint),
         )
     }
 
@@ -8000,7 +8107,7 @@ private fun GameRow(
                     .filter(String::isNotBlank)
                     .joinToString(" · "),
                 fontSize = 11.sp,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.outline,
             )
