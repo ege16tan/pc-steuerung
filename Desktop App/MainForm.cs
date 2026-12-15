@@ -75,6 +75,7 @@ internal sealed class MainForm : Form
     private readonly Button _btnSaveBind = NewButton("Bind-Adresse speichern");
 
     private readonly Button _btnToggleWebUi = NewButton("Web-UI ausschalten");
+    private readonly Panel _webUiDot = new() { Size = new Size(14, 14), Margin = new Padding(0, 3, 8, 0) };
     private readonly Label _webUiState = new()
     {
         AutoSize = true,
@@ -82,12 +83,6 @@ internal sealed class MainForm : Form
         Text = "Web-UI: wird geprueft ...",
     };
 
-    private readonly CheckBox _chkMiniAutoStart = new()
-    {
-        Text = "Mini-Agent mit Windows starten (Anmeldung)",
-        AutoSize = true,
-        Margin = new Padding(0, 4, 0, 2),
-    };
     private readonly CheckBox _chkMiniLan = new()
     {
         Text = "Mini-Agent im LAN erreichbar (Port 8001)",
@@ -97,10 +92,10 @@ internal sealed class MainForm : Form
     private readonly Label _miniLanHint = new()
     {
         AutoSize = true,
-        MaximumSize = new Size(360, 0),
+        MaximumSize = new Size(380, 0),
         ForeColor = SystemColors.GrayText,
         Text = "Fuer Handy/Android: Admin-Zugangsdaten in der Web-UI anlegen; " +
-            "Windows-Firewall beim ersten Mal bestaetigen. Aendern startet nur den Mini-Agenten neu.",
+            "Firewall beim ersten Mal bestaetigen. Aendern startet nur den Mini-Agenten neu.",
     };
     private readonly Label _miniState = new()
     {
@@ -108,7 +103,6 @@ internal sealed class MainForm : Form
         ForeColor = SystemColors.GrayText,
         Text = "Mini-Agent: wird geprueft ...",
     };
-    private readonly Button _btnEnsureMini = NewButton("Mini-Agent starten");
 
     private readonly CheckBox _chkServiceAutoStart = new()
     {
@@ -119,10 +113,10 @@ internal sealed class MainForm : Form
     private readonly Label _autoStartHint = new()
     {
         AutoSize = true,
-        MaximumSize = new Size(360, 0),
+        MaximumSize = new Size(380, 0),
         ForeColor = SystemColors.GrayText,
-        Text = "Der Mini-Agent laeuft weiter und startet/stoppt den Service auf Anforderung " +
-            "(z. B. vom Handy). Ein bewusst gestoppter Service bleibt bis zum naechsten Anmelden aus.",
+        Text = "Startet der Mini-Agent beim Anmelden einmalig. Ein bewusst gestoppter " +
+            "Service bleibt bis zum naechsten Anmelden aus.",
     };
 
     private readonly ToolStripMenuItem _trayStatus = new("Status wird geprueft ...") { Enabled = false };
@@ -132,6 +126,7 @@ internal sealed class MainForm : Form
 
     private ServiceState _state = ServiceState.Stopped;
     private Color _dotColor = DotStopped;
+    private Color _webUiDotColor = DotStopped;
     private bool _processRunning;
     private bool _webUiEnabled = true;
     private bool _miniRunning;
@@ -143,7 +138,6 @@ internal sealed class MainForm : Form
     private bool _polling;
     private bool _exitRequested;
     private bool _trayHintShown;
-    private bool _updatingMiniAutoStart;
     private bool _externalStopDetected;
 
     public MainForm(EventWaitHandle activation)
@@ -152,8 +146,8 @@ internal sealed class MainForm : Form
         Text = "PC Steuerung";
         Icon = Icons.App;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(440, 800);
-        MinimumSize = new Size(460, 820);
+        ClientSize = new Size(900, 700);
+        MinimumSize = new Size(920, 720);
         Font = new Font("Segoe UI", 9F);
 
         _dot.Paint += (_, e) =>
@@ -161,6 +155,12 @@ internal sealed class MainForm : Form
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using var brush = new SolidBrush(_dotColor);
             e.Graphics.FillEllipse(brush, 1, 1, 13, 13);
+        };
+        _webUiDot.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(_webUiDotColor);
+            e.Graphics.FillEllipse(brush, 1, 1, 11, 11);
         };
 
         _btnShutdown.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
@@ -213,31 +213,24 @@ internal sealed class MainForm : Form
 
         _btnToggleWebUi.Click += async (_, _) => await ToggleWebUiAsync();
         _trayWebUi.Click += async (_, _) => await ToggleWebUiAsync();
-        _btnEnsureMini.Click += async (_, _) => await EnsureMiniAgentAsync(showMessage: true);
         _webUiEnabled = _settings.WebUiEnabled;
         _agent.SetServiceHost(_settings.BindAddress);
-        _chkMiniAutoStart.Checked = WindowsAutoStart.IsEnabled();
-        _settings.MiniAgentAutoStart = _chkMiniAutoStart.Checked;
-        _chkMiniAutoStart.CheckedChanged += (_, _) => OnMiniAutoStartChanged();
 
         _chkMiniLan.Checked = _settings.MiniLan;
         _chkMiniLan.CheckedChanged += async (_, _) => await OnMiniLanChangedAsync();
 
         _chkServiceAutoStart.Checked = _settings.ServiceAutoStart;
         _chkServiceAutoStart.CheckedChanged += (_, _) => OnServiceAutoStartChanged();
-        // Service-Autostart braucht den Mini-Agenten: der startet den Service
-        // beim eigenen Anmelden einmalig im Echtbetrieb. Fehlenden Eintrag
-        // selbstheilend nachtragen.
-        if (_settings.ServiceAutoStart && _agent.MiniExeFound && !WindowsAutoStart.IsEnabled())
+        // Der Mini-Agent ist der Dauerlaeufer (kein manueller Startknopf):
+        // HKCU-Run-Eintrag beim App-Start selbstheilend sicherstellen.
+        if (_agent.MiniExeFound && !WindowsAutoStart.IsEnabled())
         {
-            if (WindowsAutoStart.SetEnabled(true, _agent.MiniExePath))
-            {
-                _updatingMiniAutoStart = true;
-                _chkMiniAutoStart.Checked = true;
-                _updatingMiniAutoStart = false;
-                _settings.MiniAgentAutoStart = true;
-                _settings.Save();
-            }
+            WindowsAutoStart.SetEnabled(true, _agent.MiniExePath);
+        }
+        if (_agent.MiniExeFound && !_settings.MiniAgentAutoStart)
+        {
+            _settings.MiniAgentAutoStart = true;
+            _settings.Save();
         }
 
         _timer.Tick += async (_, _) => await PollAsync();
@@ -275,40 +268,67 @@ internal sealed class MainForm : Form
 
     private Control BuildLayout()
     {
+        // Zwei Spalten (Desktop-Format): Service | Web-UI, Mini-Agent | Autostart,
+        // Bind-Adresse | PC. Die Gruppen einer Zeile sind gleich hoch.
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 10,
+            ColumnCount = 2,
+            RowCount = 7,
             Padding = new Padding(16, 14, 16, 10),
         };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int row = 0; row < 8; row++)
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        for (int row = 0; row < 5; row++)
         {
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
-
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        root.Controls.Add(BuildStatusCard(), 0, 0);
-        root.Controls.Add(BuildServiceGroup(), 0, 1);
-        root.Controls.Add(BuildWebUiGroup(), 0, 2);
-        root.Controls.Add(BuildMiniGroup(), 0, 3);
-        root.Controls.Add(BuildAutoStartGroup(), 0, 4);
-        root.Controls.Add(BuildBindGroup(), 0, 5);
-        root.Controls.Add(BuildPcGroup(), 0, 6);
-        root.Controls.Add(BuildToolsPanel(), 0, 7);
-        root.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 8);
-        root.Controls.Add(new Label
+        Control status = BuildStatusCard();
+        root.Controls.Add(status, 0, 0);
+        root.SetColumnSpan(status, 2);
+
+        AddGroupPair(root, 1, BuildServiceGroup(), BuildWebUiGroup(), 155);
+        AddGroupPair(root, 2, BuildMiniGroup(), BuildAutoStartGroup(), 150);
+        AddGroupPair(root, 3, BuildBindGroup(), BuildPcGroup(), 180);
+
+        Control tools = BuildToolsPanel();
+        root.Controls.Add(tools, 0, 4);
+        root.SetColumnSpan(tools, 2);
+
+        root.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 5);
+
+        var footer = new Label
         {
             AutoSize = true,
             Margin = new Padding(0, 6, 0, 0),
             ForeColor = SystemColors.GrayText,
-            Text = "Service = pc-agent.exe  \u00b7  Mini = pc-mini-agent.exe  \u00b7  Web-UI getrennt schaltbar",
-        }, 0, 9);
+            Text = "Service = pc-agent.exe  \u00b7  Mini = pc-mini-agent.exe (Dauerlaeufer)  \u00b7  Web-UI getrennt schaltbar",
+        };
+        root.Controls.Add(footer, 0, 6);
+        root.SetColumnSpan(footer, 2);
 
         return root;
+    }
+
+    /// <summary>
+    /// Zwei gleich hohe Gruppen nebeneinander in einer Zeile (Desktop-Raster).
+    /// </summary>
+    private void AddGroupPair(TableLayoutPanel root, int row, Control left, Control right, int logicalHeight)
+    {
+        int height = LogicalToDeviceUnits(logicalHeight);
+        left.Dock = DockStyle.Fill;
+        left.AutoSize = false;
+        left.Height = height;
+        left.Margin = new Padding(0, 0, 7, 12);
+        right.Dock = DockStyle.Fill;
+        right.AutoSize = false;
+        right.Height = height;
+        right.Margin = new Padding(7, 0, 0, 12);
+        root.Controls.Add(left, 0, row);
+        root.Controls.Add(right, 1, row);
     }
 
     private Control BuildStatusCard()
@@ -355,7 +375,16 @@ internal sealed class MainForm : Form
     {
         var box = NewGroup("Web-UI (getrennt vom Service)");
         var layout = NewGroupLayout();
-        AddRow(layout, _webUiState);
+        var stateRow = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            AutoSize = true,
+            WrapContents = false,
+            Margin = new Padding(0),
+        };
+        stateRow.Controls.Add(_webUiDot);
+        stateRow.Controls.Add(_webUiState);
+        AddRow(layout, stateRow);
         AddRow(layout, _btnToggleWebUi, 0);
         box.Controls.Add(layout);
         return box;
@@ -363,11 +392,9 @@ internal sealed class MainForm : Form
 
     private Control BuildMiniGroup()
     {
-        var box = NewGroup("Mini-Agent (immer an)");
+        var box = NewGroup("Mini-Agent (Hintergrund, immer an)");
         var layout = NewGroupLayout();
         AddRow(layout, _miniState);
-        AddRow(layout, _btnEnsureMini);
-        AddRow(layout, _chkMiniAutoStart);
         AddRow(layout, _chkMiniLan);
         AddRow(layout, _miniLanHint, 0);
         box.Controls.Add(layout);
@@ -491,15 +518,24 @@ internal sealed class MainForm : Form
     {
         var layout = new TableLayoutPanel
         {
-            ColumnCount = 1,
+            ColumnCount = 3,
+            RowCount = 1,
             Dock = DockStyle.Top,
             AutoSize = true,
-            Margin = new Padding(0, 12, 0, 0),
+            Margin = new Padding(0, 2, 0, 0),
         };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        AddRow(layout, _btnWeb);
-        AddRow(layout, _btnRefresh);
-        AddRow(layout, _btnExit, 0);
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
+        _btnWeb.Dock = DockStyle.Fill;
+        _btnWeb.Margin = new Padding(0, 0, 8, 0);
+        _btnRefresh.Dock = DockStyle.Fill;
+        _btnRefresh.Margin = new Padding(8, 0, 8, 0);
+        _btnExit.Dock = DockStyle.Fill;
+        _btnExit.Margin = new Padding(8, 0, 0, 0);
+        layout.Controls.Add(_btnWeb, 0, 0);
+        layout.Controls.Add(_btnRefresh, 1, 0);
+        layout.Controls.Add(_btnExit, 2, 0);
         return layout;
     }
 
@@ -697,11 +733,11 @@ internal sealed class MainForm : Form
         _statusDetail.Text = detail;
     }
 
-    /// <summary>Mini-Agent-Status holen; bei Autostart auch neu starten.</summary>
+    /// <summary>Mini-Agent-Status holen; laeuft er nicht, selbstheilend neu starten.</summary>
     private async Task RefreshMiniAsync()
     {
         _miniRunning = await _agent.IsMiniRunningAsync();
-        if (!_miniRunning && _settings.MiniAgentAutoStart &&
+        if (!_miniRunning && _agent.MiniExeFound &&
             (DateTime.UtcNow - _lastMiniStart).TotalSeconds >= 20)
         {
             _lastMiniStart = DateTime.UtcNow;
@@ -830,27 +866,6 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void OnMiniAutoStartChanged()
-    {
-        if (_updatingMiniAutoStart)
-        {
-            return;
-        }
-
-        bool enabled = _chkMiniAutoStart.Checked;
-        if (WindowsAutoStart.SetEnabled(enabled, _agent.MiniExePath))
-        {
-            _settings.MiniAgentAutoStart = enabled;
-            _settings.Save();
-            return;
-        }
-
-        Warn("Autostart konnte nicht ge\u00e4ndert werden.");
-        _updatingMiniAutoStart = true;
-        _chkMiniAutoStart.Checked = !enabled;
-        _updatingMiniAutoStart = false;
-    }
-
     /// <summary>
     /// Mini-Agent im LAN erreichbar machen (oder zurueck auf localhost). Der
     /// Mini-Agent liest die Einstellung beim Start; darum wird nur er neu
@@ -873,30 +888,12 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>
-    /// Service-Autostart bei der Windows-Anmeldung. Der Mini-Agent startet den
-    /// Service dann beim eigenen Start einmalig; deshalb setzt das Einschalten
-    /// den Mini-Agent-Autostart mit.
+    /// Service-Autostart bei der Windows-Anmeldung. Der Mini-Agent (laeuft
+    /// ohnehin immer) startet den Service dann beim eigenen Start einmalig.
     /// </summary>
     private void OnServiceAutoStartChanged()
     {
-        bool enabled = _chkServiceAutoStart.Checked;
-
-        if (enabled && !WindowsAutoStart.IsEnabled())
-        {
-            if (!WindowsAutoStart.SetEnabled(true, _agent.MiniExePath))
-            {
-                Warn("Autostart konnte nicht ge\u00e4ndert werden.");
-                _chkServiceAutoStart.Checked = false;
-                return;
-            }
-
-            _updatingMiniAutoStart = true;
-            _chkMiniAutoStart.Checked = true;
-            _updatingMiniAutoStart = false;
-            _settings.MiniAgentAutoStart = true;
-        }
-
-        _settings.ServiceAutoStart = enabled;
+        _settings.ServiceAutoStart = _chkServiceAutoStart.Checked;
         _settings.Save();
         UpdateControls();
     }
@@ -916,8 +913,8 @@ internal sealed class MainForm : Form
                 ? "Service aus \u00b7 Web-UI bleibt an, wenn der Service startet."
                 : "Service aus \u00b7 Web-UI bleibt aus, wenn der Service startet.");
         _btnWeb.Enabled = running && _webUiEnabled;
-        _btnEnsureMini.Enabled = !_miniRunning && _agent.MiniExeFound;
-        _chkMiniAutoStart.Enabled = _agent.MiniExeFound;
+        // Web-UI-Dot: gruen = an, gelb = aus, grau = Service aus.
+        _webUiDotColor = !_processRunning ? DotStopped : (_webUiEnabled ? DotRunning : DotStarting);
         _chkMiniLan.Enabled = _agent.MiniExeFound;
         _chkServiceAutoStart.Enabled = _agent.MiniExeFound;
         _trayWebUi.Text = _btnToggleWebUi.Text;
@@ -940,6 +937,7 @@ internal sealed class MainForm : Form
         _trayStart.Enabled = _btnStart.Enabled;
         _trayStop.Enabled = _btnStop.Enabled;
         _dot.Invalidate();
+        _webUiDot.Invalidate();
     }
 
     private static string Shorten(string text, int max) =>
