@@ -593,7 +593,9 @@
     <string name="chat_subtitle">Live-Unterhaltung mit dem Assistenten</string>
     <string name="chat_live">Live · aktualisiert alle 2 s</string>
     <string name="chat_live_short">Live</string>
+    <string name="chat_live_working">Arbeitet</string>
     <string name="chat_assistant_name">Assistent</string>
+    <string name="chat_assistant_working">Assistent arbeitet</string>
     <string name="chat_unavailable">Chat nicht verfügbar. Prüfe, ob der Agent aktuell ist (Route /chat).</string>
     <string name="chat_empty">Noch keine Nachrichten in dieser Unterhaltung.</string>
     <string name="chat_no_sessions">Noch keine Unterhaltungen vorhanden.</string>

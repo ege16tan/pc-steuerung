@@ -57,6 +57,7 @@ pub struct SessionMessages {
     pub session: SessionInfo,
     pub messages: Vec<ChatMessage>,
     pub total: usize,
+    pub working: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +256,7 @@ pub fn session_messages_in(
     let header = parse_session_header(&text).ok_or(ChatError::Read)?;
     let title = extract_title(&text);
     let mut messages = extract_messages(&text);
+    let working = extract_working(&text);
     let total = messages.len();
     if messages.len() > limit {
         messages.drain(0..total - limit);
@@ -269,6 +271,7 @@ pub fn session_messages_in(
         },
         messages,
         total,
+        working,
     })
 }
 
@@ -478,6 +481,26 @@ pub fn extract_messages(text: &str) -> Vec<ChatMessage> {
     messages
 }
 
+/// Laufender Turn? `true`, wenn ein `turn/start` gesehen wurde und kein
+/// spaeteres `turn/end` folgt. Alte Sitzungen ohne Turn-Events ergeben `false`.
+pub fn extract_working(text: &str) -> bool {
+    let mut working = false;
+    for line in text.lines() {
+        if !line.contains("turn/start") && !line.contains("turn/end") {
+            continue;
+        }
+        let Some(value) = parse_line(line) else {
+            continue;
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("turn/start") => working = true,
+            Some("turn/end") => working = false,
+            _ => {}
+        }
+    }
+    working
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,6 +551,26 @@ mod tests {
         );
         assert_eq!(strip_system_reminders("<system-reminder>offen"), "<system-reminder>offen");
         assert_eq!(strip_system_reminders("  nur Text  "), "nur Text");
+    }
+
+    #[test]
+    fn working_leaf_turn_start_bis_turn_end() {
+        let offen = [
+            r#"{"type":"session","version":4,"id":"s1","cwd":"D:\\x"}"#,
+            r#"{"type":"turn/start","seq":1}"#,
+            r#"{"type":"user/message","seq":2,"time":1,"data":{"content":[{"type":"text","text":"Hallo"}]}}"#,
+        ]
+        .join("\n");
+        assert!(extract_working(&offen));
+
+        let beendet = format!("{offen}\n{}\n", r#"{"type":"turn/end","seq":3}"#);
+        assert!(!extract_working(&beendet));
+
+        let wieder_offen = format!("{beendet}{}\n", r#"{"type":"turn/start","seq":4}"#);
+        assert!(extract_working(&wieder_offen));
+
+        let ohne_turn = sample_log();
+        assert!(!extract_working(&ohne_turn));
     }
 
     #[test]

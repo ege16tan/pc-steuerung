@@ -178,6 +178,16 @@ class ChatTest {
     }
 
     @Test
+    fun chatMessages_liestWorkingTolerant() {
+        val basis = """{"session":{"id":"s"},"messages":[],"total":0,"working":%s}"""
+        assertTrue(parseChatMessages(basis.format("true"))!!.working)
+        assertEquals(false, parseChatMessages(basis.format("false"))!!.working)
+        assertEquals(false, parseChatMessages("""{"session":{"id":"s"},"messages":[]}""")!!.working)
+        assertEquals(false, parseChatMessages(basis.format("\"ja\""))!!.working)
+        assertEquals(false, parseChatMessages(basis.format("null"))!!.working)
+    }
+
+    @Test
     fun chatMessages_leereNachrichtenlisteMitTotal() {
         val chat = parseChatMessages(
             """{"session":{"id":"session-x","title":"Leer"},"messages":[],"total":12}"""

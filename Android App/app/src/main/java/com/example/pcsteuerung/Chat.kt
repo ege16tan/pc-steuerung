@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -116,6 +117,7 @@ data class ChatMessages(
     val updatedAt: Long = 0L,
     val messages: List<ChatMessage> = emptyList(),
     val total: Int = 0,
+    val working: Boolean = false,
 )
 
 /** Text tolerant lesen: fehlend, null oder kein String ergibt "". */
@@ -204,6 +206,7 @@ fun parseChatMessages(body: String): ChatMessages? {
             updatedAt = session?.chatLong("updated_at") ?: 0L,
             messages = messages,
             total = json.chatInt("total", messages.size),
+            working = json.optBoolean("working", false),
         )
     }.getOrNull()
 }
@@ -302,8 +305,9 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
 
     val listState = rememberLazyListState()
     val lastMessage = messages.lastOrNull()
+    val working = shownDetail?.working == true
     var lastScrolledSession by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(current?.id, messages.size, lastMessage?.seq, lastMessage?.text) {
+    LaunchedEffect(current?.id, messages.size, lastMessage?.seq, lastMessage?.text, shownDetail?.working) {
         if (messages.isNotEmpty()) {
             // Nur automatisch ans Ende springen, wenn der Nutzer unten liest -
             // wer gerade weiter oben scrollt, soll nicht weggerissen werden.
@@ -313,7 +317,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
             val sessionChanged = lastScrolledSession != current?.id
             val atBottom = sessionChanged || info.visibleItemsInfo.isEmpty() ||
                 firstVisible + info.visibleItemsInfo.size >= messages.size - 2
-            if (atBottom) listState.animateScrollToItem(messages.lastIndex)
+            if (atBottom) listState.animateScrollToItem(if (working) messages.size else messages.lastIndex)
             lastScrolledSession = current?.id
         }
     }
@@ -419,7 +423,9 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.chat_live_short),
+                        text = stringResource(
+                            if (working) R.string.chat_live_working else R.string.chat_live_short
+                        ),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (live) MaterialTheme.colorScheme.onPrimaryContainer
@@ -481,6 +487,11 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         ) { _, message ->
                             ChatMessageRow(message, Modifier.animateItem())
                         }
+                        if (working) {
+                            item(key = "chat-working") {
+                                ChatWorkingIndicator(Modifier.animateItem())
+                            }
+                        }
                     }
                 }
             }
@@ -503,6 +514,73 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
             )
+        }
+    }
+}
+
+/** Dezenter Indikator fuer einen laufenden Assistenten-Turn. */
+@Composable
+private fun ChatWorkingIndicator(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "chatWorking")
+    val phase = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "chatWorkingPhase",
+    )
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.tertiary,
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Star,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Row(
+            modifier = Modifier.weight(1f).padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.chat_assistant_working),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            repeat(3) { index ->
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 1.5.dp)
+                        .size(5.dp)
+                        .graphicsLayer {
+                            // Gestaffelt: jeder Punkt ist 1/3 der 700ms-Periode versetzt.
+                            val local = ((phase.value - index) % 3f + 3f) % 3f
+                            val pulse = if (local < 1f) kotlin.math.sin(local * Math.PI).toFloat() else 0f
+                            scaleX = 0.7f + 0.3f * pulse
+                            scaleY = 0.7f + 0.3f * pulse
+                            alpha = 0.3f + 0.7f * pulse
+                        }
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant)
+                )
+            }
         }
     }
 }
