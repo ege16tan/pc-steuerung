@@ -23,6 +23,7 @@ Dieser Ordner enthält die technische Dokumentation des Projekts. Für den schne
 | [`architecture/steam-plugin-und-kacheln.md`](architecture/steam-plugin-und-kacheln.md) | Abgeschlossene technische Checkliste; Steam zeigt aktuell nur Ladezustand und Spielname |
 | [`architecture/webui-konzept.md`](architecture/webui-konzept.md) | Historischer Entwurf und Abgleich der Web-UI-Phasen 1–4 |
 | [`architecture/mini-agent-android.md`](architecture/mini-agent-android.md) | Mini-Agent, Service-Autostart, Android-Anbindung, Web-UI getrennt |
+| [`architecture/installer-und-updates.md`](architecture/installer-und-updates.md) | Updatefähiger Inno-Setup-Installer (Upgrade, Prozesse stoppen, Daten erhalten) |
 | [`decisions/ADR-001-desktop-app.md`](decisions/ADR-001-desktop-app.md) | Desktop-App mit Fenster und Tray; Service-Autostart über Mini-Agent (Nachtrag 2026-12-15) |
 | [`decisions/ADR-002-windows-auto-logon.md`](decisions/ADR-002-windows-auto-logon.md) | One-Shot-Auto-Login nach Wake-on-LAN |
 | [`projektstruktur.md`](projektstruktur.md) | Vorschlag zur Projekt- und Vault-Struktur; nicht verbindlich |

@@ -51,10 +51,14 @@ Status).
   `app\keystore.properties` + `.jks`; ohne Keystore gibt es kein updatefähiges APK –
   genau das fehlte v0.13.0 zuerst) und `Desktop App\build.ps1`. Hochladen mit
   `gh release upload <tag> <datei> --repo ege16tan/pc-steuerung`; das APK **muss**
-  `app-release.apk` heißen, weil der In-App-Updater genau diesen Namen sucht. Für
-  den Desktop-Updater muss das Standard-Build-Artefakt `dist\PC Steuerung.exe`
-  (framework-abhängig, nicht `-SelfContained`) unter exakt diesem Namen
-  (`PC Steuerung.exe`) hochgeladen werden.
+  `app-release.apk` heißen, weil der Android-In-App-Updater genau diesen Namen
+  sucht. Desktop-Updates laufen **nicht** über die App, sondern über den Installer:
+  `installer\build-installer.ps1` (Inno Setup 6.3+ oder 7) baut den aktuellen
+  Stand inklusive `dist\PC-Steuerung-Setup-<version>.exe` (Version aus
+  `Desktop App\PcSteuerung.App.csproj`). Update = neue Setup-Datei über die
+  vorhandene Installation laufen lassen (gleiche AppId): App/Service/Mini-Agent
+  werden beendet, der Datenordner bleibt erhalten, danach startet die App wieder.
+  Einen In-App-Updater der Desktop-App gibt es bewusst nicht.
 - **Debug/Notfall (alt, bleibt vorerst):** `scripts\start-agent.bat` (Agent + PowerShell-Tray),
   `scripts\start-agent-debug.bat` (sichtbare Konsole + `agent.log` live),
   `scripts\start-tray.bat`. Web-UI: `http://127.0.0.1:8000/`.
@@ -354,8 +358,11 @@ Status).
 - Android-Texte liegen in `res/values/strings.xml`; neue UI-Texte dort ergänzen.
 - Android-Build: `cd "Android App"` → `gradlew.bat assembleDebug`
   (APK: `app/build/outputs/apk/debug/app-debug.apk`).
-- Windows-Installer: Rust-Build + Launcher + Inno Setup mit
-  `installer/build-installer.ps1`; Installation pro Benutzer, ohne Admin-Rechte.
+- Windows-Installer: `installer\build-installer.ps1` (braucht Inno Setup 6.3+
+  oder 7) baut Desktop-App, Rust-Agenten und `dist\PC-Steuerung-Setup-<version>.exe`;
+  Installation pro Benutzer ohne Admin-Rechte, upgrade-faehig (gleiche AppId),
+  Tasks: Desktop-Symbol und Mini-Agent-Autostart (HKCU-Run `PCMiniAgent`).
+  Details: `docs/architecture/installer-und-updates.md`.
 - Android-Ersteinrichtung: PC-Web-UI zeigt einen QR-Code mit PC-Name/IP/Port und
   optional der WoL-MAC; Android scannt ihn. Zugangsdaten werden nie im QR-Code abgelegt.
 - WoL: nur zuverlässig mit Ethernet; BIOS/UEFI WoL-Einstellungen nötig.

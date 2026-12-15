@@ -106,10 +106,18 @@ festlegen.
 direkt aus der EXE. Das App-Icon selbst erzeugt `scripts\build-icon.ps1` aus den
 Android-Vektoren (`assets\PC Steuerung.ico`).
 
-Der Installer wird mit Inno Setup 6/7 und `installer\build-installer.ps1`
-gebaut. Er installiert pro Benutzer und öffnet danach die PC-Einrichtung. In Android „QR-Code vom PC
-scannen“ wählen. Der QR-Code enthält PC-Name, IP, Port und – falls im
-PC-Setup hinterlegt – die WoL-MAC; Zugangsdaten werden nie übertragen.
+Der Installer wird mit Inno Setup 6.3+ (oder 7) und `installer\build-installer.ps1`
+gebaut (Version aus der Desktop-App, Ergebnis `dist\PC-Steuerung-Setup-<version>.exe`).
+Er installiert pro Benutzer (Desktop-App, `pc-agent.exe`, `pc-mini-agent.exe`),
+legt auf Wunsch Desktop-Symbol und Mini-Agent-Autostart an und ist **updatefähig**:
+Eine neue Setup-Datei einfach über die bestehende Installation laufen lassen –
+laufende App, Service und Mini-Agent werden beendet, der Datenordner mit
+Zugangsdaten, Einstellungen, Routinen und Plugins bleibt erhalten, danach startet
+die App wieder. Einen In-App-Updater der Desktop-App gibt es bewusst nicht.
+
+Danach in Android „QR-Code vom PC scannen“ wählen. Der QR-Code enthält PC-Name,
+IP, Port und – falls im PC-Setup hinterlegt – die WoL-MAC; Zugangsdaten werden
+nie übertragen.
 
 Optionaler Notfallweg:
 

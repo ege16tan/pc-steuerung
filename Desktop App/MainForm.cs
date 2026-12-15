@@ -45,8 +45,6 @@ internal sealed class MainForm : Form
         ForeColor = SystemColors.GrayText,
     };
 
-    private readonly Button _btnUpdate = NewButton("Update installieren");
-    private TableLayoutPanel? _toolsLayout;
     private readonly Button _btnStart = NewButton("Service starten");
     private readonly Button _btnStop = NewButton("Service stoppen");
     private readonly Button _btnShutdown = NewButton("PC herunterfahren (60 s)", 38);
@@ -147,10 +145,6 @@ internal sealed class MainForm : Form
     private bool _trayHintShown;
     private bool _updatingMiniAutoStart;
     private bool _externalStopDetected;
-    private GithubRelease? _updateRelease;
-    private bool _updateAvailable;
-    private bool _updateBusy;
-    private bool _updateCheckStarted;
 
     public MainForm(EventWaitHandle activation)
     {
@@ -189,7 +183,6 @@ internal sealed class MainForm : Form
         };
         _tray.DoubleClick += (_, _) => ShowWindow();
 
-        _btnUpdate.Click += OnUpdateClick;
         _btnStart.Click += OnStartService;
         _btnStop.Click += OnStopService;
         _btnShutdown.Click += OnShutdownClick;
@@ -504,11 +497,9 @@ internal sealed class MainForm : Form
             Margin = new Padding(0, 12, 0, 0),
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        AddRow(layout, _btnUpdate);
         AddRow(layout, _btnWeb);
         AddRow(layout, _btnRefresh);
         AddRow(layout, _btnExit, 0);
-        _toolsLayout = layout;
         return layout;
     }
 
@@ -588,76 +579,6 @@ internal sealed class MainForm : Form
     {
         await EnsureMiniAgentAsync(showMessage: false);
         await PollAsync();
-        if (!_updateCheckStarted)
-        {
-            _updateCheckStarted = true;
-            _ = CheckForUpdateAsync();
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Update (GitHub-Release, Installation nur per Klick)
-    // -----------------------------------------------------------------------
-
-    /// <summary>
-    /// Hintergrund-Pruefung beim Start: Fehler (offline, Rate-Limit, Release
-    /// ohne Desktop-Paket) bleiben immer still - kein Dialog, kein Hinweis.
-    /// </summary>
-    private async Task CheckForUpdateAsync()
-    {
-        try
-        {
-            GithubRelease release = await GithubReleases.LatestAsync();
-            if (!GithubReleases.IsNewer(release.Tag, GithubReleases.InstalledVersion))
-            {
-                return;
-            }
-
-            _updateRelease = release;
-            _updateAvailable = true;
-            UpdateControls();
-            _tray.ShowBalloonTip(
-                5000,
-                "PC Steuerung",
-                $"Update {release.Tag} verf\u00fcgbar \u2013 im Fenster \u00fcber \u201eUpdate installieren\u201c.",
-                ToolTipIcon.Info);
-        }
-        catch
-        {
-            // Bewusst still: die Pruefung darf den Start nie stoeren.
-        }
-    }
-
-    private async void OnUpdateClick(object? sender, EventArgs e)
-    {
-        if (_updateBusy || _updateRelease is not { } release)
-        {
-            return;
-        }
-
-        _updateBusy = true;
-        _btnUpdate.Enabled = false;
-        _btnUpdate.Text = "Update wird heruntergeladen \u2026";
-        try
-        {
-            string target = Path.Combine(Path.GetTempPath(), "pc-steuerung-update.exe");
-            var progress = new Progress<int>(percent =>
-            {
-                _btnUpdate.Text = percent >= 0
-                    ? $"Update wird heruntergeladen \u2026 {percent} %"
-                    : "Update wird heruntergeladen \u2026";
-            });
-            string file = await GithubReleases.DownloadAsync(release, target, progress);
-            _btnUpdate.Text = "Update wird installiert \u2026";
-            GithubReleases.InstallAndRestart(file);
-            ExitApp();
-        }
-        catch (Exception error)
-        {
-            _updateBusy = false;
-            Warn($"Update fehlgeschlagen: {error.Message}");
-            UpdateControls();
-        }
     }
 
     private async Task PollAsync()
@@ -1007,8 +928,6 @@ internal sealed class MainForm : Form
             ? $"Herunterfahren abbrechen (noch {_pendingSeconds} s)"
             : $"PC herunterfahren ({ShutdownDelaySeconds} s)";
 
-        UpdateButtonRow();
-
         _tray.Icon = _state switch
         {
             ServiceState.Running => Icons.Running,
@@ -1025,31 +944,6 @@ internal sealed class MainForm : Form
 
     private static string Shorten(string text, int max) =>
         text.Length <= max ? text : text[..max];
-
-    /// <summary>
-    /// Update-Knopf: nur sichtbar bei verfuegbarem Update; Fortschrittstext
-    /// steht auf dem Knopf und wird vom 2-s-Polling nicht ueberschrieben.
-    /// Die AutoSize-Zeile kollabiert sonst nicht zuverlaessig - Hoehe explizit.
-    /// </summary>
-    private void UpdateButtonRow()
-    {
-        bool visible = _updateAvailable || _updateBusy;
-        _btnUpdate.Visible = visible;
-        if (_toolsLayout is not null && _toolsLayout.RowStyles.Count > 0)
-        {
-            RowStyle row = _toolsLayout.RowStyles[0];
-            row.SizeType = visible ? SizeType.AutoSize : SizeType.Absolute;
-            row.Height = visible ? 0 : 0;
-        }
-
-        if (!_updateBusy)
-        {
-            _btnUpdate.Enabled = _updateAvailable;
-            _btnUpdate.Text = _updateRelease is { } release
-                ? $"Update installieren ({release.Tag})"
-                : "Update installieren";
-        }
-    }
 
     // -----------------------------------------------------------------------
     // Aktionen

@@ -12,6 +12,7 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 - **Warnungen:** Schwellenregeln mit Dauer, die vom Agenten ausgewertet und von Android gemeldet werden.
 - **Wake & Login:** optionaler einmaliger Windows-Login nach WoL über `\PC Agent WoL`.
 - **Mini-Agent + Service-Autostart:** `pc-mini-agent.exe` läuft dauerhaft ab der Windows-Anmeldung (HKCU-Run, Standard an) und startet `pc-agent.exe` beim Anmelden einmalig (`ServiceAutoStart`) oder auf Anforderung. Optional im LAN erreichbar (Desktop-Checkbox). Die Android-App kann den Service öffnen/schließen, solange sie sichtbar ist.
+- **Installer (Inno Setup, updatefähig):** `installer\build-installer.ps1` baut `dist\PC-Steuerung-Setup-<version>.exe`; eine neue Setup-Datei aktualisiert eine vorhandene Installation (gleiche AppId), beendet App/Service/Mini-Agent und lässt den Datenordner unangetastet. Kein In-App-Updater der Desktop-App.
 - **Steam:** Erkennung von Steam/Millennium und aktive Downloads mit Spielname. Prozent, Tempo und Restzeit wurden bewusst entfernt.
 
 ## Versionsstand im Quellcode
@@ -21,7 +22,7 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 | Rust-Agent | 0.17.0 | `PC Agent Rust/Cargo.toml` |
 | Desktop-App | 0.17.0 | `Desktop App/PcSteuerung.App.csproj` |
 | Android-App | 0.17.0, versionCode 30 | `Android App/app/build.gradle.kts` |
-| Installer | 0.16.0 | `installer/pc-steuerung.iss` |
+| Installer | 0.20.0 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
 | Release-Notizen | bis v0.20.0 vorhanden | `docs/releases/` |
 
 Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 halten historische Release-Stände fest; sie beweisen nicht, dass die Komponenten im aktuellen Arbeitsbaum dieselbe Version haben.
@@ -36,7 +37,7 @@ Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 h
 
 ## Bekannte offene Doku-/Produktarbeit
 
-- Versionsnummern und Android-versionCode zwischen Agent, Desktop, Installer und App abstimmen, bevor ein Release gebaut wird.
+- Versionsnummern und Android-versionCode zwischen Agent (0.17.0), Desktop/Installer (0.20.0) und App (0.20.0) abstimmen, bevor ein Release gebaut wird.
 - Web-UI visuell auf Handy, Tablet und Desktop prüfen; Tastaturfokus und Statusfarben prüfen.
 - Screenshots für das README erstellen.
 - `docs/planung-webui.md` enthält noch offene Punkte; SSE für Sensoren/Plugin-Ausgabe ist optional.
