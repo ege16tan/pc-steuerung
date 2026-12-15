@@ -6808,16 +6808,6 @@ private fun HomeScreen(
         ?.let { listOf(it.action, it.time).filter(String::isNotBlank).joinToString(" · ") }
         ?.takeIf { it.isNotBlank() }
         ?: stringResource(R.string.tile_no_events)
-    val controlStatus = when {
-        pendingLeft > 0 -> stringResource(R.string.tile_pending, fmtDuration(pendingLeft))
-        // PC an, Service aus: der Mini-Agent koennte ihn starten.
-        state.status != PcStatus.ONLINE && mini?.reachable == true ->
-            if (mini.mainRunning) stringResource(R.string.service_starting)
-            else stringResource(R.string.service_off_mini_ready)
-        else -> listOf(statusLabel(state.status), active.host)
-            .filter(String::isNotBlank)
-            .joinToString(" · ")
-    }
     // Kurzstatus der Systemwerte-Kachel: nur echte Messwerte zeigen, sonst
     // "Nicht verfügbar" (kein Platzhalter, keine 0 %).
     val sensorsStatus = if (sensors == null ||
@@ -6833,14 +6823,8 @@ private fun HomeScreen(
     }
 
     val tiles = listOf(
-        HomeTileSpec(
-            route = Route.Control,
-            title = stringResource(R.string.tile_control),
-            status = controlStatus,
-            icon = Icons.Default.Home,
-            dotColor = statusColor(state.status),
-            pulsing = state.status == PcStatus.ONLINE,
-        ),
+        // Steuerung hat keine eigene Kachel mehr: das Status-/Aktionspanel oben
+        // zeigt Status/Energieplan/CPU/RAM und oeffnet die Seite ueber "Steuerung".
         // Wake & Login: Kurzstatus aus dem zuletzt gelesenen Registry-Stand.
         HomeTileSpec(
             route = Route.WakeLogin,
