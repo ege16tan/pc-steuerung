@@ -126,10 +126,10 @@ Build-Ordner an. Das ist nur fuer `x86_64-pc-windows-gnu` aktiv.
 
 Der Inno-Setup-Installer wird pro Benutzer installiert und braucht keine
 Administratorrechte. Er installiert `pc-agent.exe` **und** `pc-mini-agent.exe`;
-der Agent wird regulär über die Desktop-App gestartet. Der grosse Agent und die
-App haben keinen Autostart-Eintrag. Der Mini-Agent kann optional in der App für
-die Windows-Anmeldung eingetragen werden (HKCU-Run); der Installer selbst legt
-keinen Autostart an.
+der Agent wird über die Desktop-App oder den Mini-Agenten gestartet. Die
+Desktop-App selbst hat keinen Autostart-Eintrag. Den Mini-Agenten traegt die
+Desktop-App per HKCU-Run ein (Standard an); der Installer selbst legt keinen
+Autostart an.
 
 Mit Inno Setup 6/7:
 
@@ -152,13 +152,22 @@ oeffnen. Gruen = laeuft, grau = gestoppt, orange = Port belegt.
 
 ## Start bei der Anmeldung
 
-Der grosse Agent und die Desktop-App starten weiterhin **nicht** automatisch mit
-Windows. Die frühere Aufgabe `\\PC Steuerung Tray` bleibt deaktiviert.
+Die Desktop-App startet **nicht** automatisch mit Windows; die frühere Aufgabe
+`\\PC Steuerung Tray` bleibt deaktiviert.
 
-Optional kann die Desktop-App den schlanken **Mini-Agenten** beim Anmelden
-starten (Checkbox „Mini-Agent mit Windows starten"; HKCU-Run, kein Admin). Der
-Mini-Agent lauscht standardmässig nur auf `127.0.0.1:8001` und startet
-`pc-agent.exe` erst auf Anforderung der App. `scripts\start-agent.bat` und
+Der schlanke **Mini-Agent** laeuft dagegen dauerhaft ab der Windows-Anmeldung
+(HKCU-Run `PCMiniAgent`, Checkbox „Mini-Agent mit Windows starten", Standard an;
+kein Admin noetig). Er lauscht standardmaessig nur auf `127.0.0.1:8001` (im LAN
+per Checkbox „Mini-Agent im LAN erreichbar") und startet `pc-agent.exe`:
+
+- einmalig beim eigenen Start, wenn `ServiceAutoStart` in
+  `desktop-settings.json` gesetzt ist (Checkbox „Service mit Windows starten",
+  Standard an, Echtbetrieb `PC_AGENT_SIMULATE=0`), oder
+- auf Anforderung von Desktop-App/Android (`POST /mini/start-main`).
+
+Ein bewusst gestoppter Service bleibt aus, bis er manuell oder beim naechsten
+Anmelden wieder startet. Die Web-UI hat ihren eigenen Zustand in `webui.json`;
+Service-Start/-Stop aendert ihn nicht. `scripts\start-agent.bat` und
 `scripts\start-tray.bat` bleiben Notfallwege. Die schmale Aufgabe
 `\PC Agent WoL` dient ausschliesslich dem One-Shot-Auto-Login nach Wake-on-LAN
 (siehe ADR-002), nicht dem Agent-Autostart.
@@ -173,9 +182,13 @@ Mini-Agent lauscht standardmässig nur auf `127.0.0.1:8001` und startet
 - `PC_AGENT_BIND`            Bind-Adresse (Standard `0.0.0.0`): `127.0.0.1` = nur PC,
                               eigene IP = nur dieses Interface.
 - `PC_AGENT_WEBUI`           `0` startet mit ausgeschalteter Web-UI; die API bleibt
-                              aktiv. Laufzeit: `POST /webui?enabled=0|1` (admin).
+                              aktiv. Gilt nur als Startwert, solange `webui.json`
+                              im Datenordner fehlt. Laufzeit: `POST /webui?enabled=0|1`
+                              (admin) schreibt `webui.json`; Service-Start/-Stop
+                              aendert den Zustand nicht.
 - `PC_AGENT_MINI_PORT`       Port des Mini-Agenten (Standard 8001).
 - `PC_AGENT_MINI_BIND`       Bind-Adresse des Mini-Agenten (Standard `127.0.0.1`;
+                              ohne Env gilt `MiniLan` aus `desktop-settings.json`,
                               `0.0.0.0` nur bewusst fuer LAN-Zugriff).
 - `PC_AGENT_DATA`            Optionaler Datenordner (absolut oder relativ zur EXE).
 - `PC_AGENT_CORS`            Komma-getrennte Origins, die die Geräteliste im

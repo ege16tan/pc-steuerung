@@ -3376,7 +3376,7 @@ private fun ControlTab(
                         Text(
                             text = when {
                                 state.status == PcStatus.ONLINE -> stringResource(R.string.service_running)
-                                miniReachable && mini?.mainRunning == true -> stringResource(R.string.service_starting)
+                                miniReachable && mini.mainRunning -> stringResource(R.string.service_starting)
                                 miniReachable -> stringResource(R.string.service_off_mini_ready)
                                 else -> stringResource(R.string.service_off_mini_missing)
                             },

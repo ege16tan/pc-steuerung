@@ -94,8 +94,9 @@ angemeldet ist; ein nachtraegliches "jetzt aber" gibt es nicht.
   einen Boot den Desktop, wenn ARM gesetzt war. Danach ist der Zustand wieder
   normal. BitLocker/Secure Boot ersetzen das nicht; wer das nicht will, hebt
   die Vormerkung nach dem Wecken am laufenden PC wieder auf.
-- **Kein Autostart:** Der Task startet den Agenten nicht und ist kein Dienst;
-  die Aussage "es gibt bewusst keinen Autostart-Eintrag" bleibt gueltig.
+- **Kein Autostart durch diesen Task:** Der Task startet den Agenten nicht und
+  ist kein Dienst. Der seit 15.12.2026 bestehende Service-Autostart laeuft
+  unabhaengig davon ueber den Mini-Agenten (ADR-001-Nachtrag 2026-12-15).
 - **`/unlock`, `--check-wol-flag` und `wol_flag.json` entfallen.** `AGENTS.md`
   und `SECURITY.md` beschreiben jetzt den neuen Weg.
 
