@@ -1,6 +1,12 @@
 package com.example.pcsteuerung
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -290,6 +296,16 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
+    // Sanft atmender Live-Punkt, solange die Abfrage erfolgreich ist.
+    val livePulse by rememberInfiniteTransition(label = "chatLivePulse").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "chatLivePulseAlpha",
+    )
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         // Dezenter Live-Hinweis: Punkt farbig, solange die letzte Abfrage geklappt hat.
@@ -302,7 +318,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                     .size(7.dp)
                     .clip(CircleShape)
                     .background(
-                        if (live) MaterialTheme.colorScheme.primary
+                        if (live) MaterialTheme.colorScheme.primary.copy(alpha = livePulse)
                         else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                     )
             )
@@ -416,8 +432,11 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(messages) { message ->
-                            ChatBubble(message)
+                        items(
+                            items = messages,
+                            key = { message -> "${message.seq}:${message.role}:${message.time}" },
+                        ) { message ->
+                            ChatBubble(message, Modifier.animateItem())
                         }
                     }
                 }
@@ -445,7 +464,7 @@ private fun sessionLabel(session: ChatSession): String {
 
 /** Eine Nachricht als Blase: `user` rechts, `assistant` links. */
 @Composable
-private fun ChatBubble(message: ChatMessage) {
+private fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier) {
     val fromUser = message.role == "user"
     val bubbleColor = if (fromUser) {
         MaterialTheme.colorScheme.primaryContainer
@@ -463,7 +482,7 @@ private fun ChatBubble(message: ChatMessage) {
         RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 6.dp, bottomEnd = 18.dp)
     }
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start,
     ) {
         Surface(

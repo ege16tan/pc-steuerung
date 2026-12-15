@@ -31,13 +31,16 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -47,15 +50,19 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -6549,13 +6556,42 @@ private data class HomeTileSpec(
 
 /** Kachel im Raster: grosse Touch-Flaeche, Material-3-Farben, abgerundet. */
 @Composable
-private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit) {
+private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
+    // Gestaffeltes Einfliegen beim Oeffnen der Startseite + sanftes Druecken.
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { appeared = true }
+    val appearDelay = (index * 45).coerceAtMost(360)
+    val appear by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = tween(durationMillis = 320, delayMillis = appearDelay, easing = FastOutSlowInEasing),
+        label = "tileAppear",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.955f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "tilePress",
+    )
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 132.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                alpha = appear
+                translationY = (1f - appear) * 18.dp.toPx()
+            }
             .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
             .semantics { contentDescription = "${tile.title}: ${tile.status}" },
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -6672,11 +6708,24 @@ private fun HomeHeroPanel(
     val planText = planLabelRes(state.plan).let { res ->
         if (res != -1) stringResource(res) else planLabel(state.plan)
     }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val appear by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(durationMillis = 380, delayMillis = 40, easing = FastOutSlowInEasing),
+        label = "heroAppear",
+    )
     Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(280, easing = FastOutSlowInEasing))
+            .graphicsLayer {
+                alpha = appear
+                translationY = (1f - appear) * 14.dp.toPx()
+            },
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
-        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -6998,8 +7047,8 @@ private fun HomeScreen(
                     )
                 }
             }
-            items(tiles) { tile ->
-                HomeTile(tile = tile, onClick = { onOpen(tile.route) })
+            itemsIndexed(tiles) { index, tile ->
+                HomeTile(tile = tile, onClick = { onOpen(tile.route) }, index = index)
             }
         }
         }
