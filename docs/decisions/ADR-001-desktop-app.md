@@ -59,3 +59,23 @@ Fuer den Wunsch „Mini-Agent laeuft immer, startet den Service auf Anforderung"
 - Die Web-UI ist zusaetzlich getrennt vom Service schaltbar
   (`PC_AGENT_WEBUI`, `POST /webui`); das war nicht Teil des urspruenglichen ADR,
   aendert aber die Grundentscheidung nicht.
+
+## Nachtrag 2026-12-15: Service-Autostart ueber den Mini-Agenten, Web-UI dauerhaft getrennt
+
+Die Entscheidung „kein Autostart" gilt weiterhin fuer die **Desktop-App**
+(`PC Steuerung.exe`). Fuer den **Service** (`pc-agent.exe`) gibt es jetzt einen
+Autostart ueber den Mini-Agenten:
+
+- Der Mini-Agent-Autostart (`PCMiniAgent`, HKCU-Run) ist standardmaessig **an**.
+- Neues Feld `ServiceAutoStart` in `desktop-settings.json` (Checkbox „Service mit
+  Windows starten", Standard an): Der Mini-Agent startet beim eigenen Anmelden
+  einmalig `pc-agent.exe` im Echtbetrieb mit der gespeicherten Bind-Adresse.
+  Ein bewusst gestoppter Service bleibt gestoppt (kein periodisches Nachstarten).
+- Der Mini-Agent bleibt der einzige Start-/Stopp-Weg fuer das Handy (optional im
+  LAN per Checkbox „Mini-Agent im LAN erreichbar"); Android spricht ihn nur im
+  Vordergrund an.
+- Der Web-UI-Zustand liegt dauerhaft in `webui.json` und wird nur von
+  `POST /webui` geaendert. Service-Start/-Stop (Desktop, Mini, Android) schaltet
+  die Web-UI nicht mehr um; `PC_AGENT_WEBUI` ist nur noch Startwert, solange die
+  Datei fehlt.
+- Details: `docs/architecture/mini-agent-android.md`.

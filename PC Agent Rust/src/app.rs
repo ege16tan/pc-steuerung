@@ -225,6 +225,9 @@ pub struct App {
     pub login_limiter: Mutex<crate::app::LoginLimiter>,
     /// Live-Updates (SSE) und CORS-Allowlist fuer die Geraeteliste.
     pub live: crate::live::LiveHub,
+    /// Gespeicherter Web-UI-Zustand (`webui.json`). Service-Start/Stop aendert
+    /// ihn nicht; nur `POST /webui` schreibt hier.
+    pub webui_file: PathBuf,
 }
 
 impl App {
@@ -244,10 +247,15 @@ impl App {
             .ok()
             .and_then(|path| path.parent().map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("."));
+        let webui_file = base_dir.join("webui.json");
+        let webui_enabled = initial_webui_enabled(
+            load_webui_setting(&webui_file),
+            std::env::var("PC_AGENT_WEBUI").ok().as_deref(),
+        );
         App {
             inner: Mutex::new(InnerApp {
                 simulate,
-                webui_enabled: std::env::var("PC_AGENT_WEBUI").map(|v| v != "0").unwrap_or(true),
+                webui_enabled,
                 sim_plan: None,
                 pending_at: None,
                 pending_seconds: 0,
@@ -277,8 +285,39 @@ impl App {
             warnings: Mutex::new(warnings),
             login_limiter: Mutex::new(LoginLimiter::default()),
             live: crate::live::LiveHub::new(crate::live::cors_origins_from_env()),
+            webui_file,
         }
     }
+}
+
+/// Inhalt von `webui.json` (eigener Web-UI-Zustand, getrennt vom Service).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct WebUiSetting {
+    enabled: bool,
+}
+
+/// Liest `webui.json`; None, wenn die Datei fehlt oder unlesbar ist.
+fn load_webui_setting(path: &Path) -> Option<bool> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<WebUiSetting>(&text).ok())
+        .map(|setting| setting.enabled)
+}
+
+/// Schreibt `webui.json` (ersetzt die Datei). Nur `POST /webui` ruft das auf.
+pub fn save_webui_setting(path: &Path, enabled: bool) -> std::io::Result<()> {
+    let body = serde_json::to_string(&WebUiSetting { enabled })
+        .map_err(std::io::Error::other)?;
+    std::fs::write(path, body)
+}
+
+/// Startwert der Web-UI: `webui.json` hat Vorrang vor `PC_AGENT_WEBUI`, sonst
+/// bleibt die Web-UI an. So schaltet ein Service-Start/-Stop die Web-UI nicht um.
+pub fn initial_webui_enabled(persisted: Option<bool>, env_value: Option<&str>) -> bool {
+    if let Some(enabled) = persisted {
+        return enabled;
+    }
+    env_value.map(|value| value != "0").unwrap_or(true)
 }
 
 /// Bind-Adresse aus `PC_AGENT_BIND` (Standard `0.0.0.0`).
@@ -395,6 +434,30 @@ mod tests {
         // Unbekannt/leer (alte Dateien) -> admin, damit niemand ausgesperrt wird.
         assert_eq!(parse_role(""), ROLE_ADMIN);
         assert_eq!(parse_role("chef"), ROLE_ADMIN);
+    }
+
+    #[test]
+    fn webui_zustand_hat_vorrang_vor_env() {
+        // Erster Start: Env entscheidet (Kompatibilitaet), sonst an.
+        assert!(initial_webui_enabled(None, None));
+        assert!(initial_webui_enabled(None, Some("1")));
+        assert!(!initial_webui_enabled(None, Some("0")));
+        // Gespeicherter Zustand gewinnt: Service-Neustart schaltet die Web-UI nicht um.
+        assert!(initial_webui_enabled(Some(true), Some("0")));
+        assert!(!initial_webui_enabled(Some(false), Some("1")));
+    }
+
+    #[test]
+    fn webui_datei_rundreise() {
+        let dir = std::env::temp_dir().join(format!("pc-agent-webui-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("webui.json");
+        assert_eq!(load_webui_setting(&path), None);
+        save_webui_setting(&path, false).unwrap();
+        assert_eq!(load_webui_setting(&path), Some(false));
+        save_webui_setting(&path, true).unwrap();
+        assert_eq!(load_webui_setting(&path), Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

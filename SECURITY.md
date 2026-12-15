@@ -89,9 +89,18 @@ Da es sich um ein privates Entwicklungsprojekt handelt, bitte **keine
 - **Mini-Agent:** `pc-mini-agent.exe` lauscht standardmäßig nur auf
   `127.0.0.1:8001`. Schreibende Aufrufe (`/mini/start-main`, `/mini/stop-main`,
   `/wake`) von localhost brauchen `X-PC-Steuerung: 1`; für entfernte Aufrufe ist
-  eine `admin`-Anmeldung aus `credentials.json` nötig. `PC_AGENT_MINI_BIND=0.0.0.0`
-  öffnet ihn bewusst im LAN. Der optionale Autostart liegt als HKCU-Run-Eintrag
-  im Benutzerprofil und startet nur den Mini-Agenten, nicht den grossen Agenten.
+  eine `admin`-Anmeldung aus `credentials.json` nötig (ohne Zugangsdaten werden
+  sie abgelehnt). Die Desktop-Checkbox „Mini-Agent im LAN erreichbar“
+  (`DesktopSettings.MiniLan`) bzw. `PC_AGENT_MINI_BIND=0.0.0.0` öffnet ihn
+  bewusst im LAN; `GET /mini/ping` ist dann ohne Login lesbar (nur Version,
+  `main_running`, Port und Alter/Quelle des letzten Stopps). Der HKCU-Run-Eintrag
+  `PCMiniAgent` (Standard an) startet den Mini-Agenten; bei `ServiceAutoStart`
+  startet er einmalig `pc-agent.exe` im Echtbetrieb (`PC_AGENT_SIMULATE=0`).
+  Die Android-App spricht den Mini-Agenten nur im Vordergrund an
+  (`STARTED`) – es gibt keine Hintergrundverbindung.
+- **Web-UI-Zustand:** liegt in `<Datenordner>\webui.json`; nur
+  `POST /webui?enabled=0|1` (nur `admin` mit CSRF) ändert ihn. Service-Start/Stop
+  schaltet die Web-UI nicht um.
 - Nur für das **eigene Heimnetz** gedacht
 - **Kein** Internet-Zugriff, kein VPN, kein Port-Forwarding
 - Simulationsmodus schützt vor versehentlichen PC-Aktionen, ist aber kein

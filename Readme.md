@@ -72,20 +72,26 @@ grün „läuft", grau „gestoppt", rot bei Fehlern), Service starten/stoppen, 
 kombinierter Herunterfahren/Abbrechen-Knopf, Ruhezustand, eine getrennt schaltbare
 Web-UI, den Mini-Agenten und Beenden.
 Das X versteckt nur ins Tray. Der Watchdog startet `pc-agent.exe` automatisch,
-solange die App läuft – einen **Autostart des grossen Agenten oder der App gibt
-es bewusst nicht**.
+solange die App läuft; die Desktop-App selbst startet **nicht** mit Windows.
 
-**Mini-Agent (immer an, startet den Service auf Anforderung):**
-`pc-mini-agent.exe` läuft dauerhaft auf `127.0.0.1:8001` und startet `pc-agent.exe`
-erst, wenn die Desktop-App (Watchdog oder „Service starten") es verlangt. Die
-Checkbox **„Mini-Agent mit Windows starten (Anmeldung)"** legt dafür einen
-HKCU-Run-Eintrag an (kein Admin nötig, standardmässig aus). Der grosse Agent
-bleibt aus, bis die App ihn anfordert.
+**Mini-Agent (immer an) + Service-Autostart:** `pc-mini-agent.exe` läuft dauerhaft
+ab Windows-Anmeldung (HKCU-Run, standardmässig an) und startet `pc-agent.exe` im
+Echtbetrieb. Mit der Checkbox **„Service mit Windows starten (Anmeldung)"**
+(standardmässig an) startet er den Service beim Anmelden einmalig; ein bewusst
+geschlossener Service bleibt aus. Die Checkbox **„Mini-Agent im LAN erreichbar
+(Port 8001)"** öffnet ihn zusätzlich fürs Handy (schreibende Aufrufe brauchen
+eine Admin-Anmeldung aus der Web-UI).
+
+**Handy: Service starten/schließen:** Die Android-App fragt den Mini-Agenten nur,
+solange sie sichtbar ist. Auf der Steuerungs-Seite gibt es die Karte
+**„PC-Service"**: „Service schließen" beendet `pc-agent.exe`, „Service starten"
+(oder die App neu öffnen) holt ihn zurück. Der Mini-Agent läuft weiter.
 
 **Web-UI getrennt vom Service:** Der Knopf **„Web-UI ausschalten"** schaltet nur
 `/`, `/app.css` und `/app.js` ab; Status-API, Handy und Desktop laufen weiter.
-Der gewählte Zustand gilt beim nächsten Service-Start. Vor der Ersteinrichtung
-ist Abschalten gesperrt, weil die Web-UI die Setup-Seite ist.
+Der Zustand liegt dauerhaft in `webui.json`; Service starten/stoppen ändert die
+Web-UI nicht (bei gestopptem Service ist sie logischerweise nicht erreichbar).
+Vor der Ersteinrichtung ist Abschalten gesperrt, weil die Web-UI die Setup-Seite ist.
 Voraussetzung: .NET 8 Desktop-Runtime (`build.ps1 -SelfContained` baut ohne).
 
 Danach **`http://localhost:8000/`** öffnen und einmalig **Benutzername + Passwort**

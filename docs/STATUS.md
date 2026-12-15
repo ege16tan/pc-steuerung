@@ -1,4 +1,4 @@
-# Projektstatus – 02.12.2026
+# Projektstatus – 15.12.2026
 
 Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orientierung, kein Ersatz für die technischen Details in `AGENTS.md` und den Komponenten-READMEs.
 
@@ -11,6 +11,7 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 - **Routinen:** Uhrzeit-, manuelle und Ereignis-Auslöser, Bedingungen, Aktionsketten mit Wartezeiten sowie Laufverlauf.
 - **Warnungen:** Schwellenregeln mit Dauer, die vom Agenten ausgewertet und von Android gemeldet werden.
 - **Wake & Login:** optionaler einmaliger Windows-Login nach WoL über `\PC Agent WoL`.
+- **Mini-Agent + Service-Autostart:** `pc-mini-agent.exe` läuft dauerhaft ab der Windows-Anmeldung (HKCU-Run, Standard an) und startet `pc-agent.exe` beim Anmelden einmalig (`ServiceAutoStart`) oder auf Anforderung. Optional im LAN erreichbar (Desktop-Checkbox). Die Android-App kann den Service öffnen/schließen, solange sie sichtbar ist.
 - **Steam:** Erkennung von Steam/Millennium und aktive Downloads mit Spielname. Prozent, Tempo und Restzeit wurden bewusst entfernt.
 
 ## Versionsstand im Quellcode
@@ -29,8 +30,8 @@ Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 h
 
 - Der Agent bindet standardmäßig an `0.0.0.0:8000`, damit Geräte im LAN zugreifen können. Die Windows-Firewall soll auf `LocalSubnet` begrenzt bleiben; keine Router-Portfreigabe.
 - Das Agent-Binary startet mit Simulation (`PC_AGENT_SIMULATE=1`). Die Desktop-App startet den Agenten regulär mit `PC_AGENT_SIMULATE=0`.
-- Es gibt keinen Autostart-Eintrag für `pc-agent.exe` oder die Desktop-App. Der grosse Agent läuft, solange die Desktop-App ihn startet/überwacht. Optional startet der Mini-Agent (`pc-mini-agent.exe`, HKCU-Run, standardmäßig aus) bei der Anmeldung und aktiviert den Service erst auf Anforderung der App. `\PC Agent WoL` ist ausschließlich für den einmaligen Auto-Login-Import.
-- Die Web-UI lässt sich getrennt vom Service abschalten (`POST /webui?enabled=0|1`, nur `admin` mit CSRF); API, Handy und Desktop laufen weiter.
+- Kein Autostart-Eintrag für `pc-agent.exe` oder die Desktop-App. Der Mini-Agent (`pc-mini-agent.exe`, HKCU-Run `PCMiniAgent`, standardmäßig an) startet bei der Anmeldung und startet den Service einmalig, wenn `ServiceAutoStart` in `desktop-settings.json` gesetzt ist (Standard an); sonst erst auf Anforderung von Desktop/Android. `\PC Agent WoL` ist ausschließlich für den einmaligen Auto-Login-Import.
+- Die Web-UI lässt sich getrennt vom Service abschalten (`POST /webui?enabled=0|1`, nur `admin` mit CSRF); API, Handy und Desktop laufen weiter. Der Zustand liegt dauerhaft in `webui.json`; Service-Start/Stop ändert die Web-UI nicht.
 - Beim Auto-Login wird das Windows-Kennwort unverschlüsselt über HTTP im LAN übertragen. Die Funktion ist optional und durch eine ausdrückliche Bestätigungskopfzeile geschützt. Siehe `SECURITY.md` und ADR-002.
 
 ## Bekannte offene Doku-/Produktarbeit

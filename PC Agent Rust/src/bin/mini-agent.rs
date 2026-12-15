@@ -10,9 +10,17 @@
 //! Endpunkte:
 //! - `GET  /mini/ping`        -> `{"app":"pc-steuerung-mini","main_running":bool,...}`
 //! - `POST /mini/start-main`  -> startet pc-agent.exe (Port 8000); optional
-//!   `?bind=0.0.0.0&webui=1`
+//!   `?bind=0.0.0.0` (ohne `bind` gilt `BindAddress` aus `desktop-settings.json`)
 //! - `POST /mini/stop-main`   -> beendet pc-agent.exe
 //! - `POST /wake?mac=...`     -> sendet ein UDP-Magic-Packet
+//!
+//! Die Web-UI hat ihren eigenen, gespeicherten Zustand (`webui.json` des
+//! Agenten). Service-Start/Stop fasst sie deshalb nicht an; `?webui=` bleibt
+//! nur als ausdruecklicher Override.
+//!
+//! Autostart: Ist `ServiceAutoStart` in `desktop-settings.json` gesetzt,
+//! startet der Mini-Agent beim eigenen Start (Windows-Anmeldung) einmalig
+//! pc-agent.exe. Danach gilt wieder: nur auf Anforderung.
 //!
 //! Schreibende Aufrufe von localhost brauchen `X-PC-Steuerung: 1`, entfernte
 //! Aufrufe eine Anmeldung mit Rolle `admin`.
@@ -24,7 +32,59 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Ausschnitt aus `desktop-settings.json` der Desktop-App (C# schreibt
+/// PascalCase-Namen). Fehlende oder kaputte Datei -> Defaults.
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(default)]
+struct DesktopSettingsFile {
+    #[serde(rename = "BindAddress")]
+    bind_address: String,
+    #[serde(rename = "MiniLan")]
+    mini_lan: bool,
+    #[serde(rename = "ServiceAutoStart")]
+    service_auto_start: bool,
+}
+
+fn parse_desktop_settings(text: &str) -> DesktopSettingsFile {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+fn desktop_settings() -> DesktopSettingsFile {
+    fs::read_to_string(data_dir().join("desktop-settings.json"))
+        .map(|text| parse_desktop_settings(&text))
+        .unwrap_or_default()
+}
+
+/// Letzter `stop-main`: (Unix-Sekunden, war der Aufruf remote?). Die
+/// Desktop-App erkennt daran einen Fremd-Stopp (z. B. vom Handy) und laesst
+/// ihren Watchdog pausieren, statt den Service sofort neu zu starten.
+static LAST_STOP: Mutex<Option<(u64, bool)>> = Mutex::new(None);
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn record_stop(remote: bool) {
+    if let Ok(mut guard) = LAST_STOP.lock() {
+        *guard = Some((now_unix(), remote));
+    }
+}
+
+/// JSON-Felder fuer `/mini/ping`: Alter des letzten Stopps (oder `null`) und
+/// ob er remote ausgeloest wurde.
+fn last_stop_fields() -> (String, bool) {
+    let value = LAST_STOP.lock().ok().and_then(|guard| *guard);
+    match value {
+        Some((at, remote)) => (now_unix().saturating_sub(at).to_string(), remote),
+        None => ("null".to_string(), false),
+    }
+}
 
 const PORT: u16 = 8001;
 const MAIN_PORT: u16 = 8000;
@@ -253,22 +313,35 @@ fn mini_port() -> u16 {
         .unwrap_or(PORT)
 }
 
-/// Bind-Adresse des Mini-Agenten (Standard nur localhost).
-fn mini_bind() -> String {
-    match std::env::var("PC_AGENT_MINI_BIND") {
-        Ok(value) => {
-            let trimmed = value.trim();
-            if trimmed.eq_ignore_ascii_case("localhost") || trimmed.parse::<IpAddr>().is_ok() {
+/// Bind-Adresse des Mini-Agenten: Env `PC_AGENT_MINI_BIND` hat Vorrang, sonst
+/// entscheidet `MiniLan` aus `desktop-settings.json` (Standard nur localhost).
+fn resolve_mini_bind(env_value: Option<&str>, settings: &DesktopSettingsFile) -> String {
+    if let Some(value) = env_value {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return if trimmed.eq_ignore_ascii_case("localhost")
+                || trimmed.parse::<IpAddr>().is_ok()
+            {
                 trimmed.to_string()
             } else {
                 log(&format!(
                     "Ungueltige PC_AGENT_MINI_BIND '{trimmed}', nutze 127.0.0.1"
                 ));
                 "127.0.0.1".to_string()
-            }
+            };
         }
-        Err(_) => "127.0.0.1".to_string(),
     }
+    if settings.mini_lan {
+        "0.0.0.0".to_string()
+    } else {
+        "127.0.0.1".to_string()
+    }
+}
+
+/// Bind-Adresse des Mini-Agenten (Standard nur localhost).
+fn mini_bind() -> String {
+    let env_value = std::env::var("PC_AGENT_MINI_BIND").ok();
+    resolve_mini_bind(env_value.as_deref(), &desktop_settings())
 }
 
 /// Wie der Haupt-Agent: gueltige IP oder `localhost`, sonst Standard.
@@ -309,9 +382,25 @@ fn start_main(bind: Option<&str>, webui: Option<bool>) -> Result<bool, String> {
     let mut cmd = Command::new(exe);
     cmd.env("PC_AGENT_PORT", MAIN_PORT.to_string());
     cmd.env("PC_AGENT_SIMULATE", "0");
-    if let Some(bind) = bind {
+    // Bind-Adresse: Parameter hat Vorrang, sonst die Einstellung der
+    // Desktop-App, sonst der Agent-Default (0.0.0.0).
+    let bind_setting = bind
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            let from_settings = desktop_settings().bind_address;
+            if from_settings.trim().is_empty() {
+                None
+            } else {
+                Some(from_settings)
+            }
+        });
+    if let Some(bind) = bind_setting.as_deref() {
         cmd.env("PC_AGENT_BIND", parse_bind(bind));
     }
+    // Web-UI: Der Agent liest seinen eigenen, gespeicherten Zustand
+    // (`webui.json`). Service-Start/-Stop schaltet die Web-UI deshalb nicht um;
+    // `?webui=` bleibt nur ein ausdruecklicher Override.
     if let Some(webui) = webui {
         cmd.env("PC_AGENT_WEBUI", if webui { "1" } else { "0" });
     }
@@ -488,11 +577,14 @@ fn route(
 ) -> (&'static str, String) {
     match (method, path) {
         ("GET", "/mini/ping") => {
+            let (last_stop_seconds, last_stop_remote) = last_stop_fields();
             let body = format!(
-                r#"{{"app":"pc-steuerung-mini","version":"{}","main_running":{},"main_port":{}}}"#,
+                r#"{{"app":"pc-steuerung-mini","version":"{}","main_running":{},"main_port":{},"last_stop_seconds":{},"last_stop_remote":{}}}"#,
                 env!("CARGO_PKG_VERSION"),
                 main_running(),
-                MAIN_PORT
+                MAIN_PORT,
+                last_stop_seconds,
+                last_stop_remote
             );
             ("200 OK", body)
         }
@@ -522,7 +614,13 @@ fn route(
             }
             match stop_main() {
                 Ok(stopped) => {
-                    log(&format!("stop-main: beendet={stopped}"));
+                    if stopped {
+                        record_stop(!local);
+                    }
+                    log(&format!(
+                        "stop-main: beendet={stopped} remote={}",
+                        !local
+                    ));
                     ("200 OK", format!(r#"{{"ok":true,"stopped":{stopped}}}"#))
                 }
                 Err(error) => ("500 Internal Server Error", format!(r#"{{"detail":"{error}"}}"#)),
@@ -565,6 +663,17 @@ fn main() {
         }
     };
     log(&format!("Mini-Agent laeuft auf http://{bind}:{port}"));
+    // Service-Autostart bei der Windows-Anmeldung: einmalig beim eigenen Start,
+    // nicht periodisch. Ein bewusst gestoppter Service bleibt so gestoppt.
+    if desktop_settings().service_auto_start {
+        match start_main(None, None) {
+            Ok(started) => log(&format!(
+                "Autostart: Service {}",
+                if started { "gestartet" } else { "lief bereits" }
+            )),
+            Err(error) => log(&format!("Autostart fehlgeschlagen: {error}")),
+        }
+    }
     for stream in listener.incoming().flatten() {
         std::thread::spawn(move || handle_client(stream));
     }
@@ -603,6 +712,36 @@ mod tests {
         assert_eq!(parse_enabled("false"), Some(false));
         assert_eq!(parse_enabled("1"), Some(true));
         assert_eq!(parse_enabled("vielleicht"), None);
+    }
+
+    #[test]
+    fn desktop_settings_werden_gelesen() {
+        let settings = parse_desktop_settings(
+            r#"{"AutoStart":true,"MiniAgentAutoStart":true,"WebUiEnabled":true,"BindAddress":"192.168.1.50","MiniLan":true,"ServiceAutoStart":true}"#,
+        );
+        assert_eq!(settings.bind_address, "192.168.1.50");
+        assert!(settings.mini_lan);
+        assert!(settings.service_auto_start);
+
+        // Kaputte/leere Datei -> Defaults (nur localhost, kein Autostart).
+        let broken = parse_desktop_settings("kein json");
+        assert!(!broken.mini_lan);
+        assert!(!broken.service_auto_start);
+        assert!(broken.bind_address.is_empty());
+    }
+
+    #[test]
+    fn mini_bind_nutzt_env_dann_lan_schalter() {
+        let local = DesktopSettingsFile::default();
+        let lan = DesktopSettingsFile {
+            mini_lan: true,
+            ..Default::default()
+        };
+        assert_eq!(resolve_mini_bind(None, &local), "127.0.0.1");
+        assert_eq!(resolve_mini_bind(None, &lan), "0.0.0.0");
+        // Env hat Vorrang vor dem LAN-Schalter.
+        assert_eq!(resolve_mini_bind(Some("127.0.0.1"), &lan), "127.0.0.1");
+        assert_eq!(resolve_mini_bind(Some("kaputt"), &lan), "127.0.0.1");
     }
 
     #[test]

@@ -108,6 +108,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -241,13 +242,15 @@ fun httpCall(
     method: String = "GET",
     body: String? = null,
     extraHeaders: Map<String, String> = emptyMap(),
+    connectTimeoutMs: Int = 5000,
+    readTimeoutMs: Int = 5000,
 ): String {
     Log.d(TAG, "HTTP $method ${base + path}")
     val conn = URL(base + path).openConnection() as HttpURLConnection
     try {
         conn.requestMethod = method
-        conn.connectTimeout = 5000
-        conn.readTimeout = 5000
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
         if (auth != null) conn.setRequestProperty(auth.name, auth.value)
         // Zusatz-Kopfzeilen, z. B. X-Allow-Insecure-Autologon (ADR-002).
         extraHeaders.forEach { (name, value) -> conn.setRequestProperty(name, value) }
@@ -1286,6 +1289,14 @@ fun MainApp(
     var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var wakePendingUntil by remember { mutableLongStateOf(0L) }
     var pendingLeft by remember { mutableIntStateOf(0) }
+    // Mini-Agent (`pc-mini-agent.exe`): letzte Antwort von GET /mini/ping.
+    // Wird nur abgefragt, solange die App sichtbar ist - keine Dauerverbindung.
+    var mini by remember { mutableStateOf<MiniStatus?>(null) }
+    // Nach bewusstem "Service schliessen" startet nichts automatisch neu, bis
+    // die App verlassen/neu geoeffnet oder "Service starten" gedrueckt wird.
+    var serviceStoppedByUser by remember { mutableStateOf(false) }
+    var serviceAutoStartTried by remember { mutableStateOf(false) }
+    var showServiceStopConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -2240,6 +2251,69 @@ fun MainApp(
         }
     }
 
+    /**
+     * Aktion an den Mini-Agenten (nur Service starten/schliessen). Die Web-UI
+     * wird hier nie umgeschaltet - sie hat ihren eigenen Schalter.
+     */
+    fun miniAction(path: String, success: String, afterStart: Boolean = false) {
+        val miniBaseUrl = miniBase(active)
+        if (miniBaseUrl == null) {
+            message = context.getString(R.string.service_hint_mini_missing)
+            return
+        }
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                if (afterStart) wakePendingUntil = System.currentTimeMillis() + 25_000
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        httpCall(
+                            miniBaseUrl,
+                            path,
+                            active.authHeader(),
+                            method = "POST",
+                            extraHeaders = mapOf("X-PC-Steuerung" to "1"),
+                            connectTimeoutMs = 2500,
+                            readTimeoutMs = 4000,
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Mini-Agent-Aktion fehlgeschlagen: $path", e)
+                        "Nicht erreichbar: ${e.message ?: "Fehler"}"
+                    }
+                }
+                message = miniErrorMessage(result) ?: success
+                refresh++
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun startServiceViaMini() {
+        serviceStoppedByUser = false
+        serviceAutoStartTried = true
+        miniAction(
+            "/mini/start-main",
+            context.getString(R.string.service_started),
+            afterStart = true,
+        )
+    }
+
+    fun stopServiceViaMini() {
+        serviceStoppedByUser = true
+        miniAction("/mini/stop-main", context.getString(R.string.service_stopped))
+    }
+
+    /** Web-UI-Schalter (getrennt vom Service): nur `/webui?enabled=0|1`. */
+    fun toggleWebUi(enabled: Boolean) {
+        val label = context.getString(
+            if (enabled) R.string.webui_enabled_msg else R.string.webui_disabled_msg
+        )
+        state = state.copy(webUiEnabled = enabled)
+        runAction("/webui?enabled=${if (enabled) 1 else 0}", label)
+    }
+
     fun doWake() {
         if (busy) return
         if (active.mac.isBlank()) {
@@ -2384,24 +2458,91 @@ fun MainApp(
         }
     }
 
-    LaunchedEffect(active, refresh, settings.refreshSeconds) {
-        // Status nur abfragen, solange die App sichtbar (STARTED) ist: Im
-        // Hintergrund pausiert die Schleife, bei Rueckkehr startet sie frisch -
-        // die Anzeige ist sofort aktuell und Akku/Datenvolumen werden gespart.
+    // Vordergrund-Session: beim Verlassen der App (STOPPED) endet der Kontakt
+    // zum Mini-Agenten. Ein bewusstes "Service schliessen" und der Auto-Start-
+    // Versuch gelten nur fuer die sichtbare App - neu oeffnen = neue Chance.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                awaitCancellation()
+            } finally {
+                serviceStoppedByUser = false
+                serviceAutoStartTried = false
+                mini = null
+            }
+        }
+    }
+
+    LaunchedEffect(active, refresh, settings.refreshSeconds, settings.miniAutoStart) {
+        // Status und Mini-Agent nur abfragen, solange die App sichtbar (STARTED)
+        // ist: Im Hintergrund pausiert die Schleife, bei Rueckkehr startet sie
+        // frisch - die Anzeige ist sofort aktuell und Akku/Datenvolumen werden
+        // gespart. Zum Mini-Agenten gibt es keine Dauerverbindung.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                val next = withContext(Dispatchers.IO) {
-                    try {
+                val miniBaseUrl = miniBase(active)
+                val snapshot = withContext(Dispatchers.IO) {
+                    val next = try {
                         parseStatus(httpCall(active.base, "/status", active.authHeader()))
                     } catch (e: Exception) {
                         Log.e(TAG, "Status-Abfrage fehlgeschlagen", e)
                         AgentState("Nicht erreichbar: ${e.message ?: "Fehler"}", PcStatus.OFFLINE, "?", 0)
                     }
+                    val ping = if (miniBaseUrl == null) null else try {
+                        parseMiniPing(
+                            httpCall(
+                                miniBaseUrl,
+                                "/mini/ping",
+                                active.authHeader(),
+                                connectTimeoutMs = 1500,
+                                readTimeoutMs = 1500,
+                            )
+                        )
+                    } catch (e: Exception) {
+                        Log.d(TAG, "Mini-Agent nicht erreichbar", e)
+                        null
+                    }
+                    next to ping
                 }
+                val next = snapshot.first
+                val ping = snapshot.second
                 state = next
+                mini = ping
                 lastUpdatedAt = System.currentTimeMillis()
                 refreshing = false
                 if (next.status == PcStatus.ONLINE) wakePendingUntil = 0L
+
+                // Auto-Start: App ist offen, Service aus, Mini-Agent bereit ->
+                // einmal pro Vordergrund-Session den Service anfordern (ohne
+                // webui-Parameter; die Web-UI bleibt, wie sie ist).
+                if (ping != null && !ping.mainRunning && next.status != PcStatus.ONLINE &&
+                    settings.miniAutoStart && !serviceStoppedByUser && !serviceAutoStartTried &&
+                    miniBaseUrl != null
+                ) {
+                    serviceAutoStartTried = true
+                    val body = withContext(Dispatchers.IO) {
+                        try {
+                            httpCall(
+                                miniBaseUrl,
+                                "/mini/start-main",
+                                active.authHeader(),
+                                method = "POST",
+                                extraHeaders = mapOf("X-PC-Steuerung" to "1"),
+                                connectTimeoutMs = 2500,
+                                readTimeoutMs = 4000,
+                            )
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Service-Start ueber Mini-Agent fehlgeschlagen", e)
+                            "Nicht erreichbar: ${e.message ?: "Fehler"}"
+                        }
+                    }
+                    if (parseMiniOk(body)) {
+                        wakePendingUntil = System.currentTimeMillis() + 25_000
+                    } else {
+                        message = miniErrorMessage(body) ?: "Service konnte nicht gestartet werden"
+                    }
+                }
+
                 // Bind-Adresse: nur melden, wenn der Agent erreichbar ist und sich
                 // die Adresse gegenueber dem letzten Stand geaendert hat. Bei einem
                 // Wechsel auf 127.0.0.1 ist der Agent fuer Android nicht mehr
@@ -2414,7 +2555,7 @@ fun MainApp(
                     }
                     lastBind = bind
                 }
-                // Nach dem Wecken schneller nachsehen, ob der PC hochkommt.
+                // Nach dem Wecken/Service-Start schneller nachsehen.
                 val fastPoll = wakePendingUntil > System.currentTimeMillis()
                 delay(if (fastPoll) 2000L else settings.refreshSeconds * 1000L)
             }
@@ -2463,6 +2604,7 @@ fun MainApp(
                         steamLoading = steamLoading,
                         sensors = sensors,
                         games = games,
+                        mini = mini,
                         tileColumns = settings.tileColumns,
                         onRefresh = {
                             refreshing = true
@@ -2502,6 +2644,7 @@ fun MainApp(
                             lastUpdated = lastUpdatedText,
                             refreshSeconds = settings.refreshSeconds,
                             refreshing = refreshing,
+                            mini = mini,
                             onRefresh = {
                                 refreshing = true
                                 refresh++
@@ -2519,6 +2662,10 @@ fun MainApp(
                             onShowLog = ::loadLog,
                             onOpenMarket = { route = Route.Market },
                             onOpenSettings = { route = Route.Settings },
+                            onStartService = ::startServiceViaMini,
+                            onStopService = { showServiceStopConfirm = true },
+                            onToggleWebUi = ::toggleWebUi,
+                            onOpenWebUi = ::openWebInterface,
                         )
                     }
 
@@ -2907,6 +3054,26 @@ fun MainApp(
         )
     }
 
+    if (showServiceStopConfirm) {
+        AlertDialog(
+            onDismissRequest = { showServiceStopConfirm = false },
+            title = { Text(stringResource(R.string.service_stop_confirm_title)) },
+            text = { Text(stringResource(R.string.service_stop_confirm_text)) },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showServiceStopConfirm = false
+                        stopServiceViaMini()
+                    }
+                ) { Text(stringResource(R.string.service_stop_confirm_ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showServiceStopConfirm = false }) { Text("Abbrechen") }
+            }
+        )
+    }
+
     if (showTimer) {
         AlertDialog(
             onDismissRequest = { showTimer = false },
@@ -3048,6 +3215,7 @@ private fun ControlTab(
     lastUpdated: String,
     refreshSeconds: Int,
     refreshing: Boolean,
+    mini: MiniStatus?,
     onRefresh: () -> Unit,
     onSwitchProfile: (String) -> Unit,
     onShutdown: () -> Unit,
@@ -3058,6 +3226,10 @@ private fun ControlTab(
     onShowLog: () -> Unit,
     onOpenMarket: () -> Unit,
     onOpenSettings: () -> Unit,
+    onStartService: () -> Unit,
+    onStopService: () -> Unit,
+    onToggleWebUi: (Boolean) -> Unit,
+    onOpenWebUi: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     PullToRefreshBox(
@@ -3175,6 +3347,140 @@ private fun ControlTab(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = modeColor
+                        )
+                    }
+                }
+            }
+
+            // PC-Service: Start/Schliessen laeuft ausschliesslich ueber den
+            // Mini-Agenten und betrifft nur den Service - nie die Web-UI.
+            val miniReachable = mini?.reachable == true
+            if (miniReachable || state.status == PcStatus.ONLINE) {
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.service_card_title),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = when {
+                                state.status == PcStatus.ONLINE -> stringResource(R.string.service_running)
+                                miniReachable && mini?.mainRunning == true -> stringResource(R.string.service_starting)
+                                miniReachable -> stringResource(R.string.service_off_mini_ready)
+                                else -> stringResource(R.string.service_off_mini_missing)
+                            },
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (miniReachable) {
+                            if (state.status == PcStatus.ONLINE) {
+                                OutlinedButton(
+                                    onClick = onStopService,
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(stringResource(R.string.service_stop), fontSize = 15.sp)
+                                }
+                            } else {
+                                Button(
+                                    onClick = onStartService,
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(stringResource(R.string.service_start), fontSize = 15.sp)
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.service_hint_mini),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.service_hint_mini_missing),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Web-UI: eigener Schalter, getrennt vom Service. Service-Start/-Stop
+            // aendert den Zustand nicht; er liegt beim Agenten in webui.json.
+            if (state.status == PcStatus.ONLINE) {
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.webui_card_title),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val webUi = state.webUiEnabled
+                        Text(
+                            text = when (webUi) {
+                                true -> stringResource(R.string.webui_state_on)
+                                false -> stringResource(R.string.webui_state_off)
+                                null -> stringResource(R.string.webui_state_unknown)
+                            },
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (webUi != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onToggleWebUi(!webUi) },
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            if (webUi) R.string.webui_turn_off else R.string.webui_turn_on
+                                        ),
+                                        fontSize = 13.sp
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenWebUi,
+                                    enabled = webUi,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(stringResource(R.string.webui_open), fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.webui_hint_separate),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.outline
                         )
                     }
                 }
@@ -4645,6 +4951,7 @@ private fun SettingsTab(
     var name by remember(active) { mutableStateOf(active.name) }
     var host by remember(active) { mutableStateOf(active.host) }
     var port by remember(active) { mutableStateOf(active.port) }
+    var miniPort by remember(active) { mutableStateOf(active.miniPort) }
     var user by remember(active) { mutableStateOf(active.user) }
     var pass by remember(active) { mutableStateOf(active.pass) }
     var mac by remember(active) { mutableStateOf(active.mac) }
@@ -4850,6 +5157,16 @@ private fun SettingsTab(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             OutlinedTextField(
+                                value = miniPort,
+                                onValueChange = { miniPort = it.filter(Char::isDigit); saved = false },
+                                label = { Text(stringResource(R.string.settings_mini_port)) },
+                                supportingText = { Text(stringResource(R.string.settings_mini_port_hint)) },
+                                singleLine = true,
+                                isError = !isValidMiniPort(miniPort),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
                                 value = user,
                                 onValueChange = { user = it; saved = false },
                                 label = { Text("Benutzername") },
@@ -4917,6 +5234,7 @@ private fun SettingsTab(
                                             name = name.trim().ifBlank { "PC" },
                                             host = host.trim(),
                                             port = port.trim(),
+                                            miniPort = miniPort.trim(),
                                             user = user.trim(),
                                             pass = pass,
                                             mac = mac.trim(),
@@ -5471,6 +5789,16 @@ private fun SettingsOverview(
                     controlSection,
                 ),
                 searchEntry(
+                    "mini_auto_start",
+                    stringResource(R.string.settings_mini_auto_start),
+                    if (settings.miniAutoStart) {
+                        stringResource(R.string.settings_mini_auto_start_on)
+                    } else {
+                        stringResource(R.string.settings_mini_auto_start_off)
+                    },
+                    controlSection,
+                ),
+                searchEntry(
                     "live_card",
                     "Live-Karte",
                     "Statusleisten-Benachrichtigung",
@@ -5631,6 +5959,17 @@ private fun SettingsOverview(
                             enabled = true,
                             onCheckedChange = {
                                 onSettingsChange(settings.copy(onlineCard = it))
+                            },
+                        )
+
+                        "mini_auto_start" -> SettingsSwitchRow(
+                            icon = Icons.Default.PlayArrow,
+                            title = item.title,
+                            subtitle = item.subtitle,
+                            checked = settings.miniAutoStart,
+                            enabled = true,
+                            onCheckedChange = {
+                                onSettingsChange(settings.copy(miniAutoStart = it))
                             },
                         )
 
@@ -6108,6 +6447,7 @@ private fun HomeScreen(
     steamLoading: Boolean,
     sensors: SensorsStatus?,
     games: List<GameEntry>,
+    mini: MiniStatus? = null,
     tileColumns: Int,
     onRefresh: () -> Unit,
     onOpen: (Route) -> Unit,
@@ -6142,10 +6482,13 @@ private fun HomeScreen(
         ?.let { listOf(it.action, it.time).filter(String::isNotBlank).joinToString(" · ") }
         ?.takeIf { it.isNotBlank() }
         ?: stringResource(R.string.tile_no_events)
-    val controlStatus = if (pendingLeft > 0) {
-        stringResource(R.string.tile_pending, fmtDuration(pendingLeft))
-    } else {
-        listOf(statusLabel(state.status), active.host)
+    val controlStatus = when {
+        pendingLeft > 0 -> stringResource(R.string.tile_pending, fmtDuration(pendingLeft))
+        // PC an, Service aus: der Mini-Agent koennte ihn starten.
+        state.status != PcStatus.ONLINE && mini?.reachable == true ->
+            if (mini.mainRunning) stringResource(R.string.service_starting)
+            else stringResource(R.string.service_off_mini_ready)
+        else -> listOf(statusLabel(state.status), active.host)
             .filter(String::isNotBlank)
             .joinToString(" · ")
     }

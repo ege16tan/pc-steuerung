@@ -119,6 +119,7 @@ object ProfileStore {
                     .put("defaultDelay", p.defaultDelay)
                     .put("autoLogonUser", p.autoLogonUser)
                     .put("autoLogonAllowInsecure", p.autoLogonAllowInsecure)
+                    .put("miniPort", p.miniPort)
             )
         }
         return arr.toString()
@@ -143,6 +144,8 @@ object ProfileStore {
                     defaultDelay = o.optInt("defaultDelay", 60),
                     autoLogonUser = o.optString("autoLogonUser"),
                     autoLogonAllowInsecure = o.optBoolean("autoLogonAllowInsecure", false),
+                    // Alte Profile ohne Feld nutzen den Standardport des Mini-Agenten.
+                    miniPort = if (o.has("miniPort")) o.optString("miniPort") else "8001",
                 )
             )
         }

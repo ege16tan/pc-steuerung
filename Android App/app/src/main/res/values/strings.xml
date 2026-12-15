@@ -535,4 +535,35 @@
     <string name="autologon_section_risk">RISIKO</string>
     <string name="bind_changed">Bind-Adresse geaendert: %1$s</string>
     <string name="bind_action_change">Aendern</string>
+
+    <!-- Mini-Agent + Service/Web-UI getrennt (App offen = Kontakt, sonst keiner) -->
+    <string name="service_card_title">PC-Service</string>
+    <string name="service_running">Service läuft.</string>
+    <string name="service_starting">Service wird gestartet …</string>
+    <string name="service_off_mini_ready">PC ist an · Service aus.</string>
+    <string name="service_off_mini_missing">Service aus · Mini-Agent nicht erreichbar.</string>
+    <string name="service_start">Service starten</string>
+    <string name="service_stop">Service schließen</string>
+    <string name="service_started">Service wird gestartet …</string>
+    <string name="service_stopped">Service geschlossen</string>
+    <string name="service_hint_mini">Start/Schließen betrifft nur den Service; der Mini-Agent bleibt aktiv.</string>
+    <string name="service_hint_mini_missing">Mini-Agent nicht erreichbar. In der Desktop-App „Mini-Agent im LAN erreichbar“ einschalten.</string>
+    <string name="service_stop_confirm_title">Service schließen?</string>
+    <string name="service_stop_confirm_text">Der PC-Service wird beendet – Steuerung, Plugins und Routinen pausieren. Der Mini-Agent bleibt aktiv: Du kannst den Service hier oder beim nächsten Öffnen der App wieder starten.</string>
+    <string name="service_stop_confirm_ok">Schließen</string>
+    <string name="webui_card_title">Web-UI</string>
+    <string name="webui_state_on">Web-UI ist an.</string>
+    <string name="webui_state_off">Web-UI ist aus.</string>
+    <string name="webui_state_unknown">Web-UI-Zustand unbekannt.</string>
+    <string name="webui_turn_on">Web-UI einschalten</string>
+    <string name="webui_turn_off">Web-UI ausschalten</string>
+    <string name="webui_open">Im Browser öffnen</string>
+    <string name="webui_hint_separate">Getrennt vom Service: Start/Stop ändert die Web-UI nicht. Schaltbar nur bei laufendem Service.</string>
+    <string name="webui_enabled_msg">Web-UI eingeschaltet</string>
+    <string name="webui_disabled_msg">Web-UI ausgeschaltet</string>
+    <string name="settings_mini_port">Mini-Agent-Port</string>
+    <string name="settings_mini_port_hint">Standard 8001. Leer = Mini-Agent aus (kein Start/Schließen vom Handy).</string>
+    <string name="settings_mini_auto_start">Service automatisch starten</string>
+    <string name="settings_mini_auto_start_on">An – beim Öffnen der App, wenn der Service aus ist</string>
+    <string name="settings_mini_auto_start_off">Aus – Service nur auf Knopfdruck starten</string>
 </resources>

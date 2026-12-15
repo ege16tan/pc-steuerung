@@ -10,10 +10,29 @@ internal sealed class DesktopSettings
 {
     public bool AutoStart { get; set; } = true;
 
-    /// <summary>Mini-Agent beim Anmelden mit Windows starten (HKCU-Run).</summary>
-    public bool MiniAgentAutoStart { get; set; }
+    /// <summary>
+    /// Mini-Agent beim Anmelden mit Windows starten (HKCU-Run). Standard an:
+    /// er bleibt der Dauerlaeufer fuer Android (Service starten/schliessen).
+    /// </summary>
+    public bool MiniAgentAutoStart { get; set; } = true;
 
-    /// <summary>Gewuenschter Web-UI-Zustand beim naechsten Service-Start.</summary>
+    /// <summary>
+    /// Service beim Anmelden automatisch starten. Der Mini-Agent startet ihn
+    /// dann beim eigenen Start einmalig (Echtbetrieb, gespeicherte Bind-Adresse).
+    /// </summary>
+    public bool ServiceAutoStart { get; set; } = true;
+
+    /// <summary>
+    /// Mini-Agent im LAN erreichbar machen (Bind 0.0.0.0 auf Port 8001) statt
+    /// nur localhost. Schreibende Aufrufe von aussen brauchen eine
+    /// Admin-Anmeldung aus credentials.json.
+    /// </summary>
+    public bool MiniLan { get; set; }
+
+    /// <summary>
+    /// Anzeige-Cache des Web-UI-Zustands. Massgeblich ist der Agent selbst
+    /// (webui.json); Service-Start/-Stop aendert die Web-UI nicht.
+    /// </summary>
     public bool WebUiEnabled { get; set; } = true;
 
     /// <summary>

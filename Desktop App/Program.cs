@@ -5,10 +5,11 @@ namespace PcSteuerung.Desktop;
 /// <summary>
 /// Einstiegspunkt der Desktop-App "PC Steuerung".
 ///
-/// Eine einzige EXE zeigt Fenster und Tray-Symbol. Es gibt bewusst keinen
-/// Autostart: gestartet wird ueber das Desktop-Symbol. Ein benannter Mutex
-/// verhindert zwei Fenster/Tray-Symbole; ein zweiter Start holt nur das
-/// vorhandene Fenster nach vorn.
+/// Eine einzige EXE zeigt Fenster und Tray-Symbol; gestartet wird sie ueber
+/// das Desktop-Symbol (kein Autostart der App selbst). Autostart bei der
+/// Windows-Anmeldung gibt es fuer den Mini-Agenten (HKCU-Run) und - darueber
+/// angestossen - fuer den Service. Ein benannter Mutex verhindert zwei
+/// Fenster/Tray-Symbole; ein zweiter Start holt nur das vorhandene Fenster nach vorn.
 /// </summary>
 internal static class Program
 {

@@ -219,10 +219,19 @@ pub async fn webui_set(
             );
         }
     }
-    {
-        let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.webui_enabled = requested;
-    }
+    let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+    guard.webui_enabled = requested;
+    // Zustand dauerhaft speichern (`webui.json`): Service-Start/Stop aendert
+    // die Web-UI nicht, nur dieser Aufruf.
+    let saved = crate::app::save_webui_setting(&app.webui_file, requested).is_ok();
+    log_event(
+        &app,
+        &mut guard,
+        "webui",
+        if requested { "Web-UI eingeschaltet" } else { "Web-UI ausgeschaltet" },
+        saved,
+    );
+    drop(guard);
     Json(json!({ "webui_enabled": requested })).into_response()
 }
 

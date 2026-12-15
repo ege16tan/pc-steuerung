@@ -114,6 +114,7 @@ class SettingsTest {
         refreshSeconds = 30,
         updateInstallMethod = UpdateInstallMethod.SHIZUKU,
         onlineCard = false,
+        miniAutoStart = false,
         pluginAutoClose = mapOf("game-optimizer" to true, "system-monitor" to false),
         historyLines = 1000,
     )
@@ -126,6 +127,7 @@ class SettingsTest {
         // Alles andere bleibt, wie es war.
         assertEquals(UpdateInstallMethod.SHIZUKU, reset.updateInstallMethod)
         assertFalse(reset.onlineCard)
+        assertFalse(reset.miniAutoStart)
         assertEquals(mapOf("game-optimizer" to true, "system-monitor" to false), reset.pluginAutoClose)
         assertEquals(1000, reset.historyLines)
     }
@@ -134,6 +136,7 @@ class SettingsTest {
     fun `Reset Steuerung setzt nur die Steuerung zurueck`() {
         val reset = resetSettingsArea(changedSettings, SettingsArea.CONTROL)
         assertTrue(reset.onlineCard)
+        assertTrue(reset.miniAutoStart)
         assertEquals(ThemeMode.DARK, reset.themeMode)
         assertEquals(30, reset.refreshSeconds)
         assertEquals(UpdateInstallMethod.SHIZUKU, reset.updateInstallMethod)
@@ -176,7 +179,7 @@ class SettingsTest {
             listOf("theme_mode", "refresh_seconds", "accent_color", "tile_columns"),
             settingsAreaFields(SettingsArea.APPEARANCE),
         )
-        assertEquals(listOf("online_card"), settingsAreaFields(SettingsArea.CONTROL))
+        assertEquals(listOf("online_card", "mini_auto_start"), settingsAreaFields(SettingsArea.CONTROL))
         assertEquals(listOf("history_lines"), settingsAreaFields(SettingsArea.HISTORY))
         assertEquals(listOf("plugin_auto_close"), settingsAreaFields(SettingsArea.PLUGINS))
         assertEquals(
@@ -224,6 +227,7 @@ class SettingsTest {
         assertEquals(30, settings.getInt("refresh_seconds"))
         assertEquals("shizuku", settings.getString("update_install_method"))
         assertFalse(settings.getBoolean("online_card"))
+        assertFalse(settings.getBoolean("mini_auto_start"))
         val pluginAutoCloseObj = settings.getJSONObject("plugin_auto_close")
         assertTrue(pluginAutoCloseObj.getBoolean("game-optimizer"))
         assertFalse(pluginAutoCloseObj.getBoolean("system-monitor"))
@@ -310,6 +314,7 @@ class SettingsTest {
         assertEquals(10, ok.settings.refreshSeconds)
         // Nicht genannt = Standardwert, unbekannte Module bleiben erhalten.
         assertEquals(UpdateInstallMethod.SYSTEM, ok.settings.updateInstallMethod)
+        assertTrue(ok.settings.miniAutoStart)
         assertEquals(setOf("timer", "unbekannt"), ok.modules)
         assertFalse(ok.profilesIgnored)
     }

@@ -45,6 +45,8 @@ internal sealed class MainForm : Form
         ForeColor = SystemColors.GrayText,
     };
 
+    private readonly Button _btnUpdate = NewButton("Update installieren");
+    private TableLayoutPanel? _toolsLayout;
     private readonly Button _btnStart = NewButton("Service starten");
     private readonly Button _btnStop = NewButton("Service stoppen");
     private readonly Button _btnShutdown = NewButton("PC herunterfahren (60 s)", 38);
@@ -88,6 +90,20 @@ internal sealed class MainForm : Form
         AutoSize = true,
         Margin = new Padding(0, 4, 0, 2),
     };
+    private readonly CheckBox _chkMiniLan = new()
+    {
+        Text = "Mini-Agent im LAN erreichbar (Port 8001)",
+        AutoSize = true,
+        Margin = new Padding(0, 4, 0, 2),
+    };
+    private readonly Label _miniLanHint = new()
+    {
+        AutoSize = true,
+        MaximumSize = new Size(360, 0),
+        ForeColor = SystemColors.GrayText,
+        Text = "Fuer Handy/Android: Admin-Zugangsdaten in der Web-UI anlegen; " +
+            "Windows-Firewall beim ersten Mal bestaetigen. Aendern startet nur den Mini-Agenten neu.",
+    };
     private readonly Label _miniState = new()
     {
         AutoSize = true,
@@ -95,6 +111,21 @@ internal sealed class MainForm : Form
         Text = "Mini-Agent: wird geprueft ...",
     };
     private readonly Button _btnEnsureMini = NewButton("Mini-Agent starten");
+
+    private readonly CheckBox _chkServiceAutoStart = new()
+    {
+        Text = "Service mit Windows starten (Anmeldung)",
+        AutoSize = true,
+        Margin = new Padding(0, 4, 0, 2),
+    };
+    private readonly Label _autoStartHint = new()
+    {
+        AutoSize = true,
+        MaximumSize = new Size(360, 0),
+        ForeColor = SystemColors.GrayText,
+        Text = "Der Mini-Agent laeuft weiter und startet/stoppt den Service auf Anforderung " +
+            "(z. B. vom Handy). Ein bewusst gestoppter Service bleibt bis zum naechsten Anmelden aus.",
+    };
 
     private readonly ToolStripMenuItem _trayStatus = new("Status wird geprueft ...") { Enabled = false };
     private readonly ToolStripMenuItem _trayStart = new("Service starten");
@@ -115,6 +146,11 @@ internal sealed class MainForm : Form
     private bool _exitRequested;
     private bool _trayHintShown;
     private bool _updatingMiniAutoStart;
+    private bool _externalStopDetected;
+    private GithubRelease? _updateRelease;
+    private bool _updateAvailable;
+    private bool _updateBusy;
+    private bool _updateCheckStarted;
 
     public MainForm(EventWaitHandle activation)
     {
@@ -153,6 +189,7 @@ internal sealed class MainForm : Form
         };
         _tray.DoubleClick += (_, _) => ShowWindow();
 
+        _btnUpdate.Click += OnUpdateClick;
         _btnStart.Click += OnStartService;
         _btnStop.Click += OnStopService;
         _btnShutdown.Click += OnShutdownClick;
@@ -189,6 +226,26 @@ internal sealed class MainForm : Form
         _chkMiniAutoStart.Checked = WindowsAutoStart.IsEnabled();
         _settings.MiniAgentAutoStart = _chkMiniAutoStart.Checked;
         _chkMiniAutoStart.CheckedChanged += (_, _) => OnMiniAutoStartChanged();
+
+        _chkMiniLan.Checked = _settings.MiniLan;
+        _chkMiniLan.CheckedChanged += async (_, _) => await OnMiniLanChangedAsync();
+
+        _chkServiceAutoStart.Checked = _settings.ServiceAutoStart;
+        _chkServiceAutoStart.CheckedChanged += (_, _) => OnServiceAutoStartChanged();
+        // Service-Autostart braucht den Mini-Agenten: der startet den Service
+        // beim eigenen Anmelden einmalig im Echtbetrieb. Fehlenden Eintrag
+        // selbstheilend nachtragen.
+        if (_settings.ServiceAutoStart && _agent.MiniExeFound && !WindowsAutoStart.IsEnabled())
+        {
+            if (WindowsAutoStart.SetEnabled(true, _agent.MiniExePath))
+            {
+                _updatingMiniAutoStart = true;
+                _chkMiniAutoStart.Checked = true;
+                _updatingMiniAutoStart = false;
+                _settings.MiniAgentAutoStart = true;
+                _settings.Save();
+            }
+        }
 
         _timer.Tick += async (_, _) => await PollAsync();
         _timer.Start();
@@ -229,11 +286,11 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 9,
+            RowCount = 10,
             Padding = new Padding(16, 14, 16, 10),
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int row = 0; row < 7; row++)
+        for (int row = 0; row < 8; row++)
         {
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
@@ -245,17 +302,18 @@ internal sealed class MainForm : Form
         root.Controls.Add(BuildServiceGroup(), 0, 1);
         root.Controls.Add(BuildWebUiGroup(), 0, 2);
         root.Controls.Add(BuildMiniGroup(), 0, 3);
-        root.Controls.Add(BuildBindGroup(), 0, 4);
-        root.Controls.Add(BuildPcGroup(), 0, 5);
-        root.Controls.Add(BuildToolsPanel(), 0, 6);
-        root.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 7);
+        root.Controls.Add(BuildAutoStartGroup(), 0, 4);
+        root.Controls.Add(BuildBindGroup(), 0, 5);
+        root.Controls.Add(BuildPcGroup(), 0, 6);
+        root.Controls.Add(BuildToolsPanel(), 0, 7);
+        root.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 8);
         root.Controls.Add(new Label
         {
             AutoSize = true,
             Margin = new Padding(0, 6, 0, 0),
             ForeColor = SystemColors.GrayText,
             Text = "Service = pc-agent.exe  \u00b7  Mini = pc-mini-agent.exe  \u00b7  Web-UI getrennt schaltbar",
-        }, 0, 8);
+        }, 0, 9);
 
         return root;
     }
@@ -316,7 +374,19 @@ internal sealed class MainForm : Form
         var layout = NewGroupLayout();
         AddRow(layout, _miniState);
         AddRow(layout, _btnEnsureMini);
-        AddRow(layout, _chkMiniAutoStart, 0);
+        AddRow(layout, _chkMiniAutoStart);
+        AddRow(layout, _chkMiniLan);
+        AddRow(layout, _miniLanHint, 0);
+        box.Controls.Add(layout);
+        return box;
+    }
+
+    private Control BuildAutoStartGroup()
+    {
+        var box = NewGroup("Autostart (Windows-Anmeldung)");
+        var layout = NewGroupLayout();
+        AddRow(layout, _chkServiceAutoStart);
+        AddRow(layout, _autoStartHint, 0);
         box.Controls.Add(layout);
         return box;
     }
@@ -434,9 +504,11 @@ internal sealed class MainForm : Form
             Margin = new Padding(0, 12, 0, 0),
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        AddRow(layout, _btnUpdate);
         AddRow(layout, _btnWeb);
         AddRow(layout, _btnRefresh);
         AddRow(layout, _btnExit, 0);
+        _toolsLayout = layout;
         return layout;
     }
 
@@ -516,6 +588,76 @@ internal sealed class MainForm : Form
     {
         await EnsureMiniAgentAsync(showMessage: false);
         await PollAsync();
+        if (!_updateCheckStarted)
+        {
+            _updateCheckStarted = true;
+            _ = CheckForUpdateAsync();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Update (GitHub-Release, Installation nur per Klick)
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// Hintergrund-Pruefung beim Start: Fehler (offline, Rate-Limit, Release
+    /// ohne Desktop-Paket) bleiben immer still - kein Dialog, kein Hinweis.
+    /// </summary>
+    private async Task CheckForUpdateAsync()
+    {
+        try
+        {
+            GithubRelease release = await GithubReleases.LatestAsync();
+            if (!GithubReleases.IsNewer(release.Tag, GithubReleases.InstalledVersion))
+            {
+                return;
+            }
+
+            _updateRelease = release;
+            _updateAvailable = true;
+            UpdateControls();
+            _tray.ShowBalloonTip(
+                5000,
+                "PC Steuerung",
+                $"Update {release.Tag} verf\u00fcgbar \u2013 im Fenster \u00fcber \u201eUpdate installieren\u201c.",
+                ToolTipIcon.Info);
+        }
+        catch
+        {
+            // Bewusst still: die Pruefung darf den Start nie stoeren.
+        }
+    }
+
+    private async void OnUpdateClick(object? sender, EventArgs e)
+    {
+        if (_updateBusy || _updateRelease is not { } release)
+        {
+            return;
+        }
+
+        _updateBusy = true;
+        _btnUpdate.Enabled = false;
+        _btnUpdate.Text = "Update wird heruntergeladen \u2026";
+        try
+        {
+            string target = Path.Combine(Path.GetTempPath(), "pc-steuerung-update.exe");
+            var progress = new Progress<int>(percent =>
+            {
+                _btnUpdate.Text = percent >= 0
+                    ? $"Update wird heruntergeladen \u2026 {percent} %"
+                    : "Update wird heruntergeladen \u2026";
+            });
+            string file = await GithubReleases.DownloadAsync(release, target, progress);
+            _btnUpdate.Text = "Update wird installiert \u2026";
+            GithubReleases.InstallAndRestart(file);
+            ExitApp();
+        }
+        catch (Exception error)
+        {
+            _updateBusy = false;
+            Warn($"Update fehlgeschlagen: {error.Message}");
+            UpdateControls();
+        }
     }
 
     private async Task PollAsync()
@@ -528,9 +670,26 @@ internal sealed class MainForm : Form
         _polling = true;
         try
         {
+            ServiceState previousState = _state;
             ServiceStatus? status = await _agent.GetStatusAsync();
             _processRunning = _agent.IsServiceRunning();
             ApplyStatus(status);
+            // Fremd-Stopp erkennen (z. B. "Service schliessen" vom Handy ueber
+            // den Mini-Agenten): dann pausiert der Watchdog wie nach einem
+            // manuellen Stopp, statt den Service wieder zu starten.
+            if (status is null && !_processRunning && !_stopRequested &&
+                previousState is ServiceState.Running or ServiceState.Starting)
+            {
+                MiniPing? ping = await _agent.GetMiniPingAsync();
+                if (ping is not null && ping.LastStopRemote &&
+                    ping.LastStopSeconds is int age && age <= 30)
+                {
+                    _stopRequested = true;
+                    _externalStopDetected = true;
+                    ApplyStatus(null);
+                }
+            }
+
             await RefreshMiniAsync();
             await WatchdogAsync();
         }
@@ -553,11 +712,21 @@ internal sealed class MainForm : Form
     private void ApplyStatus(ServiceStatus? status)
     {
         _pendingSeconds = status?.PendingShutdown ?? 0;
-        _webUiEnabled = status?.WebUiEnabled ?? _settings.WebUiEnabled;
 
         if (status != null)
         {
             _startingSince = default;
+            // Web-UI-Zustand kommt vom Agenten (webui.json) - nur Anzeige-Cache.
+            _webUiEnabled = status.WebUiEnabled;
+            if (_settings.WebUiEnabled != status.WebUiEnabled)
+            {
+                _settings.WebUiEnabled = status.WebUiEnabled;
+                _settings.Save();
+            }
+            // Laeuft der Service (wieder), ist ein frueherer Stopp erledigt:
+            // Watchdog darf bei einem spaeteren Absturz wieder eingreifen.
+            _stopRequested = false;
+            _externalStopDetected = false;
             SetState(ServiceState.Running, DotRunning, "Service l\u00e4uft",
                 $"Energieplan: {AgentController.PlanLabel(status.PowerPlan)}" +
                 $" \u00b7 Port {AgentController.Port}" +
@@ -585,9 +754,11 @@ internal sealed class MainForm : Form
         {
             _startingSince = default;
             SetState(ServiceState.Stopped, DotStopped, "Service gestoppt",
-                _agent.ExeFound
-                    ? $"Port {AgentController.Port} \u00b7 nicht erreichbar"
-                    : "pc-agent.exe wurde nicht gefunden.");
+                !_agent.ExeFound
+                    ? "pc-agent.exe wurde nicht gefunden."
+                    : _externalStopDetected
+                        ? "Extern gestoppt (z. B. vom Handy) \u00b7 Watchdog pausiert."
+                        : $"Port {AgentController.Port} \u00b7 nicht erreichbar");
         }
 
         if (!_agent.ExeFound)
@@ -617,7 +788,9 @@ internal sealed class MainForm : Form
         }
 
         _miniState.Text = _miniRunning
-            ? "Mini-Agent l\u00e4uft (Port 8001)."
+            ? (_settings.MiniLan
+                ? "Mini-Agent l\u00e4uft (Port 8001, im LAN erreichbar)."
+                : "Mini-Agent l\u00e4uft (Port 8001, nur dieser PC).")
             : _agent.MiniExeFound
                 ? "Mini-Agent ist aus."
                 : "pc-mini-agent.exe wurde nicht gefunden.";
@@ -672,8 +845,7 @@ internal sealed class MainForm : Form
         (bool miniOk, _) = await _agent.EnsureMiniAsync();
         if (miniOk)
         {
-            (bool started, _) = await _agent.StartMainViaMiniAsync(
-                _settings.BindAddress, _settings.WebUiEnabled);
+            (bool started, _) = await _agent.StartMainViaMiniAsync(_settings.BindAddress);
             if (started)
             {
                 _startingSince = DateTime.UtcNow;
@@ -684,7 +856,7 @@ internal sealed class MainForm : Form
             }
         }
 
-        (bool ok, string message) = _agent.Start(_settings.BindAddress, _settings.WebUiEnabled);
+        (bool ok, string message) = _agent.Start(_settings.BindAddress);
         if (!ok)
         {
             SetState(ServiceState.Error, DotError, "Service konnte nicht starten", message);
@@ -758,6 +930,56 @@ internal sealed class MainForm : Form
         _updatingMiniAutoStart = false;
     }
 
+    /// <summary>
+    /// Mini-Agent im LAN erreichbar machen (oder zurueck auf localhost). Der
+    /// Mini-Agent liest die Einstellung beim Start; darum wird nur er neu
+    /// gestartet, der grosse Service laeuft weiter.
+    /// </summary>
+    private async Task OnMiniLanChangedAsync()
+    {
+        bool enabled = _chkMiniLan.Checked;
+        _settings.MiniLan = enabled;
+        _settings.Save();
+
+        if (_miniRunning)
+        {
+            _agent.StopMini();
+            _miniRunning = false;
+            await EnsureMiniAgentAsync(showMessage: false);
+        }
+
+        UpdateControls();
+    }
+
+    /// <summary>
+    /// Service-Autostart bei der Windows-Anmeldung. Der Mini-Agent startet den
+    /// Service dann beim eigenen Start einmalig; deshalb setzt das Einschalten
+    /// den Mini-Agent-Autostart mit.
+    /// </summary>
+    private void OnServiceAutoStartChanged()
+    {
+        bool enabled = _chkServiceAutoStart.Checked;
+
+        if (enabled && !WindowsAutoStart.IsEnabled())
+        {
+            if (!WindowsAutoStart.SetEnabled(true, _agent.MiniExePath))
+            {
+                Warn("Autostart konnte nicht ge\u00e4ndert werden.");
+                _chkServiceAutoStart.Checked = false;
+                return;
+            }
+
+            _updatingMiniAutoStart = true;
+            _chkMiniAutoStart.Checked = true;
+            _updatingMiniAutoStart = false;
+            _settings.MiniAgentAutoStart = true;
+        }
+
+        _settings.ServiceAutoStart = enabled;
+        _settings.Save();
+        UpdateControls();
+    }
+
     private void UpdateControls()
     {
         bool running = _state == ServiceState.Running;
@@ -769,12 +991,14 @@ internal sealed class MainForm : Form
             ? (_webUiEnabled
                 ? "Web-UI ist an \u00b7 API/Handy laufen weiter."
                 : "Web-UI ist aus \u00b7 API/Handy laufen weiter.")
-            : (_settings.WebUiEnabled
-                ? "Service aus \u00b7 Web-UI startet mit dem Service."
-                : "Service aus \u00b7 Web-UI bleibt beim Start aus.");
+            : (_webUiEnabled
+                ? "Service aus \u00b7 Web-UI bleibt an, wenn der Service startet."
+                : "Service aus \u00b7 Web-UI bleibt aus, wenn der Service startet.");
         _btnWeb.Enabled = running && _webUiEnabled;
         _btnEnsureMini.Enabled = !_miniRunning && _agent.MiniExeFound;
         _chkMiniAutoStart.Enabled = _agent.MiniExeFound;
+        _chkMiniLan.Enabled = _agent.MiniExeFound;
+        _chkServiceAutoStart.Enabled = _agent.MiniExeFound;
         _trayWebUi.Text = _btnToggleWebUi.Text;
         _trayWebUi.Enabled = _btnToggleWebUi.Enabled;
         _btnShutdown.Enabled = running;
@@ -782,6 +1006,8 @@ internal sealed class MainForm : Form
         _btnShutdown.Text = _pendingSeconds > 0
             ? $"Herunterfahren abbrechen (noch {_pendingSeconds} s)"
             : $"PC herunterfahren ({ShutdownDelaySeconds} s)";
+
+        UpdateButtonRow();
 
         _tray.Icon = _state switch
         {
@@ -800,6 +1026,31 @@ internal sealed class MainForm : Form
     private static string Shorten(string text, int max) =>
         text.Length <= max ? text : text[..max];
 
+    /// <summary>
+    /// Update-Knopf: nur sichtbar bei verfuegbarem Update; Fortschrittstext
+    /// steht auf dem Knopf und wird vom 2-s-Polling nicht ueberschrieben.
+    /// Die AutoSize-Zeile kollabiert sonst nicht zuverlaessig - Hoehe explizit.
+    /// </summary>
+    private void UpdateButtonRow()
+    {
+        bool visible = _updateAvailable || _updateBusy;
+        _btnUpdate.Visible = visible;
+        if (_toolsLayout is not null && _toolsLayout.RowStyles.Count > 0)
+        {
+            RowStyle row = _toolsLayout.RowStyles[0];
+            row.SizeType = visible ? SizeType.AutoSize : SizeType.Absolute;
+            row.Height = visible ? 0 : 0;
+        }
+
+        if (!_updateBusy)
+        {
+            _btnUpdate.Enabled = _updateAvailable;
+            _btnUpdate.Text = _updateRelease is { } release
+                ? $"Update installieren ({release.Tag})"
+                : "Update installieren";
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Aktionen
     // -----------------------------------------------------------------------
@@ -807,6 +1058,7 @@ internal sealed class MainForm : Form
     private async void OnStartService(object? sender, EventArgs e)
     {
         _stopRequested = false;
+        _externalStopDetected = false;
         await StartServiceAsync();
         UpdateControls();
         await PollAsync();
@@ -817,6 +1069,7 @@ internal sealed class MainForm : Form
         // Manuell gestoppt: der Watchdog laesst den Dienst aus, bis "Service
         // starten" gedrueckt wird. Der Mini-Agent laeuft weiter.
         _stopRequested = true;
+        _externalStopDetected = false;
         (bool ok, string message) = await StopServiceAsync();
         if (!ok)
         {

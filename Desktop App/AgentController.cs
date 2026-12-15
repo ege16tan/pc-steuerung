@@ -14,6 +14,16 @@ internal sealed record ServiceStatus(
     bool WebUiEnabled);
 
 /// <summary>
+/// Antwort von `GET /mini/ping`. <see cref="LastStopSeconds"/> /
+/// <see cref="LastStopRemote"/> sagen, ob der Service zuletzt von aussen
+/// (z. B. vom Handy) gestoppt wurde - dann pausiert der Watchdog.
+/// </summary>
+internal sealed record MiniPing(
+    bool MainRunning,
+    int? LastStopSeconds,
+    bool LastStopRemote);
+
+/// <summary>
 /// Steuert den lokalen Rust-Dienst `pc-agent.exe`: Prozess starten/stoppen und
 /// HTTP-Aufrufe gegen `http://127.0.0.1:8000`. In der Oberflaeche heisst das
 /// immer "Service", der Dateiname bleibt technisch `pc-agent.exe`.
@@ -160,19 +170,67 @@ internal sealed class AgentController
         PostAsync($"webui?enabled={(enabled ? 1 : 0)}");
 
     /// <summary>Antwortet der Mini-Agent auf `GET /mini/ping`?</summary>
-    public async Task<bool> IsMiniRunningAsync()
+    public async Task<bool> IsMiniRunningAsync() =>
+        await GetMiniPingAsync().ConfigureAwait(false) is not null;
+
+    /// <summary>`GET /mini/ping`; null = keine (brauchbare) Antwort.</summary>
+    public async Task<MiniPing?> GetMiniPingAsync()
     {
         using var cts = new CancellationTokenSource(StatusTimeout);
         try
         {
             using HttpResponseMessage response = await _mini.GetAsync("mini/ping", cts.Token)
                 .ConfigureAwait(false);
-            return response.IsSuccessStatusCode;
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            string body = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            using JsonDocument document = JsonDocument.Parse(body);
+            JsonElement root = document.RootElement;
+            bool mainRunning = root.TryGetProperty("main_running", out JsonElement running) &&
+                running.ValueKind == JsonValueKind.True;
+            int? lastStopSeconds = root.TryGetProperty("last_stop_seconds", out JsonElement stop) &&
+                stop.TryGetInt32(out int seconds)
+                    ? Math.Max(seconds, 0)
+                    : null;
+            bool lastStopRemote = root.TryGetProperty("last_stop_remote", out JsonElement remote) &&
+                remote.ValueKind == JsonValueKind.True;
+            return new MiniPing(mainRunning, lastStopSeconds, lastStopRemote);
         }
         catch
         {
-            return false;
+            return null;
         }
+    }
+
+    /// <summary>
+    /// Beendet den laufenden Mini-Agenten (fuer den Neustart nach einem
+    /// Einstellungswechsel wie "im LAN erreichbar"). Der grosse Service laeuft
+    /// dabei weiter.
+    /// </summary>
+    public bool StopMini()
+    {
+        bool stopped = false;
+        foreach (Process process in FindProcessesByName(MiniExeName, MiniExePath))
+        {
+            using (process)
+            {
+                try
+                {
+                    process.Kill();
+                    process.WaitForExit(2000);
+                    stopped = true;
+                }
+                catch
+                {
+                    // Prozess endet gerade oder gehoert nicht uns.
+                }
+            }
+        }
+
+        return stopped;
     }
 
     /// <summary>
@@ -219,11 +277,15 @@ internal sealed class AgentController
         }
     }
 
-    /// <summary>Startet den grossen Agenten ueber den Mini-Agenten.</summary>
-    public Task<(bool Ok, string Message)> StartMainViaMiniAsync(string bindAddress, bool webUi)
+    /// <summary>
+    /// Startet den grossen Agenten ueber den Mini-Agenten. Kein `webui`-Parameter:
+    /// der Agent liest seinen gespeicherten Web-UI-Zustand (`webui.json`) selbst,
+    /// Service-Start/-Stop schaltet die Web-UI also nicht um.
+    /// </summary>
+    public Task<(bool Ok, string Message)> StartMainViaMiniAsync(string bindAddress)
     {
         string bind = Uri.EscapeDataString(bindAddress);
-        return PostMiniAsync($"mini/start-main?bind={bind}&webui={(webUi ? 1 : 0)}");
+        return PostMiniAsync($"mini/start-main?bind={bind}");
     }
 
     /// <summary>Beendet den grossen Agenten ueber den Mini-Agenten.</summary>
@@ -267,7 +329,7 @@ internal sealed class AgentController
     }
 
     /// <summary>Dienst als Hintergrundprozess starten (kein Konsolenfenster).</summary>
-    public (bool Ok, string Message) Start(string bindAddress, bool webUi)
+    public (bool Ok, string Message) Start(string bindAddress)
     {
         if (IsServiceRunning())
         {
@@ -291,8 +353,9 @@ internal sealed class AgentController
             info.Environment["PC_AGENT_PORT"] = Port.ToString();
             // Bind-Adresse (0.0.0.0 = LAN, 127.0.0.1 = nur PC, oder eigene IP).
             info.Environment["PC_AGENT_BIND"] = bindAddress;
-            // Gewuenschter Web-UI-Zustand beim Start (getrennt vom Service).
-            info.Environment["PC_AGENT_WEBUI"] = webUi ? "1" : "0";
+            // Kein PC_AGENT_WEBUI: die Web-UI hat ihren eigenen, gespeicherten
+            // Zustand (webui.json im Datenordner) und bleibt beim Service-Start
+            // genau so, wie sie zuletzt geschaltet wurde.
             // Echtbetrieb ist Standard; Simulation nur bewusst einschalten.
             // Immer setzen (nicht nur wenn leer), damit ein global gesetztes
             // PC_AGENT_SIMULATE=1 nicht den Echtbetrieb überschreibt.
@@ -348,13 +411,15 @@ internal sealed class AgentController
         _ => plan,
     };
 
-    private List<Process> FindProcesses()
+    private List<Process> FindProcesses() => FindProcessesByName(ExeName, ExePath);
+
+    private static List<Process> FindProcessesByName(string exeName, string? expectedPath)
     {
         var found = new List<Process>();
         Process[] candidates;
         try
         {
-            candidates = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName));
+            candidates = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exeName));
         }
         catch
         {
@@ -363,7 +428,7 @@ internal sealed class AgentController
 
         foreach (Process process in candidates)
         {
-            if (MatchesPath(process))
+            if (MatchesPath(process, expectedPath))
             {
                 found.Add(process);
             }
@@ -377,9 +442,9 @@ internal sealed class AgentController
     }
 
     /// <summary>Nur den Dienst dieses Projekts beenden, nicht fremde Prozesse.</summary>
-    private bool MatchesPath(Process process)
+    private static bool MatchesPath(Process process, string? expectedPath)
     {
-        if (ExePath is null)
+        if (expectedPath is null)
         {
             return true;
         }
@@ -387,7 +452,7 @@ internal sealed class AgentController
         try
         {
             string? path = process.MainModule?.FileName;
-            return path != null && string.Equals(path, ExePath, StringComparison.OrdinalIgnoreCase);
+            return path != null && string.Equals(path, expectedPath, StringComparison.OrdinalIgnoreCase);
         }
         catch
         {

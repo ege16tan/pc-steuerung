@@ -12,21 +12,27 @@ Status).
 - `Desktop App/` – WinForms-Desktop-App (.NET 8): Fenster + Tray-Symbol in **einer**
   EXE (`dist\PC Steuerung.exe`), startet/stoppt den Rust-Agenten per HTTP.
 - `Android App/` – Kotlin/Jetpack Compose-Client, läuft auf dem Handy.
-- **Autostart:** Der grosse Agent (`pc-agent.exe`) startet weiterhin **nicht**
-  automatisch mit Windows. Neu ist der schlanke, dauerhaft laufende
-  `pc-mini-agent.exe` (Port 8001, standardmaessig nur `127.0.0.1`): er laeuft
-  optional per HKCU-Run-Eintrag ab der Windows-Anmeldung und startet den grossen
-  Agenten erst auf Anforderung der Desktop-App (Watchdog/„Service starten“).
-  Die Checkbox „Mini-Agent mit Windows starten“ ist standardmaessig **aus**.
+- **Autostart:** Der schlanke `pc-mini-agent.exe` (Port 8001, standardmaessig nur
+  `127.0.0.1`, im LAN per Checkbox „Mini-Agent im LAN erreichbar“/`MiniLan`)
+  laeuft dauerhaft ab Windows-Anmeldung (HKCU-Run `PCMiniAgent`, standardmaessig
+  **an**) und ist der Startmechanismus fuer den grossen Agenten `pc-agent.exe`:
+  (a) einmalig beim eigenen Start, wenn `ServiceAutoStart` in
+  `desktop-settings.json` gesetzt ist (Checkbox „Service mit Windows starten“,
+  Standard an) oder (b) auf Anforderung von Desktop-App/Android ueber
+  `/mini/start-main`. Ein bewusst gestoppter Service bleibt aus (kein
+  periodisches Nachstarten); beim naechsten Anmelden startet er wieder, solange
+  `ServiceAutoStart` an ist. Die Desktop-App selbst hat **keinen** Autostart.
   Die drei alten PowerShell-Aufgaben (`\PC Agent`, `\PC Steuerung Agent`,
   `\PC Steuerung Tray`) bleiben deaktiviert. Einzige weitere Ausnahme ist der
   schmale, in ADR-002 dokumentierte Task `\PC Agent WoL`: er startet **nicht**
   den Agenten, sondern importiert on-demand eine kurzlebige `.reg` fuer den
   One-Shot-Auto-Login.
-- **Web-UI getrennt schaltbar:** `PC_AGENT_WEBUI` (Default `1`) und
-  `POST /webui?enabled=0|1` schalten nur `/`, `/app.css` und `/app.js`; API,
-  Handy und Desktop laufen weiter. Vor der Ersteinrichtung ist Abschalten
-  gesperrt (die Web-UI ist die Setup-Seite).
+- **Web-UI getrennt schaltbar:** `POST /webui?enabled=0|1` schaltet nur `/`,
+  `/app.css` und `/app.js`; API, Handy und Desktop laufen weiter. Der Zustand
+  liegt dauerhaft in `<Datenordner>\webui.json` und wird nur von `POST /webui`
+  geaendert – Service-Start/Stop fasst die Web-UI also nicht an.
+  `PC_AGENT_WEBUI` wirkt nur als Startwert, solange `webui.json` fehlt. Vor der
+  Ersteinrichtung ist Abschalten gesperrt (die Web-UI ist die Setup-Seite).
 - Die frühere Python-Version liegt archiviert unter
   https://github.com/ege16tan/pc-steuerung-python und wird nicht mehr gepflegt.
 - **Dokumentation:** Einstieg ist `docs/README.md`; laufende Übersichten sind
@@ -45,7 +51,10 @@ Status).
   `app\keystore.properties` + `.jks`; ohne Keystore gibt es kein updatefähiges APK –
   genau das fehlte v0.13.0 zuerst) und `Desktop App\build.ps1`. Hochladen mit
   `gh release upload <tag> <datei> --repo ege16tan/pc-steuerung`; das APK **muss**
-  `app-release.apk` heißen, weil der In-App-Updater genau diesen Namen sucht.
+  `app-release.apk` heißen, weil der In-App-Updater genau diesen Namen sucht. Für
+  den Desktop-Updater muss das Standard-Build-Artefakt `dist\PC Steuerung.exe`
+  (framework-abhängig, nicht `-SelfContained`) unter exakt diesem Namen
+  (`PC Steuerung.exe`) hochgeladen werden.
 - **Debug/Notfall (alt, bleibt vorerst):** `scripts\start-agent.bat` (Agent + PowerShell-Tray),
   `scripts\start-agent-debug.bat` (sichtbare Konsole + `agent.log` live),
   `scripts\start-tray.bat`. Web-UI: `http://127.0.0.1:8000/`.
@@ -62,12 +71,14 @@ Status).
   `127.0.0.1` (nur PC) oder eine eigene gueltige IP. In der Desktop-App unter
   „Bind-Adresse" als Vorlage + Custom waehlbar; Aenderung startet den Service neu.
   `127.0.0.1` deaktiviert den LAN-Zugriff (Handy/Web-UI von fremden Geraeten).
-- `PC_AGENT_WEBUI` (Default `1`) = `0` startet den Agenten mit ausgeschalteter
-  Web-UI. Zur Laufzeit `POST /webui?enabled=0|1` (nur `admin` mit CSRF).
+- `PC_AGENT_WEBUI` (Default `1`) = Startwert fuer die Web-UI, solange es noch
+  keine `webui.json` gibt (danach gewinnt die Datei). Zur Laufzeit
+  `POST /webui?enabled=0|1` (nur `admin` mit CSRF).
 - `PC_AGENT_MINI_PORT` (Default `8001`) und `PC_AGENT_MINI_BIND`
-  (Default `127.0.0.1`) steuern den Mini-Agenten. Fuer LAN-Zugriff bewusst
-  `PC_AGENT_MINI_BIND=0.0.0.0` setzen; schreibende Remote-Aufrufe brauchen dann
-  eine `admin`-Anmeldung aus `credentials.json`.
+  (Default `127.0.0.1`) steuern den Mini-Agenten. Ohne Env gilt `MiniLan` aus
+  `desktop-settings.json` (`true` -> `0.0.0.0`). Fuer LAN-Zugriff bewusst
+  freigeben; schreibende Remote-Aufrufe brauchen dann eine `admin`-Anmeldung
+  aus `credentials.json`.
 - `PC_AGENT_SIMULATE` (Default `1` im Agent-Binary, von der Desktop-App auf `0` gesetzt) = Simulation bei `1`, echte Aktionen bei `0`.
   Simulation nur bewusst einschalten; destruktive Aufrufe (Shutdown) immer mit Countdown testen.
 - `PC_WOL_BROADCAST` (Default `192.168.1.255`) = Broadcast-Ziel für `/wake`.
@@ -100,11 +111,15 @@ Status).
   `GET /plugin-catalog`, `POST /plugins/{id}/install`, `DELETE /plugins/{id}`,
   `GET /games`, `POST /games/scan`, `GET /game-config`, `POST /game-config`,
   `GET /steam`, `GET /downloads`, `GET /warnings`, `POST /warnings`.
-- **Mini-Agent** (`src/bin/mini-agent.rs`, Port 8001): `GET /mini/ping`,
-  `POST /mini/start-main?bind=&webui=`, `POST /mini/stop-main`,
-  `POST /wake?mac=&port=`. Schreibende Aufrufe von localhost brauchen
-  `X-PC-Steuerung: 1`, entfernte eine `admin`-Anmeldung. Der Mini-Agent startet
-  `pc-agent.exe` nur, wenn er laeuft, und beendet ihn per `taskkill`.
+- **Mini-Agent** (`src/bin/mini-agent.rs`, Port 8001): `GET /mini/ping` (liefert
+  `main_running`, `main_port` sowie `last_stop_seconds`/`last_stop_remote`),
+  `POST /mini/start-main?bind=` (ohne `bind` gilt `BindAddress` aus
+  `desktop-settings.json`; `?webui=` nur als ausdruecklicher Override, wird von
+  Desktop/Android nicht gesendet), `POST /mini/stop-main`, `POST /wake?mac=&port=`.
+  Schreibende Aufrufe von localhost brauchen `X-PC-Steuerung: 1`, entfernte eine
+  `admin`-Anmeldung. Der Mini-Agent startet `pc-agent.exe` (`PC_AGENT_SIMULATE=0`)
+  nur, wenn er laeuft, und beendet ihn per `taskkill`. `ServiceAutoStart` in
+  `desktop-settings.json` laesst ihn beim eigenen Start einmalig starten.
 - **Plugins (neu, 15.11.2026):** `src/jsplugins.rs` betreibt JavaScript-Plugins mit
   der eingebetteten Engine **Boa** (reines Rust, kein C-Toolchain nötig). Ein Plugin
   ist ein Ordner im Datenordner: `<Datenordner>\plugins\<id>\plugin.json` (Manifest:
@@ -176,6 +191,19 @@ Status).
   `Local\PCSteuerungDesktop` (zweiter Start holt das Fenster nach vorn), Watchdog-Checkbox
   „Service automatisch starten" (pausiert nach manuellem Stopp, gespeichert in
   `%LOCALAPPDATA%\PC Steuerung\desktop-settings.json`). Icons in `assets\` (eingebettet).
+- **Mini-Agent + Android (15.12.2026):** Neues Profilfeld `Profile.miniPort`
+  (Standard `8001`, leer = aus), Einstellung „Service automatisch starten“
+  (`AppSettings.miniAutoStart`, Default an, Bereich Steuerung), Helfer in
+  `MiniAgent.kt`. Die App fragt `GET /mini/ping` nur, solange sie sichtbar ist
+  (`repeatOnLifecycle(STARTED)`), und startet den Service beim Oeffnen einmalig
+  ueber `POST /mini/start-main` (ohne `webui`), wenn er aus ist. „Service
+  schliessen“ (`POST /mini/stop-main`, mit Bestaetigung) sperrt den Auto-Start
+  bis zum Verlassen/Neuoeffnen der App. Steuerungs-Seite: getrennte Karten
+  „PC-Service“ und „Web-UI“ (`POST /webui?enabled=0|1`); `LiveStatusService`
+  spricht den Mini-Agenten nie an. Desktop: Checkbox „Mini-Agent im LAN
+  erreichbar“ (`DesktopSettings.MiniLan`, startet nur den Mini-Agenten neu),
+  Watchdog pausiert nach Fremd-Stopp (`last_stop_remote`); Service-Start
+  uebergibt kein `PC_AGENT_WEBUI` mehr.
 - **Plugins (alt):** `src/plugins.rs` startet weiter EXE-Hilfsprogramme nur auf
   Anforderung (Manifeste `<EXE>\plugins\*.json` oder `<Datenordner>\plugins\*.json`,
   `bin` + `args`). Das frühere eingebaute `game-optimizer.exe` ist ersatzlos
@@ -251,8 +279,9 @@ Status).
   bleiben in der Antwort, die Frontends filtern selbst.
 - Datenordner: `%LOCALAPPDATA%\PC Steuerung` (per `PC_AGENT_DATA` überschreibbar).
   Dort liegen `credentials.json`, `token.json`, `device.json`, `routines.json`,
-  `warnings.json`, `agent.log`, `agent-manager.log`. Alte Daten aus `PC App/` oder neben der EXE
-  werden beim Start einmalig übernommen.
+  `warnings.json`, `webui.json` (Web-UI-Zustand), `desktop-settings.json`
+  (Desktop-App/Mini-Agent), `agent.log`, `agent-manager.log`, `mini-agent.log`.
+  Alte Daten aus `PC App/` oder neben der EXE werden beim Start einmalig übernommen.
 - Logdatei: `agent.log` im Datenordner (Datum/Uhrzeit, Rotation nach `agent.log.1`,
   gitignored).
 - Auth: Basic Auth (Benutzername/Passwort, PBKDF2-Hash in `credentials.json`)
@@ -307,11 +336,13 @@ Status).
   Notfallweg liegen, werden aber nicht mehr automatisch gestartet: die Aufgaben
   `\PC Agent`, `\PC Steuerung Agent`, `\PC Steuerung Tray` sind **deaktiviert**
   (vorher: `install-autostart.ps1 -WithTray`). Mutex dort: `Local\PCSteuerungTray`.
-- Agent und Mini-Agent: Der grosse Agent laeuft, solange die Desktop-App offen
-  ist (Watchdog, Checkbox „Service automatisch starten"). Der Mini-Agent laeuft
-  unabhaengig davon dauerhaft und startet den Service auf Anforderung; sein
-  HKCU-Run-Eintrag ist opt-in. Einen Autostart-Eintrag fuer `pc-agent.exe` oder
-  die Desktop-App gibt es bewusst **nicht**.
+- Agent und Mini-Agent: Der Mini-Agent laeuft dauerhaft (HKCU-Run, Standard an)
+  und startet den Service auf Anforderung (Desktop/Android) bzw. beim eigenen
+  Start, wenn `ServiceAutoStart` an ist. Die Desktop-App bleibt ohne Autostart;
+  ihr Watchdog startet den Service nur, solange sie laeuft, und pausiert nach
+  manuellem oder externem Stopp (`last_stop_remote` vom Mini-Agenten). Einen
+  Autostart-Eintrag fuer `pc-agent.exe` oder die Desktop-App gibt es bewusst
+  **nicht**.
 - Der Task `\PC Agent WoL` (ADR-002) braucht **einmalig Admin-Rechte** zum Anlegen
   (`HIGHEST`). Ohne Task antwortet `POST /auto-logon` mit Fehler und schreibt
   nichts; der Agent loggt den fehlenden Task beim Start.

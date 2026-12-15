@@ -45,6 +45,11 @@ data class AppSettings(
     val accentColor: AccentColor = ACCENT_COLOR_DEFAULT,
     /** Kachelanzahl in der Home-Ansicht: 2 oder 3. */
     val tileColumns: Int = 2,
+    /**
+     * Service automatisch starten, wenn die App geoeffnet wird und der
+     * Mini-Agent erreichbar ist, aber der Service aus ist.
+     */
+    val miniAutoStart: Boolean = true,
 )
 
 object AppSettingsStore {
@@ -62,6 +67,7 @@ object AppSettingsStore {
     private const val KEY_HISTORY_LINES = "history_lines"
     private const val KEY_ACCENT_COLOR = "accent_color"
     private const val KEY_TILE_COLUMNS = "tile_columns"
+    private const val KEY_MINI_AUTO_START = "mini_auto_start"
 
     /** Erlaubte Abstaende fuer die Status-Abfrage (Sekunden). */
     val REFRESH_CHOICES = listOf(2, 5, 10, 30)
@@ -108,6 +114,7 @@ object AppSettingsStore {
             historyLines = decodeHistoryLines(prefs.getString(KEY_HISTORY_LINES, null)),
             accentColor = accentColor,
             tileColumns = tileColumnsSafe,
+            miniAutoStart = prefs.getBoolean(KEY_MINI_AUTO_START, true),
         )
     }
 
@@ -126,6 +133,7 @@ object AppSettingsStore {
             .putString(KEY_HISTORY_LINES, encodeHistoryLines(settings.historyLines))
             .putString(KEY_ACCENT_COLOR, settings.accentColor.name)
             .putInt(KEY_TILE_COLUMNS, settings.tileColumns)
+            .putBoolean(KEY_MINI_AUTO_START, settings.miniAutoStart)
             .apply()
     }
 }

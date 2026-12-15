@@ -22,6 +22,9 @@ data class Profile(
     // verschluesselt in AutoLogonStore (oder gar nicht).
     val autoLogonUser: String = "",
     val autoLogonAllowInsecure: Boolean = false,
+    // Port des Mini-Agenten (`pc-mini-agent.exe`, Standard 8001). Leer = aus;
+    // der Mini-Agent startet/stoppt den Service, wenn die App sichtbar ist.
+    val miniPort: String = "8001",
 ) {
     val base: String get() = "http://$host:$port"
     val isComplete: Boolean get() = host.isNotBlank() && isValidPort(port)
@@ -47,4 +50,7 @@ data class AgentState(
     val pending: Int = 0,
     val simulate: Boolean? = null,
     val bindAddress: String? = null,
+    // Web-UI-Zustand aus `GET /status` (`webui_enabled`). Getrennt vom Service:
+    // Start/Stop des Service aendert diesen Wert nicht.
+    val webUiEnabled: Boolean? = null,
 )

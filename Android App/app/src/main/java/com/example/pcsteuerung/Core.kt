@@ -119,7 +119,9 @@ fun parseStatus(body: String): AgentState = when {
         val pending = json.optInt("pending_shutdown", 0)
         val simulate = json.optBoolean("simulate", true)
         val bind = json.optString("bind_address", "").ifBlank { null }
-        AgentState("Online · ${planLabel(plan)}", PcStatus.ONLINE, plan, pending, simulate, bind)
+        // Web-UI-Zustand nur lesen, wenn der Agent das Feld liefert (alte Agenten nicht).
+        val webUi = if (json.has("webui_enabled")) json.optBoolean("webui_enabled", true) else null
+        AgentState("Online · ${planLabel(plan)}", PcStatus.ONLINE, plan, pending, simulate, bind, webUi)
     } catch (e: Exception) {
         AgentState("Antwort unlesbar", PcStatus.ERROR, "?", 0)
     }

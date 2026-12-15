@@ -86,7 +86,7 @@ enum class SettingsArea { APPEARANCE, CONTROL, HISTORY, PLUGINS, LIVE_CARD, UPDA
 /** Felder eines Bereichs (Schluessel wie im Export, `settingsToJson`). */
 fun settingsAreaFields(area: SettingsArea): List<String> = when (area) {
     SettingsArea.APPEARANCE -> listOf("theme_mode", "refresh_seconds", "accent_color", "tile_columns")
-    SettingsArea.CONTROL -> listOf("online_card")
+    SettingsArea.CONTROL -> listOf("online_card", "mini_auto_start")
     SettingsArea.HISTORY -> listOf("history_lines")
     SettingsArea.PLUGINS -> listOf("plugin_auto_close")
     SettingsArea.LIVE_CARD -> listOf("live_downloads", "live_countdown", "live_warnings", "live_starting")
@@ -108,7 +108,10 @@ fun resetSettingsArea(current: AppSettings, area: SettingsArea): AppSettings {
             tileColumns = defaults.tileColumns,
         )
 
-        SettingsArea.CONTROL -> current.copy(onlineCard = defaults.onlineCard)
+        SettingsArea.CONTROL -> current.copy(
+            onlineCard = defaults.onlineCard,
+            miniAutoStart = defaults.miniAutoStart,
+        )
         SettingsArea.HISTORY -> current.copy(historyLines = defaults.historyLines)
         SettingsArea.PLUGINS -> current.copy(pluginAutoClose = defaults.pluginAutoClose)
         SettingsArea.LIVE_CARD -> current.copy(
@@ -144,6 +147,7 @@ fun settingsToJson(settings: AppSettings): JSONObject {
         .put("refresh_seconds", settings.refreshSeconds)
         .put("update_install_method", settings.updateInstallMethod.name.lowercase(Locale.ROOT))
         .put("online_card", settings.onlineCard)
+        .put("mini_auto_start", settings.miniAutoStart)
         .put("plugin_auto_close", JSONObject(gson.toJson(settings.pluginAutoClose, mapType)))
         .put("history_lines", settings.historyLines)
         .put("accent_color", settings.accentColor.name.lowercase(Locale.ROOT))
@@ -279,6 +283,7 @@ fun parseSettingsImport(body: String): SettingsImportResult {
             ?.let { name -> UpdateInstallMethod.entries.firstOrNull { it.name.equals(name, true) } }
             ?: defaults.updateInstallMethod,
         onlineCard = jsonBoolean(raw.opt("online_card")) ?: defaults.onlineCard,
+        miniAutoStart = jsonBoolean(raw.opt("mini_auto_start")) ?: defaults.miniAutoStart,
         pluginAutoClose = {
             val rawValue = raw.opt("plugin_auto_close")
             if (rawValue == null || rawValue === JSONObject.NULL) {
