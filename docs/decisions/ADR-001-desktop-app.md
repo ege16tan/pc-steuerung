@@ -79,3 +79,26 @@ Autostart ueber den Mini-Agenten:
   die Web-UI nicht mehr um; `PC_AGENT_WEBUI` ist nur noch Startwert, solange die
   Datei fehlt.
 - Details: `docs/architecture/mini-agent-android.md`.
+
+## Nachtrag 2026-12-16: Mini-Agent als Windows-Dienst (vor dem Login)
+
+Der Mini-Agent startet nicht mehr erst bei der Windows-Anmeldung, sondern laeuft
+als Windows-Dienst `pc-mini-agent` (Anzeigename „PC Steuerung Mini-Agent“,
+Starttyp `automatic`, Konto `LocalSystem`) ab dem Boot. Damit sind
+`GET /mini/ping` und `POST /wake` (WoL) schon vor der Benutzeranmeldung
+erreichbar; `POST /mini/start-main` liefert ohne angemeldeten Benutzer HTTP 409
+und startet nichts.
+
+- Die Entscheidung „pc-agent.exe nie als SYSTEM/Session 0“ bleibt: Der Dienst
+  startet `pc-agent.exe` per `WTSQueryUserToken` + `CreateProcessAsUserW` in der
+  interaktiven Sitzung des angemeldeten Benutzers (`winsta0\default`,
+  `CREATE_NO_WINDOW`, Benutzer-Umgebungsblock mit dessen `LOCALAPPDATA`/HKCU).
+  Autostart (einmalig je Anmeldung) gilt weiter nur bei `ServiceAutoStart`.
+- Der Installer braucht dafuer einmalig Adminrechte (UAC), registriert den
+  Dienst und hinterlegt Datenordner/Benutzer unter `HKLM\SOFTWARE\PC Steuerung`;
+  der alte HKCU-Run-Eintrag `PCMiniAgent` wird entfernt. Ohne installierten
+  Dienst bleibt der Benutzerprozess-Weg (Dev/Portable) als Fallback.
+- `MiniLan` wird vom Dienst aus `desktop-settings.json` beobachtet und per
+  Rebind des Listeners uebernommen – die Desktop-App beendet den Dienst dafuer
+  nicht mehr. Details: `docs/architecture/mini-agent-android.md`,
+  `docs/architecture/installer-und-updates.md`.

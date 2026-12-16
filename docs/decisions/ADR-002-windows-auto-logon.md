@@ -37,10 +37,16 @@ angemeldet ist; ein nachtraegliches "jetzt aber" gibt es nicht.
    der PC laeuft. Die Clients (Web-UI-Tab "Wake & Login", Android-Seite
    "Wake & Login") stellen "Vormerken" und "Jetzt wecken (WoL)" bewusst als
    zwei getrennte Schritte dar.
-3. **Elevation ueber einen schmalen Task, nicht ueber einen Dienst.** Beim
-   Agentstart wird einmalig (idempotent) der Task `\PC Agent WoL` angelegt:
+3. **Elevation ueber einen schmalen Task, nicht ueber einen Dienst.** Der Agent
+   versucht beim Start einmalig (idempotent), den Task `\PC Agent WoL` anzulegen:
    Trigger `ONLOGON`, `HIGHEST`, Aktion
-   `cmd.exe /c if exist "<Datenordner>\settings\auto-logon.reg" reg import "<...>" && del /f "<...>"`.
+   `cmd.exe /c if exist "<Datenordner>\settings\auto-logon.reg" reg import "<...>" && del /f "<...>"`
+   (bewusst **ohne** aeussere Anfuehrungszeichen um die `if`-Kette: `cmd.exe /c`
+   strippt fuehrende/schliessende Quotes und wuerde den Pfad mit Leerzeichen
+   zerlegen; die Pfade selbst stehen in Quotes). Der Agent laeuft unelevated,
+   deshalb scheitert `schtasks /Create /RL HIGHEST` im Normalfall mit
+   „Zugriff verweigert“ und der Task fehlt. Fuer diesen Fall gibt es den
+   Einrichtungsweg per UAC (Punkt 7).
    Der Agent bleibt unelevated und loest den Import nur on-demand mit
    `schtasks /run` aus. Die `.reg` wird als UTF-16 LE mit BOM geschrieben und
    direkt nach dem Import geloescht; scheitert der Import, loescht der Agent
@@ -61,6 +67,60 @@ angemeldet ist; ein nachtraegliches "jetzt aber" gibt es nicht.
    Android-App merkt sich das Kennwort nur auf Wunsch - verschluesselt im
    Android-Keystore (eigener Speicher `autologon`, ein Eintrag je Profil) - und
    loescht es beim Aufheben und beim Abwaehlen des Schalters.
+7. **Einmalige Einrichtung aus der Web-UI per UAC (Nachtrag).** Fehlt der Task
+   (`GET /auto-logon` liefert `task_ready:false`), zeigt der Tab „Wake & Login“
+   fuer `admin` den Knopf „Einmalig als Administrator einrichten“ (viewer sehen
+   nur den Hinweis). Nach einem eigenen `<dialog>`-Bestaetigungsdialog (Hinweis
+   auf den folgenden UAC-Dialog) ruft die Web-UI
+   `POST /auto-logon/setup-task` auf:
+   - **Zugriff:** nur Loopback (`ConnectInfo`, sonst 403), zusaetzlich
+     `WriteAuth` (Rolle `admin`, sonst 401/403) und CSRF `X-PC-Steuerung: 1`.
+   - **Helfer-Modus im selben Binary:** `pc-agent.exe --setup-autologon
+     "<Datenordner>"` (genau dieser eine Modusname; der Datenordner wird als
+     optionales zweites Argument uebergeben, damit der Task auch bei
+     UAC-Bestaetigung mit einem anderen Admin-Konto auf den Datenordner des
+     aufrufenden Benutzers zeigt; ohne Argument gilt `PC_AGENT_DATA` bzw.
+     `%LOCALAPPDATA%\PC Steuerung`). Der Helfer legt nur den Task ueber
+     `winlogon::prepare_elevated_import` an (idempotent, `task_exists` ->
+     Erfolg), gibt eine Meldung aus und endet mit Exit-Code 0 bei Erfolg,
+     sonst 1. Kein HTTP-Server, kein Port 8000, keine Plugins/Routinen, keine
+     Fenster. Er schreibt unabhaengig von `PC_AGENT_SIMULATE` (intern
+     `simulate=false`).
+   - **Start und Warten:** Der Agent startet den Helfer erhoeht ueber
+     `ShellExecuteExW` mit Verb `runas` auf die eigene EXE und wartet im
+     `spawn_blocking`-Pool per `WaitForSingleObject` (Zeitlimit 90 s) auf das
+     Ende; danach prueft er `task_exists()`.
+   - **Antwort:** immer JSON `{"ok":bool,"task_ready":bool,"detail":"..."}`
+     mit HTTP 200; nur Auth-/CSRF-/Loopback-Fehler sind 401/403. Ist der Task
+     bereits da, antwortet der Endpunkt idempotent `ok:true`.
+   - **Simulationsmodus:** kein UAC-Dialog, kein `schtasks /Create`; Antwort
+     `ok:false`, `task_ready` wie gelesen, `detail` mit Hinweis auf die
+     Simulation.
+   - **Abbruch/Fehler:** Bricht der Nutzer die UAC-Abfrage ab
+     (`ERROR_CANCELLED`), liefert der Endpunkt `ok:false`, `task_ready:false`
+     und einen deutschen `detail`-Text; die Web-UI zeigt ihn sichtbar an.
+     Ebenso bei Zeitueberschreitung, fehlenden Rechten oder Exit-Code != 0.
+   - **Kennwort-Hinweis:** Fuer den Auto-Login gilt das echte
+     Windows-/Microsoft-Kontokennwort, **nicht** die Windows-Hello-PIN. Das
+     Kennwort wird bei der Einrichtung des Tasks nicht abgefragt oder
+     uebertragen.
+   - **Korrektur 16.12.2026 (wirksam seit dem ersten echten Test):**
+     - Die `.reg`-Dateien schrieben `[HKLM\...\Winlogon]`. `reg import`
+       akzeptiert aber **nur** den langen Wurzelnamen `HKEY_LOCAL_MACHINE`;
+       die `HKLM`-Abkuerzung funktioniert nur bei `reg query`/`reg add` auf der
+       Kommandozeile. Mit `HKLM` importierte der Task still nichts (Exit-Code 0,
+       Datei wurde geloescht) - Auto-Login konnte so nie greifen. Die
+       `.reg`-Inhalte nutzen jetzt `HKEY_LOCAL_MACHINE`, ein Regressionstest
+       haelt das fest.
+     - `apply_now`/`cancel` warten nach `schtasks /Run` (bis 8 s), bis der
+       Registry-Stand tatsaechlich passt; vorher meldete der Agent
+       `armed=false` trotz erfolgreichem Import. Schlaegt der Import nicht
+       nachweisbar an, antwortet ARM mit Fehler und loescht die `.reg`.
+     - Microsoft-Konten: Enthaelt der Benutzername ein `@`, wird zusaetzlich
+       `DefaultDomainName=MicrosoftAccount` geschrieben. Fuer Microsoft-Konten
+       gehoert dort die **E-Mail-Adresse** des Kontos hin und das
+       Microsoft-Kontopasswort (nicht die PIN); der lokale Kurzname `egeta`
+       funktioniert dafuer nicht zuverlaessig.
 
 ## Alternativen
 
@@ -88,8 +148,10 @@ angemeldet ist; ein nachtraegliches "jetzt aber" gibt es nicht.
   loescht der Agent sie ebenfalls. Bleibt der PC zwischen Schreiben und Import
   stehen (Absturz), raeumt der naechste Agentstart bzw. der `ONLOGON`-Task auf.
 - **Einmalig Admin-Rechte:** Ein Task mit `HIGHEST` laesst sich nur mit
-  Admin-Rechten anlegen. Ohne Task antwortet ARM mit einer klaren Fehlermeldung
-  und schreibt nichts; der Agent protokolliert den fehlenden Task beim Start.
+  Admin-Rechten anlegen. Dafuer bestaetigt der Nutzer einmalig den UAC-Dialog
+  der Web-UI-Einrichtung (`POST /auto-logon/setup-task`); ohne Task antwortet
+  ARM mit einer klaren Fehlermeldung und schreibt nichts; der Agent
+  protokolliert den fehlenden Task beim Start.
 - **Kein Diebstahlschutz:** Wer den PC stiehlt und startet, bekommt fuer genau
   einen Boot den Desktop, wenn ARM gesetzt war. Danach ist der Zustand wieder
   normal. BitLocker/Secure Boot ersetzen das nicht; wer das nicht will, hebt
@@ -122,7 +184,14 @@ Windows bootet -> Winlogon liest AutoAdminLogon=1, Count=1 -> Anmeldung
   Escaping von `\`/`"`), DISARM-Marker.
 - `cargo test --test http_endpoints`: `GET /auto-logon` liefert keinen
   Kennwort-Schluessel und meldet `task_ready`, `POST` ohne Kopfzeile 403,
-  `POST` im Simulationsmodus schreibt keine `.reg`.
+  `POST` im Simulationsmodus schreibt keine `.reg`. Neu:
+  `POST /auto-logon/setup-task` verlangt die CSRF-Kopfzeile (403 ohne) und
+  oeffnet im Simulationsmodus keinen UAC-Dialog (`ok:false`, Hinweis,
+  `task_ready` unveraendert, nichts angelegt).
+- `cargo test --bin pc-agent`: zusaetzlich Task-Kommandozeile (Quoting bei
+  Leerzeichen im Datenordner, keine aeusseren Quotes, kein `\"`-Escaping),
+  `schtasks /Create`-Argumente (`ONLOGON`, `HIGHEST`, `/TN`, ein `/TR`-Argument)
+  und Helfer-Parameter (`--setup-autologon "<Datenordner>"`).
 - Android (`AutoLogonTest`): Parser (inkl. `task_ready`), Body, Kopfzeilenname,
   Profilfelder.
 - Von Hand: ARM im Simulationsmodus (UI zeigt Hinweis), ARM im Echt-Modus mit

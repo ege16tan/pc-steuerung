@@ -1,8 +1,15 @@
 ; PC Steuerung - Installer (Inno Setup 6.3+ oder 7)
 ;
 ; Update-faehig: Gleiche AppId -> eine neue Setup-Datei installiert ueber eine
-; vorhandene Installation. Laufende App/Service/Mini-Agent werden vorher beendet,
-; der Datenordner (%LOCALAPPDATA%\PC Steuerung) bleibt unangetastet.
+; vorhandene Installation. Laufende App und pc-agent.exe werden beendet, der
+; Windows-Dienst pc-mini-agent sauber per "sc stop" gestoppt, die Dateien
+; ersetzt und der Dienst danach neu gestartet. Der Datenordner
+; (%LOCALAPPDATA%\PC Steuerung) bleibt unangetastet.
+;
+; Der Mini-Agent laeuft als Windows-Dienst (LocalSystem, start= auto, ab dem
+; Boot). Dafuer braucht das Setup einmalig Adminrechte (UAC). Datenordner und
+; Benutzer des installierenden Benutzers werden unter HKLM\SOFTWARE\PC Steuerung
+; hinterlegt, damit der Dienst sie auch als SYSTEM und vor dem Login findet.
 ;
 ; Version kommt beim Build ueber /DAppVersion=... (build-installer.ps1 liest sie
 ; aus Desktop App\PcSteuerung.App.csproj).
@@ -34,7 +41,10 @@ VersionInfoCompany={#AppPublisher}
 DefaultDirName={localappdata}\Programs\PC Steuerung
 DefaultGroupName=PC Steuerung
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+; Adminmodus nur wegen der Dienstregistrierung; {localappdata}/{userdesktop}
+; gehoeren weiter dem installierenden Benutzer (UAC-Bestaetigung desselben Kontos).
+UsedUserAreasWarning=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
@@ -52,7 +62,6 @@ SetupIconFile=..\assets\PC Steuerung.ico
 
 [Tasks]
 Name: "desktopicon"; Description: "Desktop-Symbol anlegen"; GroupDescription: "Symbole:"; Flags: checkedonce
-Name: "miniAutostart"; Description: "Mini-Agent mit Windows starten (Anmeldung, empfohlen)"; GroupDescription: "Autostart:"; Flags: checkedonce
 
 [Files]
 Source: "..\dist\PC Steuerung.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -65,10 +74,17 @@ Name: "{group}\PC Steuerung"; Filename: "{app}\{#AppExeName}"; IconFilename: "{a
 Name: "{userdesktop}\PC Steuerung"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\PC Steuerung.ico"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "PCMiniAgent"; ValueData: """{app}\{#MiniAgentExeName}"""; Flags: uninsdeletevalue; Tasks: miniAutostart
+; Maschinenweite Dienstkonfiguration (der Dienst laeuft als SYSTEM und liest
+; beides aus HKLM). Wird beim Upgrade ueberschrieben und beim Deinstallieren
+; entfernt. Der alte HKCU-Run-Eintrag PCMiniAgent wird in [Code] entfernt.
+Root: HKLM; Subkey: "SOFTWARE\PC Steuerung"; ValueType: string; ValueName: "DataDir"; ValueData: "{localappdata}\PC Steuerung"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "SOFTWARE\PC Steuerung"; ValueType: string; ValueName: "User"; ValueData: "{code:GetInstallingUser}"; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "SOFTWARE\PC Steuerung"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "PC Steuerung jetzt starten"; Flags: nowait postinstall skipifsilent
+; runasoriginaluser: Die Desktop-App soll nach der UAC-Erhoehung wieder als
+; normaler Benutzer laufen (nicht elevated), damit sie wie gewohnt arbeitet.
+Filename: "{app}\{#AppExeName}"; Description: "PC Steuerung jetzt starten"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 var
@@ -162,6 +178,97 @@ begin
   Result := not IsProcessRunning(Name);
 end;
 
+// Fuehrt sc.exe ohne Fenster aus und liefert den Exit-Code.
+function RunSc(const Params: String): Integer;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\sc.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := Code;
+end;
+
+function MiniServiceExists(): Boolean;
+begin
+  Result := RegValueExists(HKLM, 'SYSTEM\CurrentControlSet\Services\pc-mini-agent', 'ImagePath');
+end;
+
+// Stoppt den Mini-Agent-Dienst sauber (sc stop + warten). Nur wenn kein Dienst
+// registriert ist (alte Per-User-Version/Portable), wird der Benutzerprozess
+// per taskkill beendet. Der Dienstprozess selbst wird nie hart gekillt.
+function StopMiniService(): Boolean;
+var
+  Attempt: Integer;
+begin
+  if not MiniServiceExists() then
+  begin
+    StopProcess('{#MiniAgentExeName}');
+    Result := True;
+    exit;
+  end;
+  RunSc('stop pc-mini-agent');
+  Attempt := 0;
+  while IsProcessRunning('{#MiniAgentExeName}') and (Attempt < 50) do
+  begin
+    Sleep(300);
+    Attempt := Attempt + 1;
+  end;
+  Result := not IsProcessRunning('{#MiniAgentExeName}');
+end;
+
+// Datenordner des installierenden Benutzers / Benutzer fuer die
+// Dienstkonfiguration (DOMAIN\User).
+function GetInstallingUser(Param: String): String;
+var
+  Domain, UserName: String;
+begin
+  UserName := ExpandConstant('{username}');
+  Domain := GetEnv('USERDOMAIN');
+  if (Domain <> '') and (UserName <> '') then
+    Result := Domain + '\' + UserName
+  else
+    Result := UserName;
+end;
+
+// Registriert den Dienst pc-mini-agent (LocalSystem, automatic) oder
+// aktualisiert Pfad/Starttyp eines vorhandenen Dienstes und startet ihn.
+procedure InstallMiniService();
+var
+  ExePath, BinValue, Params: String;
+begin
+  ExePath := ExpandConstant('{app}\{#MiniAgentExeName}');
+  // sc.exe erwartet den inneren Pfad gequotet/escaped, damit der Dienst spaeter
+  // mit dem Argument --service startet.
+  BinValue := '\"' + ExePath + '\" --service';
+  if MiniServiceExists() then
+  begin
+    RunSc('stop pc-mini-agent');
+    Params := 'config pc-mini-agent binPath= "' + BinValue + '" start= auto DisplayName= "PC Steuerung Mini-Agent" obj= LocalSystem';
+    RunSc(Params);
+  end
+  else
+  begin
+    Params := 'create pc-mini-agent binPath= "' + BinValue + '" start= auto DisplayName= "PC Steuerung Mini-Agent" obj= LocalSystem';
+    RunSc(Params);
+  end;
+  RunSc('description pc-mini-agent "Startet vor der Windows-Anmeldung (Port 8001, Wake-on-LAN) und startet pc-agent.exe in der Benutzersitzung."');
+  RunSc('start pc-mini-agent');
+end;
+
+// Erlaubt eingehende Verbindungen zum Mini-Agenten (Port 8001) nur aus dem
+// lokalen Subnetz. Der Dienst lauscht standardmaessig ohnehin nur auf
+// 127.0.0.1; die Regel wird erst wirksam, wenn "Mini-Agent im LAN erreichbar"
+// in der Desktop-App aktiviert ist. Ohne diese Regel wuerde die Windows-Firewall
+// die gebundene Adresse 0.0.0.0:8001 fuer das Handy blockieren.
+procedure EnsureMiniFirewallRule();
+var
+  Code: Integer;
+  Params: String;
+begin
+  Params := 'advfirewall firewall add rule name="PC Steuerung Mini-Agent" dir=in action=allow program="' +
+    ExpandConstant('{app}\{#MiniAgentExeName}') + '" enable=yes profile=any remoteip=LocalSubnet';
+  Exec(ExpandConstant('{sys}\netsh.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 function InitializeSetup(): Boolean;
 var
   Compare: Integer;
@@ -218,28 +325,57 @@ var
 begin
   Failed := False;
   if not StopProcess('PC Steuerung.exe') then Failed := True;
+  if not StopMiniService() then Failed := True;
   if not StopProcess('pc-agent.exe') then Failed := True;
-  if not StopProcess('pc-mini-agent.exe') then Failed := True;
   if Failed then
-    Result := 'PC Steuerung, der Service oder der Mini-Agent laufen noch und konnten nicht beendet werden.' + #13#10 +
+    Result := 'PC Steuerung, der Mini-Agent-Dienst oder pc-agent.exe laufen noch und konnten nicht beendet werden.' + #13#10 +
               'Bitte laufende Fenster schliessen und die Installation erneut starten.'
   else
     Result := '';
 end;
 
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    // Migration: fruehere Versionen starteten den Mini-Agenten per HKCU-Run.
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'PCMiniAgent');
+    InstallMiniService();
+    EnsureMiniFirewallRule();
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
+  Attempt: Integer;
+  Code: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin
     StopProcess('PC Steuerung.exe');
     StopProcess('pc-agent.exe');
-    StopProcess('pc-mini-agent.exe');
+    if MiniServiceExists() then
+    begin
+      // Erst sauber stoppen, dann Dienstregistrierung entfernen.
+      RunSc('stop pc-mini-agent');
+      Attempt := 0;
+      while IsProcessRunning('{#MiniAgentExeName}') and (Attempt < 50) do
+      begin
+        Sleep(300);
+        Attempt := Attempt + 1;
+      end;
+      RunSc('delete pc-mini-agent');
+    end;
+    StopProcess('{#MiniAgentExeName}');
+    Exec(ExpandConstant('{sys}\netsh.exe'),
+      'advfirewall firewall delete rule name="PC Steuerung Mini-Agent"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code);
   end
   else if CurUninstallStep = usPostUninstall then
   begin
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'PCMiniAgent');
+    RegDeleteKeyIncludingSubkeys(HKLM64, 'SOFTWARE\PC Steuerung');
     DataDir := ExpandConstant('{localappdata}\PC Steuerung');
     if DirExists(DataDir) then
       // SuppressibleMsgBox: bei stiller Deinstallation wird IDNO geliefert,

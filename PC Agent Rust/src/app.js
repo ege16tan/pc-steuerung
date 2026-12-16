@@ -117,6 +117,9 @@ const state = {
   autoLogonSignature: '',
   autoLogonHint: '',
   autoLogonHintError: false,
+  autoLogonSetupMessage: '',
+  autoLogonSetupError: false,
+  autoLogonSetupBusy: false,
   // Log/Verlauf (Phase W2): Filter-Chip und Suchtext der Ereignisliste.
   logFilter: 'all',
   logQuery: '',
@@ -746,6 +749,7 @@ function mount() {
   $('autoLogonSwitch').onclick = () => {
     if (autoLogonArmed()) disarmAutoLogon(); else armAutoLogon();
   };
+  $('btnAutoLogonSetup').onclick = () => setupAutoLogonTask();
   $('autoLogonPass').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') { event.preventDefault(); armAutoLogon(); }
   });
@@ -2912,7 +2916,7 @@ function renderAutoLogon() {
         ? String(data.auto_logon_count)
         : 'nicht gesetzt') +
       autoLogonFact('Import-Task', data.task_ready === false
-        ? 'fehlt – Service einmalig als Administrator starten'
+        ? 'fehlt – unten einmalig als Administrator einrichten'
         : (data.task_ready ? 'bereit' : 'unbekannt (älterer Agent)'))
     ) : '';
     $('autoLogonSub').textContent = state.autoLogonError
@@ -2931,6 +2935,36 @@ function renderAutoLogon() {
     ? 'Der Windows-Benutzer muss auf diesem PC schon einmal angemeldet gewesen sein. Das Kennwort wird nach dem Import nicht mehr gespeichert.'
     : 'Diese Sitzung hat nur Lesezugriff.');
   hint.className = 'mut' + (state.autoLogonHintError ? ' err' : '');
+
+  // Einmalige Admin-Einrichtung: nur zeigen, wenn der Task wirklich fehlt.
+  const setupBox = $('autoLogonSetupBox');
+  if (setupBox) {
+    const missing = !!(data && data.task_ready === false);
+    setupBox.hidden = !missing;
+    if (missing) {
+      const setupHint = $('autoLogonSetupHint');
+      const setupError = $('autoLogonSetupError');
+      const button = $('btnAutoLogonSetup');
+      if (state.autoLogonSetupError) {
+        setupHint.textContent = canWrite()
+          ? 'Der Task \\PC Agent WoL fehlt. Einmalig einrichten: Windows zeigt einen UAC-Dialog, in dem du die Administrator-Einrichtung bestaetigst.'
+          : 'Der Task \\PC Agent WoL fehlt. Ein Administrator muss ihn am PC ueber diesen Tab einmalig einrichten.';
+        setupError.textContent = state.autoLogonSetupMessage;
+        setupError.hidden = false;
+      } else {
+        setupHint.textContent = state.autoLogonSetupMessage || (canWrite()
+          ? 'Der Task \\PC Agent WoL fehlt. Einmalig einrichten: Windows zeigt einen UAC-Dialog, in dem du die Administrator-Einrichtung bestaetigst.'
+          : 'Der Task \\PC Agent WoL fehlt. Ein Administrator muss ihn am PC ueber diesen Tab einmalig einrichten.');
+        setupError.hidden = true;
+        setupError.textContent = '';
+      }
+      button.hidden = !canWrite();
+      button.disabled = !canWrite() || state.autoLogonSetupBusy;
+      button.textContent = state.autoLogonSetupBusy
+        ? 'Warte auf die Windows-Bestaetigung …'
+        : 'Einmalig als Administrator einrichten';
+    }
+  }
 }
 
 /// Status aus GET /auto-logon. Lesen ist auch fuer `viewer` erlaubt.
@@ -2971,16 +3005,24 @@ async function armAutoLogon() {
   });
   if (!ok) return;
   try {
-    await api('/auto-logon', {
+    const result = await api('/auto-logon', {
       method: 'POST',
       headers: { [AUTOLOGON_ALLOW_HEADER]: '1' },
       body: JSON.stringify({ enabled: true, user: user, password: password }),
     });
     $('autoLogonPass').value = '';
-    state.autoLogonHint = state.simulate
-      ? 'Simulation aktiv – es wurde nichts geschrieben. Erst den Echt-Modus einschalten, dann vormerken.'
-      : 'Vorgemerkt fuer den naechsten Start – jetzt herunterfahren, spaeter wecken.';
-    state.autoLogonHintError = false;
+    if (state.simulate) {
+      state.autoLogonHint = 'Simulation aktiv – es wurde nichts geschrieben. Erst den Echt-Modus einschalten, dann vormerken.';
+      state.autoLogonHintError = false;
+    } else if (result && result.enabled) {
+      state.autoLogonHint = 'Vorgemerkt fuer den naechsten Start – jetzt herunterfahren, spaeter wecken.';
+      state.autoLogonHintError = false;
+    } else {
+      // Der Agent meldet nur dann Erfolg, wenn die Registry-Werte nachweisbar
+      // gesetzt sind; ein 200er ohne enabled=true darf nicht als Erfolg gelten.
+      state.autoLogonHint = 'Vormerken wurde nicht bestaetigt: Die Auto-Login-Werte stehen nicht in der Registry.';
+      state.autoLogonHintError = true;
+    }
     clearBanner();
   } catch (error) {
     state.autoLogonHint = 'Vormerken fehlgeschlagen: ' +
@@ -3015,6 +3057,49 @@ async function disarmAutoLogon() {
     state.autoLogonHint = 'Aufheben fehlgeschlagen: ' +
       ((error && error.message) || 'unbekannter Fehler');
     state.autoLogonHintError = true;
+  }
+  await refreshAutoLogon();
+}
+
+/// Einmalige Einrichtung des Tasks `\PC Agent WoL` per UAC (nur admin,
+/// nur lokal). Windows zeigt einen UAC-Dialog; danach wird der Status neu
+/// gelesen und task_ready=true angezeigt. Abbruch/Fehler kommen als
+/// `detail` in der JSON-Antwort (oder als HTTP-Fehler) und bleiben sichtbar.
+async function setupAutoLogonTask() {
+  if (!guardWrite() || state.autoLogonSetupBusy) return;
+  const ok = await askConfirm({
+    title: 'Auto-Login-Einrichtung',
+    text: 'Der Task \\PC Agent WoL fuer den Auto-Login-Import wird einmalig mit ' +
+      'Administratorrechten angelegt.\n\n' +
+      'Gleich erscheint ein UAC-Dialog von Windows. Dort mit „Ja“ bestaetigen ' +
+      '(ggf. Admin-Konto und Kennwort eingeben). Bricht du ab, wird nichts ' +
+      'angelegt. Das Windows-Kennwort fuer den Auto-Login wird hier nicht abgefragt.',
+    ok: 'Einrichten',
+  });
+  if (!ok) return;
+  state.autoLogonSetupBusy = true;
+  state.autoLogonSetupMessage = 'Warte auf die Windows-Bestaetigung …';
+  state.autoLogonSetupError = false;
+  renderAutoLogon();
+  try {
+    const result = await api('/auto-logon/setup-task', { method: 'POST' });
+    const detail = (result && result.detail) ? result.detail : '';
+    if (result && result.ok) {
+      state.autoLogonSetupMessage = '';
+      state.autoLogonSetupError = false;
+      state.autoLogonHint = detail || 'Einmalige Einrichtung abgeschlossen – der Import-Task ist bereit.';
+      state.autoLogonHintError = false;
+      clearBanner();
+    } else {
+      state.autoLogonSetupMessage = detail || 'Einrichtung nicht abgeschlossen.';
+      state.autoLogonSetupError = true;
+    }
+  } catch (error) {
+    state.autoLogonSetupMessage = 'Einrichtung fehlgeschlagen: ' +
+      ((error && error.message) || 'unbekannter Fehler');
+    state.autoLogonSetupError = true;
+  } finally {
+    state.autoLogonSetupBusy = false;
   }
   await refreshAutoLogon();
 }
@@ -3664,6 +3749,9 @@ function resetData() {
   state.autoLogonSignature = '';
   state.autoLogonHint = '';
   state.autoLogonHintError = false;
+  state.autoLogonSetupMessage = '';
+  state.autoLogonSetupError = false;
+  state.autoLogonSetupBusy = false;
   const autoLogonPass = $('autoLogonPass');
   if (autoLogonPass) autoLogonPass.value = '';
   // Login-QR und Passwortfeld gehören zum alten Agenten.

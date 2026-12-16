@@ -14,19 +14,27 @@ Status).
 - `Android App/` – Kotlin/Jetpack Compose-Client, läuft auf dem Handy.
 - **Autostart:** Der schlanke `pc-mini-agent.exe` (Port 8001, standardmaessig nur
   `127.0.0.1`, im LAN per Checkbox „Mini-Agent im LAN erreichbar“/`MiniLan`)
-  laeuft dauerhaft ab Windows-Anmeldung (HKCU-Run `PCMiniAgent`, standardmaessig
-  **an**) und ist der Startmechanismus fuer den grossen Agenten `pc-agent.exe`:
-  (a) einmalig beim eigenen Start, wenn `ServiceAutoStart` in
+  laeuft als Windows-Dienst **`pc-mini-agent`** (LocalSystem, Starttyp automatic,
+  `pc-mini-agent.exe --service`) ab dem Boot und damit **vor** der
+  Windows-Anmeldung. Das Setup (erhoeht, UAC) registriert den Dienst und legt
+  `HKLM\SOFTWARE\PC Steuerung` mit `DataDir`, `User` und `InstallDir` an; der
+  alte HKCU-Run `PCMiniAgent` wird entfernt und bleibt nur Fallback fuer
+  Dev/Portable ohne Dienst. Vor dem Login sind `/mini/ping` und `/wake`
+  erreichbar; `/mini/start-main` antwortet dann mit HTTP 409 und startet nichts.
+  Der grosse Agent `pc-agent.exe` wird in der aktiven Konsolensitzung als der
+  angemeldete Benutzer gestartet (`WTSQueryUserToken` + `CreateProcessAsUserW`,
+  nie als SYSTEM): (a) einmalig je neuer Anmeldung, wenn `ServiceAutoStart` in
   `desktop-settings.json` gesetzt ist (Checkbox „Service mit Windows starten“,
   Standard an) oder (b) auf Anforderung von Desktop-App/Android ueber
   `/mini/start-main`. Ein bewusst gestoppter Service bleibt aus (kein
   periodisches Nachstarten); beim naechsten Anmelden startet er wieder, solange
-  `ServiceAutoStart` an ist. Die Desktop-App selbst hat **keinen** Autostart.
-  Die drei alten PowerShell-Aufgaben (`\PC Agent`, `\PC Steuerung Agent`,
-  `\PC Steuerung Tray`) bleiben deaktiviert. Einzige weitere Ausnahme ist der
-  schmale, in ADR-002 dokumentierte Task `\PC Agent WoL`: er startet **nicht**
-  den Agenten, sondern importiert on-demand eine kurzlebige `.reg` fuer den
-  One-Shot-Auto-Login.
+  `ServiceAutoStart` an ist. `MiniLan` aendert der Dienst ohne Neustart
+  (beobachtet `desktop-settings.json` und bindet neu). Die Desktop-App selbst
+  hat **keinen** Autostart. Die drei alten PowerShell-Aufgaben (`\PC Agent`,
+  `\PC Steuerung Agent`, `\PC Steuerung Tray`) bleiben deaktiviert. Einzige
+  weitere Ausnahme ist der schmale, in ADR-002 dokumentierte Task
+  `\PC Agent WoL`: er startet **nicht** den Agenten, sondern importiert
+  on-demand eine kurzlebige `.reg` fuer den One-Shot-Auto-Login.
 - **Web-UI getrennt schaltbar:** `POST /webui?enabled=0|1` schaltet nur `/`,
   `/app.css` und `/app.js`; API, Handy und Desktop laufen weiter. Der Zustand
   liegt dauerhaft in `<Datenordner>\webui.json` und wird nur von `POST /webui`
@@ -116,14 +124,17 @@ Status).
   `GET /games`, `POST /games/scan`, `GET /game-config`, `POST /game-config`,
   `GET /steam`, `GET /downloads`, `GET /warnings`, `POST /warnings`.
 - **Mini-Agent** (`src/bin/mini-agent.rs`, Port 8001): `GET /mini/ping` (liefert
-  `main_running`, `main_port` sowie `last_stop_seconds`/`last_stop_remote`),
+  `main_running`, `main_port`, `last_stop_seconds`/`last_stop_remote` sowie
+  `service` = laeuft als Windows-Dienst),
   `POST /mini/start-main?bind=` (ohne `bind` gilt `BindAddress` aus
   `desktop-settings.json`; `?webui=` nur als ausdruecklicher Override, wird von
-  Desktop/Android nicht gesendet), `POST /mini/stop-main`, `POST /wake?mac=&port=`.
+  Desktop/Android nicht gesendet; vor dem Login HTTP 409 mit `ok:false`),
+  `POST /mini/stop-main`, `POST /wake?mac=&port=`.
   Schreibende Aufrufe von localhost brauchen `X-PC-Steuerung: 1`, entfernte eine
   `admin`-Anmeldung. Der Mini-Agent startet `pc-agent.exe` (`PC_AGENT_SIMULATE=0`)
-  nur, wenn er laeuft, und beendet ihn per `taskkill`. `ServiceAutoStart` in
-  `desktop-settings.json` laesst ihn beim eigenen Start einmalig starten.
+  im Dienstmodus in der Benutzersitzung, im Konsolenmodus als Kindprozess, und
+  beendet ihn per `taskkill`. `ServiceAutoStart` in `desktop-settings.json`
+  laesst ihn einmalig je Anmeldung starten.
 - **Plugins (neu, 15.11.2026):** `src/jsplugins.rs` betreibt JavaScript-Plugins mit
   der eingebetteten Engine **Boa** (reines Rust, kein C-Toolchain nötig). Ein Plugin
   ist ein Ordner im Datenordner: `<Datenordner>\plugins\<id>\plugin.json` (Manifest:
@@ -324,9 +335,16 @@ Status).
   setzt `AutoAdminLogon=0` und loescht `AutoLogonCount`/`DefaultPassword`.
   `GET /auto-logon` liefert `{enabled,user,auto_logon_count,task_ready}` und nie
   das Kennwort (`task_ready` = steht der elevated Task bereit?).
-  Elevation: Der Agent bleibt unelevated und legt beim Start einmalig den Task
-  `\PC Agent WoL` an (`ONLOGON`, `HIGHEST`, Aktion
-  `cmd /c if exist <Datenordner>\settings\auto-logon.reg reg import ... && del /f ...`);
+  Elevation: Der Agent bleibt unelevated und versucht beim Start einmalig den
+  Task `\PC Agent WoL` anzulegen (`ONLOGON`, `HIGHEST`, Aktion
+  `cmd /c if exist "<Datenordner>\settings\auto-logon.reg" reg import "<...>" && del /f "<...>"`,
+  ohne aeussere Quotes um die if-Kette). Fehlen die Adminrechte, richtet
+  `POST /auto-logon/setup-task` (nur Loopback, sonst 403; `admin` + CSRF) den
+  Task per UAC-Abfrage ein: die Route startet `pc-agent.exe --setup-autologon
+  "<Datenordner>"` erhoeht (`ShellExecuteExW`/`runas`, Helfer schreibt mit
+  `simulate=false`, kein HTTP-Server) und antwortet
+  `{ok,task_ready,detail}`. Die Web-UI zeigt dafuer im Tab „Wake & Login“ bei
+  `task_ready=false` den Knopf „Einmalig als Administrator einrichten“.
   `POST /auto-logon` schreibt die `.reg` (UTF-16 LE mit BOM) und loest on-demand
   `schtasks /run` aus. Die Datei verschwindet nach dem Import bzw. bei Fehlern
   durch den Agenten; der `ONLOGON`-Trigger ist ohne Datei ein No-Op. Im
@@ -354,16 +372,24 @@ Status).
   Notfallweg liegen, werden aber nicht mehr automatisch gestartet: die Aufgaben
   `\PC Agent`, `\PC Steuerung Agent`, `\PC Steuerung Tray` sind **deaktiviert**
   (vorher: `install-autostart.ps1 -WithTray`). Mutex dort: `Local\PCSteuerungTray`.
-- Agent und Mini-Agent: Der Mini-Agent laeuft dauerhaft (HKCU-Run, Standard an)
-  und startet den Service auf Anforderung (Desktop/Android) bzw. beim eigenen
-  Start, wenn `ServiceAutoStart` an ist. Die Desktop-App bleibt ohne Autostart;
-  ihr Watchdog startet den Service nur, solange sie laeuft, und pausiert nach
-  manuellem oder externem Stopp (`last_stop_remote` vom Mini-Agenten). Einen
-  Autostart-Eintrag fuer `pc-agent.exe` oder die Desktop-App gibt es bewusst
-  **nicht**.
-- Der Task `\PC Agent WoL` (ADR-002) braucht **einmalig Admin-Rechte** zum Anlegen
-  (`HIGHEST`). Ohne Task antwortet `POST /auto-logon` mit Fehler und schreibt
-  nichts; der Agent loggt den fehlenden Task beim Start.
+- Agent und Mini-Agent: Der Mini-Agent laeuft dauerhaft als Windows-Dienst
+  `pc-mini-agent` (LocalSystem, automatic, ab dem Boot) und startet den Service
+  auf Anforderung (Desktop/Android) bzw. einmalig je Anmeldung, wenn
+  `ServiceAutoStart` an ist. Die Desktop-App bleibt ohne Autostart; ihr Watchdog
+  startet den Service nur, solange sie laeuft, und pausiert nach manuellem oder
+  externem Stopp (`last_stop_remote` vom Mini-Agenten). Einen Autostart-Eintrag
+  fuer `pc-agent.exe` oder die Desktop-App gibt es bewusst **nicht**.
+- Der Task `\PC Agent WoL` (ADR-002) braucht **einmalig Adminrechte** zum Anlegen
+  (`HIGHEST`); dafuer gibt es den Knopf in der Web-UI bzw. `POST
+  /auto-logon/setup-task` mit UAC-Abfrage. Ohne Task antwortet `POST /auto-logon`
+  mit Fehler und schreibt nichts; der Agent loggt den fehlenden Task beim Start.
+- Auto-Login (ADR-002): Die `.reg`-Dateien brauchen im Schluesselkopf
+  `HKEY_LOCAL_MACHINE\...` (nicht `HKLM\...`, das importiert `reg import` still
+  nicht). Fuer Microsoft-Konten gilt: `DefaultUserName` = E-Mail-Adresse des
+  Kontos, `DefaultDomainName` = `MicrosoftAccount`, `DefaultPassword` = echtes
+  Microsoft-Kontopasswort, **nie** die Windows-Hello-PIN. `POST /auto-logon`
+  wartet auf den Import und meldet nur dann `enabled:true`, wenn die Werte
+  nachweisbar in der Registry stehen.
 - Debug: `scripts\start-agent-debug.bat` startet den Agenten in einer sichtbaren Konsole und
   zeigt `agent.log` live (Zwischeninfos, kein Hardcore-Debugging).
 - Credits: genutzte Fremdprojekte/Skills in `CREDITS.md` und im Vault (`Credits`) pflegen.
@@ -374,8 +400,11 @@ Status).
   (APK: `app/build/outputs/apk/debug/app-debug.apk`).
 - Windows-Installer: `installer\build-installer.ps1` (braucht Inno Setup 6.3+
   oder 7) baut Desktop-App, Rust-Agenten und `dist\PC-Steuerung-Setup-<version>.exe`;
-  Installation pro Benutzer ohne Admin-Rechte, upgrade-faehig (gleiche AppId),
-  Tasks: Desktop-Symbol und Mini-Agent-Autostart (HKCU-Run `PCMiniAgent`).
+  Installation nach `%LOCALAPPDATA%\Programs\PC Steuerung` mit **einmaliger
+  UAC-Bestaetigung** (`PrivilegesRequired=admin`), weil der Dienst
+  `pc-mini-agent` registriert wird (LocalSystem, automatic) und
+  `HKLM\SOFTWARE\PC Steuerung` geschrieben wird. Upgrade-faehig (gleiche AppId),
+  stoppt Dienst per `sc stop` und startet ihn danach neu; Task: Desktop-Symbol.
   Details: `docs/architecture/installer-und-updates.md`.
 - Android-Ersteinrichtung: PC-Web-UI zeigt einen QR-Code mit PC-Name/IP/Port und
   optional der WoL-MAC; Android scannt ihn. Der Setup-/Discovery-QR

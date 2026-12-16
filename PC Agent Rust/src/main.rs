@@ -49,6 +49,19 @@ use std::path::{Path, PathBuf};
 use routes::SharedApp;
 
 fn main() {
+    // Einmaliger Admin-Helfer (ADR-002): `pc-agent.exe --setup-autologon [Datenordner]`.
+    // Legt nur den Task `\PC Agent WoL` an (erhoeht ueber UAC), startet keinen
+    // HTTP-Server und initialisiert keine Plugins/Routinen. Der Schreibpfad
+    // laeuft bewusst mit simulate=false, damit der Helfer auch bei
+    // PC_AGENT_SIMULATE=1 wirklich schreibt.
+    let mut helper_args = std::env::args().skip(1);
+    while let Some(arg) = helper_args.next() {
+        if arg == winlogon::SETUP_ARG {
+            let data_override = helper_args.next().map(PathBuf::from);
+            std::process::exit(run_autologon_setup_helper(data_override));
+        }
+    }
+
     let token = std::env::var("PC_AGENT_TOKEN").unwrap_or_default();
     // Binary-Default ist Simulation = true (nur Loggen, keine echte Aktion).
     // Der Desktop-Manager startet den Agenten bewusst mit PC_AGENT_SIMULATE=0
@@ -108,6 +121,41 @@ fn main() {
         .build()
         .expect("Tokio-Laufzeitumgebung");
     runtime.block_on(run_server(shared, simulate, port));
+}
+
+/// Helfer-Modus `--setup-autologon`: Datenordner bestimmen, Task idempotent
+/// anlegen (bestehende Logik in `winlogon::prepare_elevated_import`), klare
+/// Meldung auf stdout/stderr, Exit-Code 0 bei Erfolg, sonst 1.
+/// Kein HTTP-Server, kein Port, keine Plugins/Routinen, keine Fenster.
+fn run_autologon_setup_helper(data_dir_override: Option<PathBuf>) -> i32 {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let data_dir = data_dir_override.unwrap_or_else(|| app_data_dir(&exe_dir));
+    if let Err(error) = std::fs::create_dir_all(&data_dir) {
+        eprintln!(
+            "Auto-Login-Einrichtung fehlgeschlagen: Datenordner {} nicht anlegbar: {error}",
+            data_dir.display()
+        );
+        return 1;
+    }
+    // simulate=false: der Helfer schreibt unabhaengig von PC_AGENT_SIMULATE.
+    let app = app::App::new(String::new(), false, &data_dir, 0);
+    match winlogon::prepare_elevated_import(&app) {
+        Ok(()) => {
+            println!(
+                "Auto-Login-Einrichtung abgeschlossen: Task {} ist bereit (Datenordner: {}).",
+                winlogon::TASK_NAME,
+                data_dir.display()
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("Auto-Login-Einrichtung fehlgeschlagen: {error}");
+            1
+        }
+    }
 }
 
 /// Zentraler Datenordner: `%LOCALAPPDATA%\PC Steuerung`.
@@ -209,6 +257,13 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
         .route(
             "/auto-logon",
             axum::routing::get(routes::auto_logon_ep).post(routes::auto_logon_set),
+        )
+        // Einmalige Einrichtung des elevated Tasks per UAC: nur Loopback,
+        // zusaetzlich WriteAuth (admin) und CSRF (csrf_guard).
+        .route(
+            "/auto-logon/setup-task",
+            axum::routing::post(routes::auto_logon_setup_task)
+                .route_layer(axum::middleware::from_fn(routes::loopback_guard)),
         )
         .route("/ping", axum::routing::get(routes::ping_ep).post(routes::ping_ep))
         .route("/events", axum::routing::get(routes::events_ep))

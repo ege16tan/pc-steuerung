@@ -3,12 +3,12 @@ using Microsoft.Win32;
 namespace PcSteuerung.Desktop;
 
 /// <summary>
-/// Autostart des Mini-Agenten beim Anmelden (HKCU, kein Admin noetig).
+/// Legacy-Autostart des Mini-Agenten als Benutzerprozess (HKCU, kein Admin noetig).
 ///
-/// Der Eintrag liegt unter
-/// <c>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</c> und startet nur
-/// <c>pc-mini-agent.exe</c>, nicht die Desktop-App und nicht den grossen
-/// Agenten. Der Mini-Agent entscheidet spaeter selbst, wann der Service laeuft.
+/// Regulaer laeuft der Mini-Agent als Windows-Dienst <c>pc-mini-agent</c>
+/// (SCM, start= auto, LocalSystem) und braucht keinen Run-Eintrag. Dieser
+/// Eintrag unter <c>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</c>
+/// bleibt nur als Fallback fuer Dev/Portable-Installationen ohne Dienst.
 /// </summary>
 internal static class WindowsAutoStart
 {

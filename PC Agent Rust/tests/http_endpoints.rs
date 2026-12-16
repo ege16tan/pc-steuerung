@@ -777,3 +777,52 @@ fn auto_logon_post_simulate_modus_schreibt_nichts() {
         reg_path.display()
     );
 }
+
+/// 12) POST /auto-logon/setup-task ohne CSRF-Kopfzeile -> 403.
+#[test]
+fn auto_logon_setup_task_braucht_csrf_kopfzeile() {
+    let Some(agent) = Agent::start() else { return };
+
+    let denied = agent.post_without_csrf("/auto-logon/setup-task", None);
+    expect_status(&denied, 403, "POST /auto-logon/setup-task ohne X-PC-Steuerung");
+}
+
+/// 13) POST /auto-logon/setup-task im Simulationsmodus: kein UAC-Dialog,
+/// nichts anlegen, JSON-Vertrag {ok, task_ready, detail} mit Hinweis.
+#[test]
+fn auto_logon_setup_task_simulation_oeffnet_kein_uac() {
+    let Some(agent) = Agent::start() else { return };
+
+    let before = agent.get("/auto-logon").json();
+    let ready_before = before["task_ready"].as_bool();
+    assert!(ready_before.is_some(), "task_ready fehlt: {before}");
+
+    let response = agent.post("/auto-logon/setup-task", None);
+    expect_status(&response, 200, "POST /auto-logon/setup-task (Simulation)");
+    let body = response.json();
+    assert_eq!(body["ok"], json!(false), "Simulation darf kein ok:true liefern: {body}");
+    assert_eq!(
+        body["task_ready"].as_bool(),
+        ready_before,
+        "Simulation darf task_ready nicht veraendern: {body}"
+    );
+    let detail = body["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("Simulation"),
+        "detail muss auf die Simulation hinweisen: {body}"
+    );
+
+    // Weiterhin kein Task angelegt und keine .reg-Datei geschrieben.
+    let after = agent.get("/auto-logon").json();
+    assert_eq!(
+        after["task_ready"].as_bool(),
+        ready_before,
+        "task_ready hat sich durch die Simulation geaendert: {after}"
+    );
+    let reg_path = agent.data_dir.join("settings").join("auto-logon.reg");
+    assert!(
+        !reg_path.exists(),
+        "Simulationsmodus darf keine .reg-Datei schreiben, gefunden: {}",
+        reg_path.display()
+    );
+}

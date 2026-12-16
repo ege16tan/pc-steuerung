@@ -72,6 +72,14 @@ Sperrbildschirm nach dem Wecken bewusst weg. Deshalb gilt:
   nur als `cmd /c if exist <feste Datei> reg import <feste Datei> && del`. Kein
   Argument aus dem Netz, kein Dienst, kein Autostart des Agenten; Anlegen
   braucht einmalig Admin-Rechte.
+- **Einrichtung per UAC nur lokal.** `POST /auto-logon/setup-task` legt den
+  Task einmalig an, ist auf Loopback beschraenkt (sonst 403), verlangt
+  `admin` (`WriteAuth`) und CSRF `X-PC-Steuerung: 1` und startet
+  `pc-agent.exe --setup-autologon "<Datenordner>"` erhoeht ueber
+  `ShellExecuteExW` (`runas`). Der Nutzer bestaetigt den UAC-Dialog bewusst;
+  bricht er ab, wird nichts angelegt. Im Simulationsmodus wird kein UAC-Dialog
+  geoeffnet. Der Endpunkt fragt kein Kennwort ab und aendert nichts an der
+  Klartext-Uebertragung von `POST /auto-logon` im LAN.
 - **Rollen und CSRF.** Vormerken/Aufheben nur `admin` (`WriteAuth`) **und** nur
   mit der Kopfzeile `X-Allow-Insecure-Autologon: 1`; `viewer` und fremde
   Webseiten bleiben aussen vor. `GET /auto-logon` gibt das Kennwort nie zurueck,

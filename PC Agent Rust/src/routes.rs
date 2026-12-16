@@ -302,6 +302,23 @@ pub async fn csrf_guard(
     next.run(request).await
 }
 
+/// Nur Loopback: fuer Endpunkte, die eine lokale UAC-Abfrage ausloesen
+/// duerfen (z. B. `POST /auto-logon/setup-task`). Laueft als `route_layer`
+/// vor den Extractor-Pruefungen, damit LAN-Aufrufe immer 403 erhalten.
+pub async fn loopback_guard(
+    ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if !addr.ip().is_loopback() {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Die Auto-Login-Einrichtung ist nur lokal am PC (localhost) moeglich.".to_string(),
+        );
+    }
+    next.run(request).await
+}
+
 // ---------------- CORS fuer die Geraeteliste (opt-in) ----------------
 
 /// Antwortet auf Preflight (`OPTIONS`) und setzt CORS-Kopfzeilen, aber nur fuer
@@ -790,10 +807,15 @@ pub async fn clean_memory_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> 
     let simulate = snapshot(&app).simulate;
     // Metrik VOR dem Bereinigen lesen
     let before = crate::metrics::read(&app.metrics);
-    let result = tokio::task::spawn_blocking(move || {
-        crate::optimize::clean_memory_full(simulate)
-    })
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tokio::task::spawn_blocking(move || {
+            crate::optimize::clean_memory_full(simulate)
+        })
+    )
     .await
+    .ok()
+    .and_then(|r| r.ok())
     .unwrap_or((0, false, false, false, false, false, false, false, false));
     let (trimmed, system_cache, modified, standby, standby_prio0, registry, combined, volume, admin) = result;
     // Metrik NACH dem Bereinigen lesen
@@ -1947,6 +1969,95 @@ pub async fn auto_logon_set(
         .into_response(),
         Err(error) => error_response(StatusCode::INTERNAL_SERVER_ERROR, error),
     }
+}
+
+/// POST /auto-logon/setup-task — einmalige Einrichtung des elevated Tasks
+/// `\PC Agent WoL` aus der Web-UI heraus. Nur Loopback (sonst 403),
+/// zusaetzlich `WriteAuth` (admin) und CSRF `X-PC-Steuerung: 1`.
+///
+/// Startet `pc-agent.exe --setup-autologon "<Datenordner>"` per UAC
+/// (`ShellExecuteExW`, Verb `runas`), wartet im Blocking-Pool auf das Ende
+/// (Zeitlimit `winlogon::SETUP_TIMEOUT`) und prueft danach `task_exists()`.
+/// Antwort ist immer JSON `{ok, task_ready, detail}` mit HTTP 200; nur
+/// Auth-/CSRF-/Loopback-Fehler sind 401/403. Im Simulationsmodus wird kein
+/// UAC-Dialog geoeffnet und nichts angelegt (`ok:false` mit Hinweis).
+pub async fn auto_logon_setup_task(
+    State(app): State<SharedApp>,
+    WriteAuth(_auth): WriteAuth,
+) -> Response {
+    let respond = |ok: bool, task_ready: bool, detail: String| -> Response {
+        Json(json!({
+            "ok": ok,
+            "task_ready": task_ready,
+            "detail": detail,
+        }))
+        .into_response()
+    };
+    let simulate = {
+        let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.simulate
+    };
+    if simulate {
+        let ready = crate::winlogon::task_ready();
+        return respond(
+            false,
+            ready,
+            "Simulation aktiv – es wurde kein UAC-Dialog geoeffnet und kein Task angelegt. \
+             Erst den Echt-Modus einschalten, dann einrichten."
+                .to_string(),
+        );
+    }
+    if crate::winlogon::task_ready() {
+        return respond(
+            true,
+            true,
+            format!(
+                "Der Task {} ist bereits eingerichtet.",
+                crate::winlogon::TASK_NAME
+            ),
+        );
+    }
+    let data_dir = app.data_dir.clone();
+    let joined = tokio::task::spawn_blocking(move || {
+        crate::winlogon::setup_task_via_uac(&data_dir)
+    })
+    .await;
+    let (ok, detail) = match joined {
+        Ok(Ok(())) => {
+            if crate::winlogon::task_ready() {
+                (
+                    true,
+                    format!(
+                        "Der Task {} wurde angelegt. Auto-Login kann jetzt vorgemerkt werden.",
+                        crate::winlogon::TASK_NAME
+                    ),
+                )
+            } else {
+                (
+                    false,
+                    format!(
+                        "Die Einrichtung wurde beendet, aber der Task {} ist weiterhin nicht \
+                         sichtbar. Bitte Status neu lesen.",
+                        crate::winlogon::TASK_NAME
+                    ),
+                )
+            }
+        }
+        Ok(Err(error)) => (false, error),
+        Err(error) => (false, format!("Einrichtung abgebrochen (interner Fehler): {error}")),
+    };
+    let ready = crate::winlogon::task_ready();
+    {
+        let mut inner = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+        log_event(
+            &app,
+            &mut inner,
+            "autologon",
+            &format!("AutoLogon-Einrichtung: {detail}"),
+            ok,
+        );
+    }
+    respond(ok, ready, detail)
 }
 
 // ---------------- Routinen (Phase 4, Phase E) ----------------

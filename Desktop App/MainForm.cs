@@ -95,7 +95,7 @@ internal sealed class MainForm : Form
         MaximumSize = new Size(380, 0),
         ForeColor = SystemColors.GrayText,
         Text = "Fuer Handy/Android: Admin-Zugangsdaten in der Web-UI anlegen; " +
-            "Firewall beim ersten Mal bestaetigen. Aendern startet nur den Mini-Agenten neu.",
+            "Firewall beim ersten Mal bestaetigen. Als Dienst wird die Aenderung ohne Neustart uebernommen.",
     };
     private readonly Label _miniState = new()
     {
@@ -115,7 +115,7 @@ internal sealed class MainForm : Form
         AutoSize = true,
         MaximumSize = new Size(380, 0),
         ForeColor = SystemColors.GrayText,
-        Text = "Startet der Mini-Agent beim Anmelden einmalig. Ein bewusst gestoppter " +
+        Text = "Der Mini-Agent startet den Service bei der Windows-Anmeldung einmalig. Ein bewusst gestoppter " +
             "Service bleibt bis zum naechsten Anmelden aus.",
     };
 
@@ -222,15 +222,19 @@ internal sealed class MainForm : Form
         _chkServiceAutoStart.Checked = _settings.ServiceAutoStart;
         _chkServiceAutoStart.CheckedChanged += (_, _) => OnServiceAutoStartChanged();
         // Der Mini-Agent ist der Dauerlaeufer (kein manueller Startknopf):
-        // HKCU-Run-Eintrag beim App-Start selbstheilend sicherstellen.
-        if (_agent.MiniExeFound && !WindowsAutoStart.IsEnabled())
+        // Als Windows-Dienst startet ihn der SCM (Boot). Der HKCU-Run-Eintrag
+        // ist nur noch Fallback fuer Dev/Portable ohne installierten Dienst.
+        if (_agent.MiniExeFound && !_agent.IsMiniServiceInstalled())
         {
-            WindowsAutoStart.SetEnabled(true, _agent.MiniExePath);
-        }
-        if (_agent.MiniExeFound && !_settings.MiniAgentAutoStart)
-        {
-            _settings.MiniAgentAutoStart = true;
-            _settings.Save();
+            if (!WindowsAutoStart.IsEnabled())
+            {
+                WindowsAutoStart.SetEnabled(true, _agent.MiniExePath);
+            }
+            if (!_settings.MiniAgentAutoStart)
+            {
+                _settings.MiniAgentAutoStart = true;
+                _settings.Save();
+            }
         }
 
         _timer.Tick += async (_, _) => await PollAsync();
@@ -737,7 +741,9 @@ internal sealed class MainForm : Form
     private async Task RefreshMiniAsync()
     {
         _miniRunning = await _agent.IsMiniRunningAsync();
-        if (!_miniRunning && _agent.MiniExeFound &&
+        bool serviceInstalled = _agent.IsMiniServiceInstalled();
+        bool userProcess = _miniRunning && _agent.IsMiniUserProcessRunning();
+        if (!_miniRunning && _agent.MiniExeFound && !serviceInstalled &&
             (DateTime.UtcNow - _lastMiniStart).TotalSeconds >= 20)
         {
             _lastMiniStart = DateTime.UtcNow;
@@ -745,10 +751,16 @@ internal sealed class MainForm : Form
         }
 
         _miniState.Text = _miniRunning
-            ? (_settings.MiniLan
-                ? "Mini-Agent l\u00e4uft (Port 8001, im LAN erreichbar)."
-                : "Mini-Agent l\u00e4uft (Port 8001, nur dieser PC).")
-            : _agent.MiniExeFound
+            ? (userProcess
+                ? (_settings.MiniLan
+                    ? "Mini-Agent l\u00e4uft (Port 8001, im LAN erreichbar)."
+                    : "Mini-Agent l\u00e4uft (Port 8001, nur dieser PC).")
+                : (_settings.MiniLan
+                    ? "Mini-Agent l\u00e4uft als Dienst (Port 8001, im LAN erreichbar)."
+                    : "Mini-Agent l\u00e4uft als Dienst (Port 8001, nur dieser PC)."))
+            : serviceInstalled
+                ? "Mini-Agent-Dienst ist aus."
+                : _agent.MiniExeFound
                 ? "Mini-Agent ist aus."
                 : "pc-mini-agent.exe wurde nicht gefunden.";
     }
@@ -867,9 +879,10 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>
-    /// Mini-Agent im LAN erreichbar machen (oder zurueck auf localhost). Der
-    /// Mini-Agent liest die Einstellung beim Start; darum wird nur er neu
-    /// gestartet, der grosse Service laeuft weiter.
+    /// Mini-Agent im LAN erreichbar machen (oder zurueck auf localhost). Laeuft
+    /// er als Windows-Dienst, beobachtet dieser `desktop-settings.json` und
+    /// bindet selbst neu - der Dienst wird dafuer weder gestoppt noch gekillt.
+    /// Nur der Benutzerprozess-Fallback (Dev/Portable) wird neu gestartet.
     /// </summary>
     private async Task OnMiniLanChangedAsync()
     {
@@ -877,7 +890,7 @@ internal sealed class MainForm : Form
         _settings.MiniLan = enabled;
         _settings.Save();
 
-        if (_miniRunning)
+        if (_miniRunning && _agent.IsMiniUserProcessRunning())
         {
             _agent.StopMini();
             _miniRunning = false;

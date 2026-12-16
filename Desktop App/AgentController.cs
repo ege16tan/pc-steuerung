@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
+using Microsoft.Win32;
 
 namespace PcSteuerung.Desktop;
 
@@ -40,6 +41,8 @@ internal sealed class AgentController
 
     private const string ExeName = "pc-agent.exe";
     private const string MiniExeName = "pc-mini-agent.exe";
+    private const string MiniServiceName = "pc-mini-agent";
+    private const string MiniServiceRegistryKey = @"SYSTEM\CurrentControlSet\Services\pc-mini-agent";
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan ActionTimeout = TimeSpan.FromSeconds(6);
 
@@ -191,6 +194,39 @@ internal sealed class AgentController
     public async Task<bool> IsMiniRunningAsync() =>
         await GetMiniPingAsync().ConfigureAwait(false) is not null;
 
+    /// <summary>
+    /// Ist der Mini-Agent als Windows-Dienst `pc-mini-agent` registriert?
+    /// (Auch im gestoppten Zustand; der Dienst startet ab dem Boot ueber den SCM.)
+    /// </summary>
+    public bool IsMiniServiceInstalled()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(MiniServiceRegistryKey, writable: false);
+            return key is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Laeuft `pc-mini-agent.exe` als Benutzerprozess in der eigenen Sitzung?
+    /// Der Dienstprozess laeuft als SYSTEM in Sitzung 0 und ist von hier aus
+    /// nicht lesbar (MatchesPath -> false).
+    /// </summary>
+    public bool IsMiniUserProcessRunning()
+    {
+        List<Process> processes = FindProcessesByName(MiniExeName, MiniExePath);
+        foreach (Process process in processes)
+        {
+            process.Dispose();
+        }
+
+        return processes.Count > 0;
+    }
+
     /// <summary>`GET /mini/ping`; null = keine (brauchbare) Antwort.</summary>
     public async Task<MiniPing?> GetMiniPingAsync()
     {
@@ -227,9 +263,9 @@ internal sealed class AgentController
     }
 
     /// <summary>
-    /// Beendet den laufenden Mini-Agenten (fuer den Neustart nach einem
-    /// Einstellungswechsel wie "im LAN erreichbar"). Der grosse Service laeuft
-    /// dabei weiter.
+    /// Beendet einen laufenden Mini-Agenten als Benutzerprozess (Fallback ohne
+    /// Dienst). Der Windows-Dienst wird hier nie angefasst; er uebernimmt
+    /// MiniLan-Aenderungen selbst aus `desktop-settings.json`.
     /// </summary>
     public bool StopMini()
     {
@@ -255,14 +291,38 @@ internal sealed class AgentController
     }
 
     /// <summary>
-    /// Startet `pc-mini-agent.exe`, falls er noch nicht laeuft. Der Mini-Agent
-    /// bleibt danach eigenstaendig am Leben (auch wenn die App beendet wird).
+    /// Stellt sicher, dass der Mini-Agent erreichbar ist: antwortet er (Dienst
+    /// oder Benutzerprozess), ist alles gut. Ist der Dienst installiert, wird
+    /// nur dieser gestartet (falls erlaubt), niemals ein zweiter Benutzerprozess.
+    /// Ohne Dienst (Dev/Portable) wird `pc-mini-agent.exe` als Benutzerprozess
+    /// gestartet; er bleibt danach eigenstaendig am Leben.
     /// </summary>
     public async Task<(bool Ok, string Message)> EnsureMiniAsync()
     {
         if (await IsMiniRunningAsync().ConfigureAwait(false))
         {
-            return (true, "Mini-Agent laeuft.");
+            return IsMiniUserProcessRunning()
+                ? (true, "Mini-Agent laeuft.")
+                : (true, "Mini-Agent-Dienst laeuft.");
+        }
+
+        if (IsMiniServiceInstalled())
+        {
+            // Dienst installiert, antwortet aber nicht: Start versuchen
+            // (braucht i. d. R. Adminrechte; scheitert das, bleibt der Dienst aus).
+            if (TryStartMiniService())
+            {
+                for (int attempt = 0; attempt < 10; attempt++)
+                {
+                    await Task.Delay(150).ConfigureAwait(false);
+                    if (await IsMiniRunningAsync().ConfigureAwait(false))
+                    {
+                        return (true, "Mini-Agent-Dienst gestartet.");
+                    }
+                }
+            }
+
+            return (false, "Der Mini-Agent-Dienst ist installiert, antwortet aber nicht.");
         }
 
         if (MiniExePath is null)
@@ -295,6 +355,34 @@ internal sealed class AgentController
         catch (Exception error)
         {
             return (false, $"Mini-Agent konnte nicht starten: {error.Message}");
+        }
+    }
+
+    /// <summary>`sc start pc-mini-agent` ohne Fenster; false bei Fehler/fehlenden Rechten.</summary>
+    private static bool TryStartMiniService()
+    {
+        try
+        {
+            var info = new ProcessStartInfo("sc.exe", $"start {MiniServiceName}")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using Process? process = Process.Start(info);
+            if (process is null)
+            {
+                return false;
+            }
+
+            process.WaitForExit(4000);
+            return process.HasExited && process.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
         }
     }
 

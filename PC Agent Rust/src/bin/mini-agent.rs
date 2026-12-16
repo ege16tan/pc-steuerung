@@ -18,9 +18,19 @@
 //! Agenten). Service-Start/Stop fasst sie deshalb nicht an; `?webui=` bleibt
 //! nur als ausdruecklicher Override.
 //!
-//! Autostart: Ist `ServiceAutoStart` in `desktop-settings.json` gesetzt,
-//! startet der Mini-Agent beim eigenen Start (Windows-Anmeldung) einmalig
-//! pc-agent.exe. Danach gilt wieder: nur auf Anforderung.
+//! Betriebsarten:
+//! - `pc-mini-agent.exe --service`: Windows-Dienst `pc-mini-agent` (LocalSystem,
+//!   Starttyp automatic). Laeuft ab dem Boot und vor der Benutzeranmeldung;
+//!   `GET /mini/ping` und `POST /wake` funktionieren dann bereits. `pc-agent.exe`
+//!   wird erst in der interaktiven Benutzersitzung des angemeldeten Benutzers
+//!   gestartet (`WTSQueryUserToken` + `CreateProcessAsUserW`); vor dem Login
+//!   antwortet `POST /mini/start-main` mit HTTP 409 und startet nichts.
+//!   Datenordner (`DataDir`) und Benutzer (`User`) stehen unter
+//!   `HKLM\SOFTWARE\PC Steuerung`; `MiniLan` aus `desktop-settings.json` wird
+//!   beobachtet und aendert den Listener ohne Neustart.
+//! - Ohne `--service`: bisheriger Konsolen-/Benutzerprozess (Entwicklung,
+//!   Notfall, Portable). Ist `ServiceAutoStart` in `desktop-settings.json`
+//!   gesetzt, startet er beim eigenen Start einmalig pc-agent.exe.
 //!
 //! Schreibende Aufrufe von localhost brauchen `X-PC-Steuerung: 1`, entfernte
 //! Aufrufe eine Anmeldung mit Rolle `admin`.
@@ -30,10 +40,91 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Dienstmodus (`--service`): pc-agent wird in der Benutzersitzung gestartet
+/// statt als Kindprozess des Mini-Agenten.
+static SERVICE_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Im Dienstmodus der konfigurierte Datenordner (`HKLM\SOFTWARE\PC Steuerung`),
+/// damit Log, Einstellungen und Zugangsdaten auch als SYSTEM stimmen.
+static DATA_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+#[cfg(windows)]
+static SERVICE_STOP_FLAG: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+static SERVICE_STATUS_HANDLE: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunMode {
+    Console,
+    Service,
+}
+
+/// `--service` startet den SCM-Dispatcher; alles andere bleibt der bisherige
+/// Konsolen-/Benutzerprozess (Entwicklung, Notfall, Portable).
+fn parse_run_mode(args: impl IntoIterator<Item = String>) -> RunMode {
+    if args.into_iter().any(|arg| arg == "--service") {
+        RunMode::Service
+    } else {
+        RunMode::Console
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ServiceConfig {
+    data_dir: PathBuf,
+    user: String,
+}
+
+/// Liest die maschinenweite Dienstkonfiguration (`HKLM\SOFTWARE\PC Steuerung`:
+/// `DataDir`, `User`). Der Datenordner muss absolut sein; der Benutzer ist
+/// informativ, gestartet wird in der Sitzung des tatsaechlich angemeldeten
+/// Benutzers.
+fn parse_service_config(
+    data_dir: Option<&str>,
+    user: Option<&str>,
+) -> Result<ServiceConfig, String> {
+    let raw_dir = data_dir
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "Dienstkonfiguration: DataDir fehlt (HKLM\\SOFTWARE\\PC Steuerung).".to_string()
+        })?;
+    let dir = PathBuf::from(raw_dir);
+    if !dir.is_absolute() {
+        return Err(format!(
+            "Dienstkonfiguration: DataDir '{raw_dir}' ist nicht absolut."
+        ));
+    }
+    let user = user.map(str::trim).unwrap_or_default().to_string();
+    Ok(ServiceConfig { data_dir: dir, user })
+}
+
+/// Erkennt eine neue interaktive Anmeldung: `update` liefert genau einmal
+/// `true`, wenn aus "keine Sitzung" oder einer anderen Sitzung eine aktive
+/// Benutzersitzung wird. Ein Logoff setzt zurueck.
+#[derive(Debug, Default)]
+struct LogonTracker {
+    active: Option<u32>,
+}
+
+impl LogonTracker {
+    fn update(&mut self, session_id: Option<u32>) -> bool {
+        let new_logon = match session_id {
+            Some(id) => self.active != Some(id),
+            None => false,
+        };
+        self.active = session_id;
+        new_logon
+    }
+}
 
 /// Ausschnitt aus `desktop-settings.json` der Desktop-App (C# schreibt
 /// PascalCase-Namen). Fehlende oder kaputte Datei -> Defaults.
@@ -230,6 +321,9 @@ fn is_admin(role: &str) -> bool {
 }
 
 fn data_dir() -> PathBuf {
+    if let Some(dir) = DATA_DIR_OVERRIDE.get() {
+        return dir.clone();
+    }
     if let Some(custom) = std::env::var_os("PC_AGENT_DATA") {
         let p = PathBuf::from(custom);
         if p.is_absolute() {
@@ -268,7 +362,11 @@ fn log(message: &str) {
 }
 
 fn is_local(addr: &str) -> bool {
-    addr == "127.0.0.1" || addr == "::1" || addr == "localhost"
+    addr == "localhost"
+        || addr
+            .parse::<IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
 }
 
 fn main_running() -> bool {
@@ -347,6 +445,119 @@ fn mini_bind() -> String {
     resolve_mini_bind(env_value.as_deref(), &desktop_settings())
 }
 
+/// Bind-Adresse im Dienstmodus: allein `MiniLan` aus `desktop-settings.json`
+/// (der Dienst laeuft als SYSTEM; `PC_AGENT_MINI_BIND` gilt nur im Konsolenmodus).
+fn service_bind(settings: &DesktopSettingsFile) -> String {
+    if settings.mini_lan {
+        "0.0.0.0".to_string()
+    } else {
+        "127.0.0.1".to_string()
+    }
+}
+
+/// Bind-Aufloesung je Betriebsart (testbar): Dienst ignoriert Env-Overrides,
+/// damit die Checkbox der Desktop-App ohne Adminrechte wirksam ist.
+#[cfg(test)]
+fn resolve_mini_bind_for_mode(
+    service_mode: bool,
+    env_value: Option<&str>,
+    settings: &DesktopSettingsFile,
+) -> String {
+    if service_mode {
+        service_bind(settings)
+    } else {
+        resolve_mini_bind(env_value, settings)
+    }
+}
+
+/// Fuehrt Umgebungsvariablen zusammen: Overrides ersetzen vorhandene Eintraege
+/// ohne Ruecksicht auf Gross-/Kleinschreibung; Ergebnis ist nach Namen sortiert
+/// (wie von Windows fuer Umgebungsbloecke erwartet).
+fn merge_environment(
+    base: Vec<(String, String)>,
+    overrides: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut merged: Vec<(String, String)> = Vec::with_capacity(base.len() + overrides.len());
+    for (key, value) in base {
+        match overrides
+            .iter()
+            .find(|(override_key, _)| override_key.eq_ignore_ascii_case(&key))
+        {
+            Some((_, override_value)) => merged.push((key, override_value.clone())),
+            None => merged.push((key, value)),
+        }
+    }
+    for (key, value) in overrides {
+        if !merged
+            .iter()
+            .any(|(existing, _)| existing.eq_ignore_ascii_case(key))
+        {
+            merged.push((key.clone(), value.clone()));
+        }
+    }
+    merged.sort_by(|a, b| a.0.to_ascii_uppercase().cmp(&b.0.to_ascii_uppercase()));
+    merged
+}
+
+/// Baut einen UTF-16-Umgebungsblock (`K=V\0...\0\0`) fuer CreateProcessAsUserW.
+fn build_environment_block(pairs: &[(String, String)]) -> Vec<u16> {
+    let mut block = Vec::new();
+    for (key, value) in pairs {
+        block.extend(format!("{key}={value}").encode_utf16());
+        block.push(0);
+    }
+    if block.is_empty() {
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+/// Liest einen Umgebungsblock (fuer Tests und als Gegenstueck zu
+/// `build_environment_block`); Eintraege ohne Namen (`=C:=...`) werden ignoriert.
+#[cfg(test)]
+fn parse_environment_block(block: &[u16]) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    let mut start = 0usize;
+    while start < block.len() {
+        if block[start] == 0 {
+            break;
+        }
+        let mut end = start;
+        while end < block.len() && block[end] != 0 {
+            end += 1;
+        }
+        let entry = String::from_utf16_lossy(&block[start..end]);
+        if let Some((key, value)) = entry.split_once('=') {
+            if !key.is_empty() {
+                pairs.push((key.to_string(), value.to_string()));
+            }
+        }
+        start = end + 1;
+    }
+    pairs
+}
+
+/// `pc-agent.exe` nutzt den Datenordner des Benutzers (`%LOCALAPPDATA%\PC Steuerung`).
+/// Weicht der konfigurierte Dienst-Datenordner davon ab, wird er als
+/// `PC_AGENT_DATA` mitgegeben, damit Mini-Agent und Agent dieselben Dateien sehen.
+fn agent_data_override(configured: &Path, user_local_appdata: Option<&str>) -> Option<String> {
+    let expected = user_local_appdata
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|local| Path::new(local).join("PC Steuerung"));
+    match expected {
+        Some(expected)
+            if configured
+                .as_os_str()
+                .eq_ignore_ascii_case(expected.as_os_str()) =>
+        {
+            None
+        }
+        _ => Some(configured.to_string_lossy().into_owned()),
+    }
+}
+
 /// Wie der Haupt-Agent: gueltige IP oder `localhost`, sonst Standard.
 fn parse_bind(value: &str) -> String {
     let trimmed = value.trim();
@@ -374,17 +585,35 @@ fn main_exe() -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.exists())
 }
 
-fn start_main(bind: Option<&str>, webui: Option<bool>) -> Result<bool, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StartError {
+    /// Vor der Windows-Anmeldung gibt es keine interaktive Benutzersitzung -> HTTP 409.
+    NoUserSession(String),
+    Other(String),
+}
+
+impl StartError {
+    fn detail(&self) -> &str {
+        match self {
+            StartError::NoUserSession(detail) | StartError::Other(detail) => detail,
+        }
+    }
+}
+
+fn start_main(bind: Option<&str>, webui: Option<bool>) -> Result<bool, StartError> {
     if main_running() {
         return Ok(false);
     }
     let Some(exe) = main_exe() else {
-        return Err("pc-agent.exe wurde neben pc-mini-agent.exe nicht gefunden.".to_string());
+        return Err(StartError::Other(
+            "pc-agent.exe wurde neben pc-mini-agent.exe nicht gefunden.".to_string(),
+        ));
     };
 
-    let mut cmd = Command::new(exe);
-    cmd.env("PC_AGENT_PORT", MAIN_PORT.to_string());
-    cmd.env("PC_AGENT_SIMULATE", "0");
+    let mut overrides: Vec<(String, String)> = vec![
+        ("PC_AGENT_PORT".to_string(), MAIN_PORT.to_string()),
+        ("PC_AGENT_SIMULATE".to_string(), "0".to_string()),
+    ];
     // Bind-Adresse: Parameter hat Vorrang, sonst die Einstellung der
     // Desktop-App, sonst der Agent-Default (0.0.0.0).
     let bind_setting = bind
@@ -399,13 +628,25 @@ fn start_main(bind: Option<&str>, webui: Option<bool>) -> Result<bool, String> {
             }
         });
     if let Some(bind) = bind_setting.as_deref() {
-        cmd.env("PC_AGENT_BIND", parse_bind(bind));
+        overrides.push(("PC_AGENT_BIND".to_string(), parse_bind(bind)));
     }
     // Web-UI: Der Agent liest seinen eigenen, gespeicherten Zustand
     // (`webui.json`). Service-Start/-Stop schaltet die Web-UI deshalb nicht um;
     // `?webui=` bleibt nur ein ausdruecklicher Override.
     if let Some(webui) = webui {
-        cmd.env("PC_AGENT_WEBUI", if webui { "1" } else { "0" });
+        overrides.push((
+            "PC_AGENT_WEBUI".to_string(),
+            if webui { "1" } else { "0" }.to_string(),
+        ));
+    }
+
+    if SERVICE_MODE.load(Ordering::SeqCst) {
+        return launch_in_user_session(&exe, &overrides);
+    }
+
+    let mut cmd = Command::new(&exe);
+    for (key, value) in &overrides {
+        cmd.env(key, value);
     }
     #[cfg(windows)]
     {
@@ -415,7 +656,246 @@ fn start_main(bind: Option<&str>, webui: Option<bool>) -> Result<bool, String> {
     }
     cmd.spawn()
         .map(|_| true)
-        .map_err(|error| format!("pc-agent.exe konnte nicht starten: {error}"))
+        .map_err(|error| {
+            StartError::Other(format!("pc-agent.exe konnte nicht starten: {error}"))
+        })
+}
+
+#[cfg(not(windows))]
+fn launch_in_user_session(
+    _exe: &Path,
+    _overrides: &[(String, String)],
+) -> Result<bool, StartError> {
+    Err(StartError::Other(
+        "Der Dienstmodus wird nur unter Windows unterstuetzt.".to_string(),
+    ))
+}
+
+/// Startet `pc-agent.exe` als angemeldeten Benutzer in dessen interaktiver
+/// Sitzung (`winsta0\default`), mit Benutzer-Umgebung und ohne Konsolenfenster.
+#[cfg(windows)]
+fn launch_in_user_session(
+    exe: &Path,
+    overrides: &[(String, String)],
+) -> Result<bool, StartError> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+    use windows_sys::Win32::System::RemoteDesktop::WTSQueryUserToken;
+    use windows_sys::Win32::System::Threading::{
+        CreateProcessAsUserW, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
+        STARTUPINFOW,
+    };
+
+    let no_user = || {
+        StartError::NoUserSession(
+            "Kein angemeldeter Benutzer: pc-agent.exe kann erst nach der Windows-Anmeldung gestartet werden."
+                .to_string(),
+        )
+    };
+    let Some(session_id) = active_console_session() else {
+        return Err(no_user());
+    };
+
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if WTSQueryUserToken(session_id, &mut token) == 0 {
+            return Err(no_user());
+        }
+
+        // Benutzer-Umgebung (LOCALAPPDATA, USERPROFILE, HKCU-Hive usw.) holen,
+        // in einen eigenen Block mit unseren Overrides umbauen und den
+        // Originalblock sofort wieder freigeben.
+        let mut user_env: *mut c_void = std::ptr::null_mut();
+        let env_ok = CreateEnvironmentBlock(&mut user_env, token, 0) != 0;
+        let base_pairs = if env_ok && !user_env.is_null() {
+            read_environment_block(user_env)
+        } else {
+            Vec::new()
+        };
+        if env_ok && !user_env.is_null() {
+            DestroyEnvironmentBlock(user_env);
+        }
+
+        let mut all_overrides: Vec<(String, String)> = overrides.to_vec();
+        let local_appdata = base_pairs
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("LOCALAPPDATA"))
+            .map(|(_, value)| value.as_str());
+        if let Some(data_dir) = DATA_DIR_OVERRIDE.get() {
+            if let Some(value) = agent_data_override(data_dir, local_appdata) {
+                all_overrides.push(("PC_AGENT_DATA".to_string(), value));
+            }
+        }
+        let merged = merge_environment(base_pairs, &all_overrides);
+        let mut env_block = build_environment_block(&merged);
+
+        let wide = |text: &str| -> Vec<u16> {
+            text.encode_utf16().chain(std::iter::once(0)).collect()
+        };
+        let exe_text = exe.to_string_lossy();
+        let app_name = wide(&exe_text);
+        let mut cmd_line = wide(&format!("\"{exe_text}\""));
+        let work_dir = wide(&exe.parent().unwrap_or_else(|| Path::new(".")).to_string_lossy());
+        let desktop = wide("winsta0\\default");
+
+        let mut startup: STARTUPINFOW = std::mem::zeroed();
+        startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        startup.lpDesktop = desktop.as_ptr() as *mut u16;
+        let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+
+        let created = CreateProcessAsUserW(
+            token,
+            app_name.as_ptr(),
+            cmd_line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            env_block.as_mut_ptr() as *const c_void,
+            work_dir.as_ptr(),
+            &startup,
+            &mut process,
+        );
+        let last_error = if created == 0 {
+            Some(std::io::Error::last_os_error())
+        } else {
+            None
+        };
+        if created != 0 {
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+        CloseHandle(token);
+        match last_error {
+            Some(error) => Err(StartError::Other(format!(
+                "pc-agent.exe konnte nicht in der Benutzersitzung gestartet werden: {error}"
+            ))),
+            None => Ok(true),
+        }
+    }
+}
+
+/// Liest einen von `CreateEnvironmentBlock` gelieferten UTF-16-Block.
+#[cfg(windows)]
+unsafe fn read_environment_block(block: *const std::ffi::c_void) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    let mut cursor = block as *const u16;
+    loop {
+        if *cursor == 0 {
+            break;
+        }
+        let mut len = 0usize;
+        while *cursor.add(len) != 0 {
+            len += 1;
+        }
+        let entry = String::from_utf16_lossy(std::slice::from_raw_parts(cursor, len));
+        if let Some((key, value)) = entry.split_once('=') {
+            if !key.is_empty() {
+                pairs.push((key.to_string(), value.to_string()));
+            }
+        }
+        cursor = cursor.add(len + 1);
+    }
+    pairs
+}
+
+/// Aktive Konsolensitzung mit angemeldetem Benutzer (vor dem Login `None`).
+#[cfg(windows)]
+fn active_console_session() -> Option<u32> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::RemoteDesktop::{
+        WTSGetActiveConsoleSessionId, WTSQueryUserToken,
+    };
+    let session_id = unsafe { WTSGetActiveConsoleSessionId() };
+    if session_id == u32::MAX || session_id == 0 {
+        return None;
+    }
+    unsafe {
+        let mut token: *mut std::ffi::c_void = std::ptr::null_mut();
+        if WTSQueryUserToken(session_id, &mut token) == 0 {
+            return None;
+        }
+        CloseHandle(token);
+    }
+    Some(session_id)
+}
+
+/// Liest einen REG_SZ-Wert unter `HKLM\SOFTWARE\PC Steuerung`.
+#[cfg(windows)]
+fn read_registry_value(name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+        KEY_WOW64_64KEY, REG_SZ,
+    };
+    let subkey: Vec<u16> = "SOFTWARE\\PC Steuerung"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let value_name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut key: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            subkey.as_ptr(),
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut key,
+        ) != 0
+        {
+            return None;
+        }
+        let mut kind: u32 = 0;
+        let mut size: u32 = 0;
+        let mut status = RegQueryValueExW(
+            key,
+            value_name.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if status != 0 || kind != REG_SZ || size == 0 || size > 64 * 1024 {
+            RegCloseKey(key);
+            return None;
+        }
+        let mut buffer = vec![0u8; size as usize];
+        status = RegQueryValueExW(
+            key,
+            value_name.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            buffer.as_mut_ptr(),
+            &mut size,
+        );
+        RegCloseKey(key);
+        if status != 0 || kind != REG_SZ {
+            return None;
+        }
+        let words: Vec<u16> = buffer
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let len = words
+            .iter()
+            .position(|&word| word == 0)
+            .unwrap_or(words.len());
+        Some(String::from_utf16_lossy(&words[..len]))
+    }
+}
+
+fn load_service_config() -> Result<ServiceConfig, String> {
+    #[cfg(windows)]
+    {
+        parse_service_config(
+            read_registry_value("DataDir").as_deref(),
+            read_registry_value("User").as_deref(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Der Dienstmodus wird nur unter Windows unterstuetzt.".to_string())
+    }
 }
 
 fn stop_main() -> Result<bool, String> {
@@ -424,8 +904,11 @@ fn stop_main() -> Result<bool, String> {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let status = Command::new("taskkill")
             .args(["/IM", "pc-agent.exe", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
             .status()
             .map_err(|error| format!("taskkill fehlgeschlagen: {error}"))?;
         if status.success() {
@@ -590,12 +1073,13 @@ fn route(
         ("GET", "/mini/ping") => {
             let (last_stop_seconds, last_stop_remote) = last_stop_fields();
             let body = format!(
-                r#"{{"app":"pc-steuerung-mini","version":"{}","main_running":{},"main_port":{},"last_stop_seconds":{},"last_stop_remote":{}}}"#,
+                r#"{{"app":"pc-steuerung-mini","version":"{}","main_running":{},"main_port":{},"last_stop_seconds":{},"last_stop_remote":{},"service":{}}}"#,
                 env!("CARGO_PKG_VERSION"),
                 main_running(),
                 MAIN_PORT,
                 last_stop_seconds,
-                last_stop_remote
+                last_stop_remote,
+                SERVICE_MODE.load(Ordering::SeqCst)
             );
             ("200 OK", body)
         }
@@ -616,7 +1100,16 @@ fn route(
                         ),
                     )
                 }
-                Err(error) => (
+                Err(StartError::NoUserSession(detail)) => (
+                    "409 Conflict",
+                    serde_json::json!({
+                        "ok": false,
+                        "started": false,
+                        "detail": detail
+                    })
+                    .to_string(),
+                ),
+                Err(StartError::Other(error)) => (
                     "500 Internal Server Error",
                     serde_json::json!({ "detail": error }).to_string(),
                 ),
@@ -672,7 +1165,236 @@ fn route(
     }
 }
 
-fn main() {
+/// Meldet den Dienststatus an den SCM (Start-, Stop-Pending, Running, Stopped).
+#[cfg(windows)]
+fn report_service_status(state: u32, controls: u32, checkpoint: u32, wait_hint: u32) {
+    use windows_sys::Win32::System::Services::{
+        SetServiceStatus, SERVICE_STATUS, SERVICE_WIN32_OWN_PROCESS,
+    };
+    let handle = SERVICE_STATUS_HANDLE.load(Ordering::SeqCst);
+    if handle.is_null() {
+        return;
+    }
+    let status = SERVICE_STATUS {
+        dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+        dwCurrentState: state,
+        dwControlsAccepted: controls,
+        dwWin32ExitCode: 0,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: checkpoint,
+        dwWaitHint: wait_hint,
+    };
+    unsafe {
+        SetServiceStatus(handle, &status);
+    }
+}
+
+/// SCM-Anbindung des Dienstes `pc-mini-agent` (nur Windows).
+#[cfg(windows)]
+mod service {
+    use super::*;
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::Services::*;
+
+    const SERVICE_NAME: &str = "pc-mini-agent";
+    const SERVICE_DISPLAY_NAME: &str = "PC Steuerung Mini-Agent";
+
+    unsafe extern "system" fn control_handler(
+        control: u32,
+        _event_type: u32,
+        _event_data: *mut c_void,
+        _context: *mut c_void,
+    ) -> u32 {
+        match control {
+            SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
+                SERVICE_STOP_FLAG.store(true, Ordering::SeqCst);
+                0
+            }
+            _ => 0,
+        }
+    }
+
+    unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
+        let name: Vec<u16> = SERVICE_NAME
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let handle = RegisterServiceCtrlHandlerExW(
+            name.as_ptr(),
+            Some(control_handler),
+            std::ptr::null(),
+        );
+        if handle.is_null() {
+            return;
+        }
+        SERVICE_STATUS_HANDLE.store(handle, Ordering::SeqCst);
+        SERVICE_STOP_FLAG.store(false, Ordering::SeqCst);
+        report_service_status(SERVICE_START_PENDING, 0, 1, 5000);
+
+        match load_service_config() {
+            Ok(config) => {
+                let _ = DATA_DIR_OVERRIDE.set(config.data_dir.clone());
+                SERVICE_MODE.store(true, Ordering::SeqCst);
+                log(&format!(
+                    "Mini-Agent-Dienst startet (Anzeigename '{SERVICE_DISPLAY_NAME}', Datenordner {}, konfigurierter Benutzer '{}')",
+                    config.data_dir.display(),
+                    config.user
+                ));
+            }
+            Err(error) => {
+                // Kein konfigurierter Datenordner: Ersatz-Log unter ProgramData,
+                // damit der Fehler nicht im Nirwana verschwindet.
+                let fallback = std::env::var_os("PROGRAMDATA")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join("PC Steuerung");
+                let _ = DATA_DIR_OVERRIDE.set(fallback);
+                log(&format!("Mini-Agent-Dienst kann nicht starten: {error}"));
+                report_service_status(SERVICE_STOPPED, 0, 0, 0);
+                return;
+            }
+        }
+
+        report_service_status(
+            SERVICE_RUNNING,
+            SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN,
+            0,
+            0,
+        );
+        run_service_worker();
+        report_service_status(SERVICE_STOPPED, 0, 0, 0);
+    }
+
+    /// Blockiert bis der Dienst beendet wird; `StartServiceCtrlDispatcherW`
+    /// liefert hierher zurueck, sobald der SCM den Dienst stoppt.
+    pub fn run() {
+        let name: Vec<u16> = SERVICE_NAME
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let table = [
+            SERVICE_TABLE_ENTRYW {
+                lpServiceName: name.as_ptr() as *mut u16,
+                lpServiceProc: Some(service_main),
+            },
+            SERVICE_TABLE_ENTRYW {
+                lpServiceName: std::ptr::null_mut(),
+                lpServiceProc: None,
+            },
+        ];
+        unsafe {
+            StartServiceCtrlDispatcherW(table.as_ptr());
+        }
+    }
+}
+
+/// Dienstschleife: beobachtet `desktop-settings.json` (MiniLan -> Rebind),
+/// nimmt HTTP-Verbindungen an und startet pc-agent bei neuer Anmeldung einmalig.
+#[cfg(windows)]
+fn run_service_worker() {
+    use windows_sys::Win32::System::Services::SERVICE_STOP_PENDING;
+
+    let port = PORT;
+    let mut listener: Option<TcpListener> = None;
+    let mut bound_bind: Option<String> = None;
+    let mut settings_stamp: Option<Option<SystemTime>> = None;
+    let mut settings = DesktopSettingsFile::default();
+    let mut last_bind_error: Option<String> = None;
+    let mut logon = LogonTracker::default();
+
+    while !SERVICE_STOP_FLAG.load(Ordering::SeqCst) {
+        // Einstellungen beobachten (mtime): die Desktop-App schreibt als
+        // normaler Benutzer, der Dienst uebernimmt ohne Neustart.
+        let path = data_dir().join("desktop-settings.json");
+        let mtime = fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .ok();
+        if settings_stamp != Some(mtime) {
+            settings_stamp = Some(mtime);
+            // Halb geschriebene/kurzzeitig gesperrte Datei nicht als Defaults
+            // deuten: bei Lesefehler bleibt der letzte gueltige Stand, bis ein
+            // neuer mtime-Stempel einen erneuten Versuch ausloest.
+            match fs::read_to_string(&path) {
+                Ok(text) => {
+                    if let Ok(parsed) = serde_json::from_str::<DesktopSettingsFile>(&text) {
+                        settings = parsed;
+                    }
+                }
+                Err(_) if !path.exists() => settings = DesktopSettingsFile::default(),
+                Err(_) => {}
+            }
+        }
+
+        // Listener passend zu MiniLan binden; bei Wechsel alten Listener droppen.
+        let desired = service_bind(&settings);
+        if bound_bind.as_deref() != Some(desired.as_str()) {
+            listener = None;
+            bound_bind = None;
+            match TcpListener::bind((desired.as_str(), port)) {
+                Ok(bound) => {
+                    let _ = bound.set_nonblocking(true);
+                    log(&format!(
+                        "Mini-Agent-Dienst laeuft auf http://{desired}:{port}"
+                    ));
+                    listener = Some(bound);
+                    bound_bind = Some(desired);
+                    last_bind_error = None;
+                }
+                Err(error) => {
+                    let message = format!(
+                        "Mini-Agent-Dienst konnte {desired}:{port} nicht binden ({error})"
+                    );
+                    if last_bind_error.as_deref() != Some(message.as_str()) {
+                        log(&message);
+                        last_bind_error = Some(message);
+                    }
+                }
+            }
+        }
+
+        if let Some(bound) = listener.as_ref() {
+            loop {
+                match bound.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        std::thread::spawn(move || handle_client(stream));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+        }
+
+        // Anmeldung beobachten: genau einmal je neu angemeldeter Sitzung.
+        match active_console_session() {
+            Some(session_id) => {
+                if logon.update(Some(session_id)) && settings.service_auto_start {
+                    match start_main(None, None) {
+                        Ok(started) => log(&format!(
+                            "Autostart (Sitzung {session_id}): Service {}",
+                            if started { "gestartet" } else { "lief bereits" }
+                        )),
+                        Err(error) => log(&format!(
+                            "Autostart (Sitzung {session_id}) nicht moeglich: {}",
+                            error.detail()
+                        )),
+                    }
+                }
+            }
+            None => {
+                logon.update(None);
+            }
+        }
+
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    report_service_status(SERVICE_STOP_PENDING, 0, 1, 5000);
+    drop(listener);
+    log("Mini-Agent-Dienst gestoppt");
+}
+
+/// Bisheriger Konsolen-/Benutzerprozess (Entwicklung, Notfall, Portable).
+fn run_console() {
     let port = mini_port();
     let bind = mini_bind();
     let listener = match TcpListener::bind((bind.as_str(), port)) {
@@ -694,11 +1416,27 @@ fn main() {
                 "Autostart: Service {}",
                 if started { "gestartet" } else { "lief bereits" }
             )),
-            Err(error) => log(&format!("Autostart fehlgeschlagen: {error}")),
+            Err(error) => log(&format!("Autostart fehlgeschlagen: {}", error.detail())),
         }
     }
     for stream in listener.incoming().flatten() {
         std::thread::spawn(move || handle_client(stream));
+    }
+}
+
+fn main() {
+    match parse_run_mode(std::env::args().skip(1)) {
+        RunMode::Service => {
+            #[cfg(windows)]
+            {
+                service::run();
+            }
+            #[cfg(not(windows))]
+            {
+                log("Der Dienstmodus (--service) wird nur unter Windows unterstuetzt.");
+            }
+        }
+        RunMode::Console => run_console(),
     }
 }
 
@@ -771,5 +1509,160 @@ mod tests {
     fn magic_packet_rejects_bad_mac() {
         assert!(send_magic_packet("AA:BB:CC", 9).is_err());
         assert!(send_magic_packet("AA:BB:CC:DD:EE:ZZ", 9).is_err());
+    }
+
+    #[test]
+    fn run_mode_erkennt_service_schalter() {
+        assert_eq!(parse_run_mode(Vec::<String>::new()), RunMode::Console);
+        assert_eq!(
+            parse_run_mode(["--service".to_string()]),
+            RunMode::Service
+        );
+        assert_eq!(
+            parse_run_mode(["--service".to_string(), "--foo".to_string()]),
+            RunMode::Service
+        );
+        assert_eq!(
+            parse_run_mode(["--servicex".to_string()]),
+            RunMode::Console
+        );
+    }
+
+    #[test]
+    fn service_config_braucht_absoluten_datenordner() {
+        let config = parse_service_config(
+            Some(r"C:\Users\egeta\AppData\Local\PC Steuerung"),
+            Some(r"PC-01\egeta"),
+        )
+        .unwrap();
+        assert_eq!(
+            config.data_dir,
+            PathBuf::from(r"C:\Users\egeta\AppData\Local\PC Steuerung")
+        );
+        assert_eq!(config.user, r"PC-01\egeta");
+
+        assert!(parse_service_config(None, Some("u")).is_err());
+        assert!(parse_service_config(Some("   "), Some("u")).is_err());
+        assert!(parse_service_config(Some(r"relativ\PC Steuerung"), Some("u")).is_err());
+
+        // Benutzer ist optional (Start nutzt die aktive Sitzung).
+        let without_user = parse_service_config(Some(r"C:\data"), None).unwrap();
+        assert_eq!(without_user.user, "");
+    }
+
+    #[test]
+    fn logon_tracker_meldet_neue_anmeldung_genau_einmal() {
+        let mut tracker = LogonTracker::default();
+        assert!(!tracker.update(None));
+        // Vor dem Login: keine Sitzung.
+        assert!(!tracker.update(None));
+        // Erste Anmeldung in Sitzung 1.
+        assert!(tracker.update(Some(1)));
+        assert!(!tracker.update(Some(1)));
+        assert!(!tracker.update(Some(1)));
+        // Logoff, dann neue Anmeldung.
+        assert!(!tracker.update(None));
+        assert!(tracker.update(Some(1)));
+        assert!(!tracker.update(Some(1)));
+        // Benutzerwechsel (andere Sitzung).
+        assert!(tracker.update(Some(2)));
+        assert!(!tracker.update(Some(2)));
+    }
+
+    #[test]
+    fn service_bind_ignoriert_env_und_folgt_minilan() {
+        let local = DesktopSettingsFile::default();
+        let lan = DesktopSettingsFile {
+            mini_lan: true,
+            ..Default::default()
+        };
+        assert_eq!(service_bind(&local), "127.0.0.1");
+        assert_eq!(service_bind(&lan), "0.0.0.0");
+        // Im Dienstmodus gewinnt MiniLan, im Konsolenmodus weiter der Env-Override.
+        assert_eq!(
+            resolve_mini_bind_for_mode(true, Some("0.0.0.0"), &local),
+            "127.0.0.1"
+        );
+        assert_eq!(
+            resolve_mini_bind_for_mode(true, Some("127.0.0.1"), &lan),
+            "0.0.0.0"
+        );
+        assert_eq!(
+            resolve_mini_bind_for_mode(false, Some("127.0.0.1"), &lan),
+            "127.0.0.1"
+        );
+    }
+
+    #[test]
+    fn loopback_erkennt_ipv4_und_ipv6() {
+        assert!(is_local("127.0.0.1"));
+        assert!(is_local("::1"));
+        assert!(is_local("localhost"));
+        assert!(is_local("127.0.0.2"));
+        assert!(!is_local("192.168.1.20"));
+        assert!(!is_local("::ffff:192.168.1.20"));
+        assert!(!is_local(""));
+    }
+
+    #[test]
+    fn umgebungsblock_merge_und_roundtrip() {
+        let base = vec![
+            ("LOCALAPPDATA".to_string(), r"C:\Users\u\AppData\Local".to_string()),
+            ("PATH".to_string(), r"C:\Windows".to_string()),
+        ];
+        let overrides = vec![
+            ("localappdata".to_string(), r"C:\Anders".to_string()),
+            ("PC_AGENT_PORT".to_string(), "8000".to_string()),
+        ];
+        let merged = merge_environment(base, &overrides);
+        assert_eq!(
+            merged
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("LOCALAPPDATA"))
+                .map(|(_, value)| value.as_str()),
+            Some(r"C:\Anders")
+        );
+        assert_eq!(
+            merged
+                .iter()
+                .filter(|(key, _)| key.eq_ignore_ascii_case("localappdata"))
+                .count(),
+            1
+        );
+        assert!(merged
+            .windows(2)
+            .all(|pair| pair[0].0.to_ascii_uppercase() <= pair[1].0.to_ascii_uppercase()));
+
+        let block = build_environment_block(&merged);
+        assert_eq!(block.last(), Some(&0));
+        assert_eq!(block[block.len() - 2], 0);
+        let parsed = parse_environment_block(&block);
+        assert_eq!(parsed, merged);
+
+        // Leerer Block bleibt gueltig (nur doppelte Null).
+        assert_eq!(build_environment_block(&[]), vec![0, 0]);
+    }
+
+    #[test]
+    fn agent_data_override_nur_bei_abweichendem_pfad() {
+        let configured = Path::new(r"C:\Users\egeta\AppData\Local\PC Steuerung");
+        assert_eq!(
+            agent_data_override(configured, Some(r"C:\Users\egeta\AppData\Local")),
+            None
+        );
+        // Gross-/Kleinschreibung egal.
+        assert_eq!(
+            agent_data_override(configured, Some(r"c:\users\EGETA\appdata\local")),
+            None
+        );
+        // Anderer Benutzer oder eigenes Verzeichnis -> PC_AGENT_DATA mitgeben.
+        assert_eq!(
+            agent_data_override(configured, Some(r"C:\Users\anderer\AppData\Local")).as_deref(),
+            Some(r"C:\Users\egeta\AppData\Local\PC Steuerung")
+        );
+        assert_eq!(
+            agent_data_override(configured, None).as_deref(),
+            Some(r"C:\Users\egeta\AppData\Local\PC Steuerung")
+        );
     }
 }

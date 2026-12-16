@@ -162,6 +162,15 @@
       <div class="big txt" id="autoLogonState">…</div>
       <div class="mut" id="autoLogonSub">Status wird geladen …</div>
       <div class="devlist" id="autoLogonFacts"></div>
+      <!-- Einmalige Admin-Einrichtung (UAC) fuer den Import-Task; sichtbar
+           nur wenn task_ready=false. Viewer sehen den Hinweis ohne Knopf. -->
+      <div id="autoLogonSetupBox" hidden>
+        <p class="mut" id="autoLogonSetupHint" style="margin:10px 0 0"></p>
+        <div class="btns" style="margin-top:8px">
+          <button type="button" class="go" id="btnAutoLogonSetup">Einmalig als Administrator einrichten</button>
+        </div>
+        <p class="mut err" id="autoLogonSetupError" role="alert" hidden style="margin:8px 0 0"></p>
+      </div>
       <div class="btns" style="margin-top:10px">
         <button type="button" class="ghost" id="btnAutoLogonRefresh">Status neu lesen</button>
       </div>
@@ -183,11 +192,13 @@
         erreichbar, wenn Windows schon angemeldet ist.</div>
       <div class="field">
         <label for="autoLogonUser">Windows-Benutzer</label>
-        <input id="autoLogonUser" autocomplete="off" placeholder="z. B. NAME oder PC\NAME">
+        <input id="autoLogonUser" autocomplete="off" placeholder="Microsoft-Konto: E-Mail-Adresse, lokal: NAME">
       </div>
       <div class="field">
         <label for="autoLogonPass">Windows-Passwort</label>
         <input id="autoLogonPass" type="password" autocomplete="off">
+        <div class="mut" style="margin-top:4px">Echtes Kontopasswort (bei Microsoft-Konten das
+          Microsoft-Passwort) – <strong>nicht</strong> die Windows-Hello-PIN.</div>
       </div>
       <div class="checkline">
         <button type="button" class="switch" role="switch" aria-checked="false"

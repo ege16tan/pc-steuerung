@@ -23,6 +23,19 @@ boa_engine = "0.22"
 # Reiner Rust-zstd-Decoder fuer die read-only DSH-Chat-Ansicht (kein C-Compiler).
 ruzstd = "0.8"
 
+[target.'cfg(windows)'.dependencies]
+# Dienststeuerung (SCM), WTS-Benutzersitzung, CreateProcessAsUserW, Registry.
+# Steckt bereits transitiv in Cargo.lock; keine zusaetzlichen Downloads.
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Environment",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+] }
+
 [[bin]]
 name = "pc-mini-agent"
 path = "src/bin/mini-agent.rs"
