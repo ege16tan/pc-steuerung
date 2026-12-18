@@ -80,7 +80,9 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 ## Offen – technische Kleinigkeiten
 
 - [ ] `warnings.rs`: UI und Backend-Grenze gegentesten; das Backend begrenzt auf 3600 s.
-- [ ] `.pluginRow` in `app.css` ist ungenutzt (aufräumen oder wiederverwenden)
+- [x] `.pluginRow` in `app.css` ist ungenutzt (aufräumen oder wiederverwenden) –
+      am 18.12.2026 geprüft: in `app.css` und im übrigen `PC Agent Rust` nicht
+      mehr auffindbar (0 Treffer), nichts zu entfernen.
 
 ## Nicht geplant (bewusst)
 
