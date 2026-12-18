@@ -36,6 +36,26 @@
 | 📦 **Windows-Installer** | Rust-Agent pro Benutzer installieren |
 | 📷 **QR-Einrichtung** | PC-Adresse auf dem Bildschirm zeigen und in Android scannen |
 
+## Screenshots
+
+Web-UI im Browser – dunkel/hell, auf Desktop, Tablet und Handy (Stand 19.12.2026):
+
+| Übersicht (Desktop, dunkel) | Übersicht (Desktop, hell) |
+|---|---|
+| ![Web-UI Übersicht Desktop dunkel](docs/screenshots/webui-desktop-dark-overview.png) | ![Web-UI Übersicht Desktop hell](docs/screenshots/webui-desktop-light-overview.png) |
+
+| Systemwerte | Warnungen & Regeln |
+|---|---|
+| ![Web-UI Systemwerte](docs/screenshots/webui-desktop-dark-system.png) | ![Web-UI Warnungen und Regeln](docs/screenshots/webui-desktop-dark-warnings.png) |
+
+| Plugin-Detail mit Live-Ausgabe | Tablet-Übersicht |
+|---|---|
+| ![Web-UI Plugin-Detail](docs/screenshots/webui-desktop-dark-plugin-detail.png) | ![Web-UI Übersicht Tablet dunkel](docs/screenshots/webui-tablet-dark-overview.png) |
+
+| Handy (dunkel) | Handy (hell) |
+|---|---|
+| ![Web-UI Übersicht Handy dunkel](docs/screenshots/webui-phone-dark-overview.png) | ![Web-UI Übersicht Handy hell](docs/screenshots/webui-phone-light-overview.png) |
+
 ## Architektur
 
 ```

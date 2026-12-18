@@ -89,7 +89,7 @@
 - [x] Automatisierte Tests für den Rust-Agenten (HTTP-Endpunkte,
       `tests/http_endpoints.rs` existiert)
 - [x] CI über GitHub Actions (`.github/workflows/checks.yml`)
-- [ ] Screenshots fürs README
+- [x] Screenshots fürs README (19.12.2026: `docs/screenshots/`, eingebunden in `Readme.md`)
 - [ ] Home-Assistant-/Tasker-Integration
 
 

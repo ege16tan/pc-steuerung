@@ -79,7 +79,10 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
       `button.stop` und Light-Theme `--amb`/`--grn` kontrastreich (≥ 4,5:1, Werte
       nachgerechnet). Offen als eigener Folgeschritt: Nichttext-Kontrast der
       Schalter-Hintergründe (`.switch`).
-- [ ] Screenshots fürs README (Übersicht, Systemwerte, Warnungen, Plugin-Detail)
+- [x] Screenshots fürs README (Übersicht, Systemwerte, Warnungen, Plugin-Detail) –
+      erledigt 19.12.2026: acht aktuelle Aufnahmen (Desktop/Tablet/Handy, dunkel/hell)
+      liegen unter `docs/screenshots/` und sind in `Readme.md` eingebunden; Vorlage
+      waren die 25 Aufnahmen aus `reports/ui-review-2026-12-19/` nach den B1–B5-Fixes.
 - [x] Fußzeile der Web-UI aktualisieren, falls sie weiterhin eine alte Phase nennt.
       Erledigt 18.12.2026: Fußzeile lautet jetzt schlicht „PC Steuerung · Dashboard“.
 

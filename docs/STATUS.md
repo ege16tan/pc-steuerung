@@ -39,7 +39,7 @@ Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 h
 
 - Versionsnummern und Android-versionCode zwischen Agent (0.17.0), Desktop/Installer (0.20.0) und App (0.20.0) abstimmen, bevor ein Release gebaut wird.
 - Web-UI visuell auf Handy, Tablet und Desktop prüfen; Tastaturfokus und Statusfarben prüfen.
-- Screenshots für das README erstellen.
+- Screenshots für das README: erstellt am 19.12.2026 (`docs/screenshots/`, in `Readme.md` eingebunden).
 - `docs/planung-webui.md` enthält noch offene Punkte; SSE für Sensoren/Plugin-Ausgabe ist optional.
 - Home-Assistant-/Tasker-Integration ist noch nicht umgesetzt.
 
