@@ -156,19 +156,9 @@ pub fn escape_reg_string(s: &str) -> String {
     out
 }
 
-/// Liest den aktuellen Wert von `simulate` aus dem Agent-Zustand.
-/// Im Simulationsmodus werden alle Schreiboperationen uebersprungen.
-fn is_simulating(app: &App) -> bool {
-    app.inner.lock().unwrap_or_else(|e| e.into_inner()).simulate
-}
-
 /// ARM-Pfad: setzt `AutoAdminLogon=1`, `AutoLogonCount=1`, `DefaultUserName`
 /// und `DefaultPassword`. Der Import laeuft ueber den elevated Task; die
 /// `.reg`-Datei wird dort direkt danach wieder geloescht.
-///
-/// Im Simulationsmodus: nur Validierung + Rueckgabe eines leeren Status,
-/// kein Schreiben, kein Registry-Effekt. Tests muessen `simulate=true`
-/// haben, sonst beruehrt der Test die echte Registry.
 pub fn apply_now(
     app: &App,
     user: &str,
@@ -179,14 +169,6 @@ pub fn apply_now(
     }
     if password.is_empty() {
         return Err("Windows-Passwort fehlt".to_string());
-    }
-    if is_simulating(app) {
-        return Ok(AutoLogonStatus {
-            enabled: false,
-            user: user.to_string(),
-            auto_logon_count: None,
-            task_ready: task_exists(),
-        });
     }
     ensure_settings_dir(app).map_err(|e| format!("settings-Ordner: {e}"))?;
     let path = reg_file(app);
@@ -224,9 +206,6 @@ pub fn apply_now(
 /// `DefaultUserName` bleibt stehen (unschadlich und vermeidet ungewollte
 /// Folge-Boots, falls jemand AutoLogon wieder aktiviert).
 pub fn cancel(app: &App) -> Result<AutoLogonStatus, String> {
-    if is_simulating(app) {
-        return Ok(AutoLogonStatus::default());
-    }
     ensure_settings_dir(app).map_err(|e| format!("settings-Ordner: {e}"))?;
     let path = reg_file(app);
     write_reg_as_utf16(&path, &disarm_reg_content())
@@ -383,7 +362,7 @@ fn delete_value(name: &str) -> Result<(), String> {
 
 /// Registriert den elevated Task `\PC Agent WoL` einmalig. Idempotent:
 /// vorher wird per `schtasks /query` geprueft, ob der Eintrag schon da
-/// ist (kein erneutes Anlegen). Im Simulationsmodus uebersprungen.
+/// ist (kein erneutes Anlegen).
 ///
 /// Aufgabentext (`/TR`):
 ///   `cmd.exe /c "if exist "<reg>" reg import "<reg>" && del /f "<reg>""`
@@ -391,9 +370,6 @@ fn delete_value(name: &str) -> Result<(), String> {
 /// damit `HKLM\…\Winlogon`. Die Datei wird direkt nach Import geloescht,
 /// damit kein Klartext-Passwort auf Platte liegen bleibt.
 pub fn prepare_elevated_import(app: &App) -> Result<(), String> {
-    if is_simulating(app) {
-        return Ok(());
-    }
     if task_exists() {
         return Ok(());
     }

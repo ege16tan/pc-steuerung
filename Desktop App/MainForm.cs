@@ -690,8 +690,7 @@ internal sealed class MainForm : Form
             _externalStopDetected = false;
             SetState(ServiceState.Running, DotRunning, "Service l\u00e4uft",
                 $"Energieplan: {AgentController.PlanLabel(status.PowerPlan)}" +
-                $" \u00b7 Port {AgentController.Port}" +
-                (status.Simulate ? " \u00b7 Simulation" : string.Empty));
+                $" \u00b7 Port {AgentController.Port}");
         }
         else if (_processRunning)
         {

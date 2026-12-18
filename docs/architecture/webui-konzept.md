@@ -5,13 +5,14 @@
 
 > **Historie:** Diese Datei beschreibt die Phasen 1–4. Der aktuelle Stand
 > (Kachel-Rework gespiegelt, Systemwerte/Warnungen/Plugin-Detail) und alle **offenen**
-> Web-UI-Punkte stehen in [`../planung-webui.md`](../planung-webui.md).
+> Web-UI-Punkte stehen in [`../planung-webui.md`](../planung-webui.md). Der
+> Simulationsmodus wurde entfernt; der Agent läuft immer im Echtbetrieb.
 
 ## 1. Was das Konzept zeigt
 
 - **Sidebar:** Geräte-Liste (Wohnzimmer-PC, Büro-PC) mit Online-Punkt, „＋ Gerät hinzufügen",
   Benutzer-Bereich (Admin, „Benutzer einladen (bald)")
-- **Header:** Gerätename, Online/Offline-Pill, klickbare **Simulation/Echt**-Pill
+- **Header:** Gerätename, Online/Offline-Pill, klickbare **Simulation/Echt**-Pill (nur Entwurf; der Simulationsmodus wurde entfernt)
 - **Kacheln:** Status (2×2) mit Herunterfahren/Ruhezustand bzw. „PC einschalten",
   CPU mit Sparkline, RAM mit Sparkline, Timer mit Fortschrittsring + Abbrechen + 1 h/2 h,
   Energieplan als Segmente, Game Optimization (Optimieren / Spiele scannen),
@@ -25,13 +26,13 @@
 
 | UI-Element | Endpunkt heute | Status | Anmerkung |
 |---|---|---|---|
-| Online/Offline-Pill | `GET /status` | ✅ | inkl. `host`, `simulate`, `setup_required` |
+| Online/Offline-Pill | `GET /status` | ✅ | inkl. `host`, `setup_required` (kein `simulate`-Feld mehr) |
 | Herunterfahren | `POST /shutdown?delay=` | ✅ | 0–86400 s |
 | Ruhezustand | `POST /hibernate` | ✅ | |
 | Abbrechen | `POST /abort` | ✅ | |
 | PC einschalten (WoL) | `POST /wake?mac=&port=` | ⚠️ teilweise | **ohne `mac` → 422**; die MAC liegt in `device.json` und kommt über `/pairing-info` |
 | Energieplan-Segmente | `POST /power-plan?name=` | ✅ | `high`/`balanced`/`saver` |
-| Simulation/Echt umschalten | `POST /mode?simulate=` | ✅ | |
+| ~~Simulation/Echt umschalten~~ | – (entfernt) | – | Der Simulationsmodus wurde entfernt; `POST /mode` existiert nicht mehr, der Agent läuft immer im Echtbetrieb |
 | Ereignisse | `GET /events` | ✅ | Ringpuffer 50, neueste zuerst |
 | Timer-Ring | `GET /status` → `pending_shutdown` | ⚠️ teilweise | liefert nur **Restzeit**, nicht die Gesamtdauer → Ring startet falsch |
 | CPU-Kachel + Sparkline | – | ❌ **fehlt** | Agent liefert keine CPU-Auslastung |
@@ -98,7 +99,7 @@
 **Phase 1 – UI mit vorhandenen Endpunkten (kein Backend-Eingriff)**
 - Layout/Kacheln aus dem Konzept übernehmen (Grid, Farben, Handy zuerst)
 - echte Aufrufe: `/status`, `/shutdown`, `/abort`, `/hibernate`, `/power-plan`,
-  `/mode`, `/events`, `/plugins`, `/games`
+  `/events`, `/plugins`, `/games`
 - MAC für WoL aus `/pairing-info` holen
 - Setup-Assistent und Verlauf/Log behalten
 - Fehlerzustand (401/Timeout) + Retry
@@ -215,8 +216,8 @@ Kopfzeilen nur für erlaubte Origins, `OPTIONS` von fremder Origin 405;
   prüft alle 10 s. `last_run` wird vor dem Ausführen gespeichert; verpasste
   Zeiten werden nicht nachgeholt.
 - **Gemeinsame Aktionsschicht** (`src/actions.rs`): HTTP-Handler und Routinen
-  rufen dieselben Funktionen auf – Simulation, Journal und `pending_*` bleiben
-  identisch.
+  rufen dieselben Funktionen auf – Journal und `pending_*` bleiben identisch;
+  Aktionen sind echt.
 - **Endpunkte:** `GET /routines` (mit `next_run`/`next_in`), `POST /routines`
   (Upsert, `id` leer = neu), `DELETE /routines/{id}`,
   `POST /routines/{id}/run`. Schreiben nur `admin` (`WriteAuth`), `viewer` liest.
@@ -224,15 +225,14 @@ Kopfzeilen nur für erlaubte Origins, `OPTIONS` von fremder Origin 405;
   „Jetzt“/„Entfernen“; Formular mit Name, `type="time"`, Wochentag-Chips,
   Aktion und abhängigem Feld (Sekunden bzw. Plan). Formular nur für `admin`.
 - **Dialog:** `askConfirm()` als `<dialog>` mit ESC/Backdrop ersetzt alle fünf
-  `window.confirm()`-Aufrufe (Shutdown, Ruhezustand, Echt-Modus, Optimieren,
+  `window.confirm()`-Aufrufe (Shutdown, Ruhezustand, Optimieren,
   Benutzer löschen); `white-space: pre-line` für mehrzeilige Texte.
 
 **Verifiziert:** `cargo test` 56 grün (9 Routinen-, 1 Aktions-Test);
-`node --check src/app.js` sauber; Live-Test (Port 8123, Simulation): Routine
+`node --check src/app.js` sauber; Live-Test (Port 8123, damals im Simulationsmodus; heute gibt es nur Echtbetrieb): Routine
 feuert in der aktuellen Minute, `last_run` gesetzt, `next_in` = Folgetag,
 manueller Lauf, 422 bei `25:00`, Löschen 200/404, POST ohne CSRF-Header 403.
 
 **Offen:** Ereignis-Auslöser, mehrere Aktionen in der UI, Routinen in der
 Android-App.
-
 

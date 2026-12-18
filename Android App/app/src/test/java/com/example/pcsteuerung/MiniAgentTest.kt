@@ -73,12 +73,12 @@ class MiniAgentTest {
 
     @Test
     fun statusLiefertWebUiZustandGetrenntVomService() {
-        val on = parseStatus("""{"power_plan":"balanced","pending_shutdown":0,"simulate":false,"webui_enabled":true}""")
+        val on = parseStatus("""{"power_plan":"balanced","pending_shutdown":0,"webui_enabled":true}""")
         assertEquals(true, on.webUiEnabled)
-        val off = parseStatus("""{"power_plan":"balanced","pending_shutdown":0,"simulate":false,"webui_enabled":false}""")
+        val off = parseStatus("""{"power_plan":"balanced","pending_shutdown":0,"webui_enabled":false}""")
         assertEquals(false, off.webUiEnabled)
         // Alter Agent ohne Feld: unbekannt statt geraten.
-        val old = parseStatus("""{"power_plan":"balanced","pending_shutdown":0,"simulate":false}""")
+        val old = parseStatus("""{"power_plan":"balanced","pending_shutdown":0}""")
         assertNull(old.webUiEnabled)
     }
 }

@@ -2,6 +2,9 @@
 
 ## Erledigt
 
+> **Historie:** Einträge mit Simulationsmodus beschreiben frühere Stände. Der
+> Simulationsmodus wurde vollständig entfernt; der Agent läuft immer im Echtbetrieb.
+
 - [x] Android-App: Status, Shutdown, Abort, Ruhezustand, Energieplan, Timer
 - [x] Wake-on-LAN direkt vom Handy (Magic Packet per UDP-Broadcast)
 - [x] Homescreen-Widget (Ein/Aus + Status)
@@ -13,7 +16,7 @@
 - [x] Dauerhafte Logs mit Datum/Uhrzeit + Verlauf in App und Web
 - [x] UI-Redesign: Bottom-Navigation, kombinierter Power-Button, Timer im Shutdown-Dialog
 - [x] Default-Timer (Sofort/10/30/60 s) + Custom-Timer in der App
-- [x] Debug-Umschalter Simulation/Echtzeit (App, Web-UI, API)
+- [x] Debug-Umschalter Simulation/Echtzeit (App, Web-UI, API) – entfernt, der Agent läuft immer im Echtbetrieb
 - [x] Widget-Bestätigung + Standard-Timer (öffnet die App)
 - [x] Buttons je nach PC-Zustand (online/offline/login)
 - [x] Snackbar-Feedback + rote ECHT-Modus-Warnung
@@ -40,7 +43,7 @@
 - [x] QR-Scanner auf CameraX + ML Kit umgestellt (Android 17), Scan auch im Profil-Editor
 - [x] Optionaler WoL-Schritt im Android-Assistenten inkl. MAC aus QR und automatischer Suche
 - [x] Manueller Launcher `PC Steuerung.exe` für Agent, Tray und Web-UI
-- [x] **v0.9.5 (11.11.2026):** Homescreen-Widget entfernt (war nie gewollt), GUI-Launcher ersetzt (Agent läuft rein im Hintergrund), Tray startet automatisch mit dem Agenten, Debug-Konsole `start-agent-debug.bat`, Simulationsmodus zeigt Banner; Agent-Binary simuliert standardmaessig, Desktop-App startet den Echtbetrieb, Statuspunkt bei „PC aus" rot, Setup lässt sich verlassen (Zurück-Button), Markt+ mit Basis-Chips und Versions-Badges, Energieplan mit animierter Aktiv-Leiste, weicher Theme-Wechsel, UI-Texte nach `strings.xml`, `CREDITS.md`
+- [x] **v0.9.5 (11.11.2026, historisch):** Homescreen-Widget entfernt (war nie gewollt), GUI-Launcher ersetzt (Agent läuft rein im Hintergrund), Tray startet automatisch mit dem Agenten, Debug-Konsole `start-agent-debug.bat`, Simulationsmodus zeigte Banner; Agent-Binary simulierte damals standardmaessig, Desktop-App startete den Echtbetrieb (heute Echtbetrieb, Simulationsmodus entfernt), Statuspunkt bei „PC aus" rot, Setup lässt sich verlassen (Zurück-Button), Markt+ mit Basis-Chips und Versions-Badges, Energieplan mit animierter Aktiv-Leiste, weicher Theme-Wechsel, UI-Texte nach `strings.xml`, `CREDITS.md`
 - [x] **v0.9.6 (12.11.2026):** Setup ohne Schritt 0 (Einstieg direkt bei „Verbindung" inkl. QR-Scan, Felder werden automatisch gefüllt), echter Theme-Crossfade (alle Farben animiert) statt Abblend-Hack, Markt+ ist ehrlich (kein Fake-Download: Module sind enthalten, Katalog steuert nur das Angebot), Agent wurde damals dauerhaft gestartet (Autostart-Aufgaben + Tray-Watchdog); dieser Startweg wurde spaeter durch die Desktop-App ersetzt
 - [x] **Web-UI Phase 4 (14.11.2026):** Routinen (Uhrzeit/Wochentage oder manuell, Herunterfahren/Ruhezustand/Energieplan, `routines.json`, Scheduler alle 10 s) inkl. Kachel „Routinen"; eigener Bestätigungsdialog statt `window.confirm()`; gemeinsame Aktionsschicht `actions.rs`
 - [x] **Plugin-System neu (15.11.2026):** JavaScript-Plugins laufen direkt im Agenten (Engine Boa, reines Rust – kein C-Toolchain nötig). Manifest + `main.js` im Datenordner, Freigaben pro Plugin (`log`, `status`, `metrics`, `power`, `games`, `process`), Host-API `pc.*`, `activate()`/`tick()`/`stop()`, Ausgabe im UI. Endpunkte `/plugins`, `/plugin-catalog`, `/plugins/{id}/install`, `DELETE /plugins/{id}`, `/plugins/{id}/bundle`. Eingebaute Plugins `game-optimizer` und `system-monitor`, Markt+ zeigt sie in der Android-App

@@ -128,7 +128,7 @@ fun buildMagicPacket(mac: String): ByteArray? {
 /**
  * Wertet die Antwort der Status-Abfrage aus:
  * - HTTP-Fehler (401/403/...) -> ERROR mit passendem Hinweis
- * - sonst JSON mit power_plan / pending_shutdown / simulate -> ONLINE
+ * - sonst JSON mit power_plan / pending_shutdown -> ONLINE
  * - unlesbar -> ERROR
  */
 fun parseStatus(body: String): AgentState = when {
@@ -139,11 +139,10 @@ fun parseStatus(body: String): AgentState = when {
         val json = JSONObject(body)
         val plan = json.optString("power_plan", "?")
         val pending = json.optInt("pending_shutdown", 0)
-        val simulate = json.optBoolean("simulate", true)
-        val bind = json.optString("bind_address", "").ifBlank { null }
+            val bind = json.optString("bind_address", "").ifBlank { null }
         // Web-UI-Zustand nur lesen, wenn der Agent das Feld liefert (alte Agenten nicht).
         val webUi = if (json.has("webui_enabled")) json.optBoolean("webui_enabled", true) else null
-        AgentState("Online · ${planLabel(plan)}", PcStatus.ONLINE, plan, pending, simulate, bind, webUi)
+            AgentState("Online · ${planLabel(plan)}", PcStatus.ONLINE, plan, pending, bindAddress = bind, webUiEnabled = webUi)
     } catch (e: Exception) {
         AgentState("Antwort unlesbar", PcStatus.ERROR, "?", 0)
     }

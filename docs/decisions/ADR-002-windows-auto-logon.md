@@ -2,6 +2,9 @@
 
 - **Datum:** 2026-11-29
 - **Status:** umgesetzt, Tests gruen, Release vorbereitet (v0.20.0)
+
+> **Stand: Phase 0 – LAN gesperrt:** `POST /auto-logon` nur von localhost.
+
 - **Betroffen:** `PC Agent Rust/` (`winlogon.rs`, `routes.rs`, `page.html`, `app.js`),
   `Android App/`, `AGENTS.md`, `SECURITY.md`
 
@@ -17,8 +20,9 @@ Anmeldung - nach einem Neustart bleibt der Sperrbildschirm.
 
 Gebraucht wird: nach dem Wecken kommt der PC ohne Handeingabe bis zum Desktop,
 ohne dauerhaftes Auto-Login und ohne dauerhaft gespeichertes Klartext-Kennwort.
-Das Kennwort darf nur kurzzeitig und nur mit ausdruecklicher Bestaetigung ueber
-das LAN gehen.
+Das Kennwort darf nur kurzzeitig und nur mit ausdruecklicher Bestaetigung an den
+Agenten auf demselben PC gehen; `POST /auto-logon` ist auf Loopback
+(`127.0.0.1`/`::1`) beschraenkt, Aufrufe aus dem LAN lehnt der Agent mit 403 ab.
 
 Der Ablauf ist durch die Physik vorgegeben: **vormerken, solange der PC laeuft**
 -> herunterfahren -> wecken -> Windows meldet sich einmalig selbst an. Nach
@@ -59,14 +63,19 @@ angemeldet ist; ein nachtraegliches "jetzt aber" gibt es nicht.
    wieder einschaltet.
 5. **API:** `GET /auto-logon` liefert `{enabled, user, auto_logon_count,
    task_ready}` - nie das Kennwort; `task_ready` sagt der UI vorab, ob der
-   elevated Task existiert. `POST /auto-logon` verlangt `admin` (`WriteAuth`) **und** die
-   Kopfzeile `X-Allow-Insecure-Autologon: 1` (sonst 403). Im Simulationsmodus
-   wird nichts geschrieben. Jede Aenderung landet als `autologon` im Journal.
-6. **Clients:** Status, Benutzer/Kennwort, Schalter "Klartext ueber das LAN
-   erlauben", "Vormerken", "Vormerkung aufheben", getrennt "Jetzt wecken". Die
-   Android-App merkt sich das Kennwort nur auf Wunsch - verschluesselt im
-   Android-Keystore (eigener Speicher `autologon`, ein Eintrag je Profil) - und
-   loescht es beim Aufheben und beim Abwaehlen des Schalters.
+   elevated Task existiert. `GET /auto-logon` bleibt wie bisher auch aus dem LAN
+   erreichbar (dort Auth). `POST /auto-logon` ist nur von Loopback
+   (`127.0.0.1`/`::1`) erlaubt; Aufrufe aus dem LAN beantwortet der Agent mit
+   HTTP 403 und JSON `{ok:false, detail}`. Zusaetzlich verlangt er `admin`
+   (`WriteAuth`) **und** die Kopfzeile `X-Allow-Insecure-Autologon: 1` (sonst
+   403). Jede Aenderung wirkt echt und landet als `autologon` im Journal.
+6. **Clients:** Status, Benutzer/Kennwort, Schalter "Klartext per HTTP (ohne
+   TLS) erlauben", "Vormerken", "Vormerkung aufheben", getrennt "Jetzt wecken".
+   Vormerken geht nur direkt am PC ueber localhost; Aufrufe aus dem LAN lehnt
+   der Agent mit 403 ab. Die Android-App merkt sich das Kennwort nur auf Wunsch
+   - verschluesselt im Android-Keystore (eigener Speicher `autologon`, ein
+   Eintrag je Profil) - und loescht es beim Aufheben und beim Abwaehlen des
+   Schalters.
 7. **Einmalige Einrichtung aus der Web-UI per UAC (Nachtrag).** Fehlt der Task
    (`GET /auto-logon` liefert `task_ready:false`), zeigt der Tab „Wake & Login“
    fuer `admin` den Knopf „Einmalig als Administrator einrichten“ (viewer sehen
@@ -84,8 +93,7 @@ angemeldet ist; ein nachtraegliches "jetzt aber" gibt es nicht.
      `winlogon::prepare_elevated_import` an (idempotent, `task_exists` ->
      Erfolg), gibt eine Meldung aus und endet mit Exit-Code 0 bei Erfolg,
      sonst 1. Kein HTTP-Server, kein Port 8000, keine Plugins/Routinen, keine
-     Fenster. Er schreibt unabhaengig von `PC_AGENT_SIMULATE` (intern
-     `simulate=false`).
+     Fenster. Er legt den Task immer im Echtbetrieb an.
    - **Start und Warten:** Der Agent startet den Helfer erhoeht ueber
      `ShellExecuteExW` mit Verb `runas` auf die eigene EXE und wartet im
      `spawn_blocking`-Pool per `WaitForSingleObject` (Zeitlimit 90 s) auf das
@@ -93,9 +101,6 @@ angemeldet ist; ein nachtraegliches "jetzt aber" gibt es nicht.
    - **Antwort:** immer JSON `{"ok":bool,"task_ready":bool,"detail":"..."}`
      mit HTTP 200; nur Auth-/CSRF-/Loopback-Fehler sind 401/403. Ist der Task
      bereits da, antwortet der Endpunkt idempotent `ok:true`.
-   - **Simulationsmodus:** kein UAC-Dialog, kein `schtasks /Create`; Antwort
-     `ok:false`, `task_ready` wie gelesen, `detail` mit Hinweis auf die
-     Simulation.
    - **Abbruch/Fehler:** Bricht der Nutzer die UAC-Abfrage ab
      (`ERROR_CANCELLED`), liefert der Endpunkt `ok:false`, `task_ready:false`
      und einen deutschen `detail`-Text; die Web-UI zeigt ihn sichtbar an.
@@ -140,9 +145,11 @@ angemeldet ist; ein nachtraegliches "jetzt aber" gibt es nicht.
 
 ## Folgen
 
-- **Klartext im LAN:** Das Kennwort geht unverschluesselt per HTTP an den
-  Agenten (TLS ist erst Phase 2, siehe `SECURITY.md`). Nur im vertrauenswuerdigen
-  Heimnetz, nur auf einem allein genutzten PC, nur mit gesetztem Haekchen.
+- **Klartext lokal per HTTP:** Das Kennwort geht unverschluesselt per HTTP
+  (kein TLS, siehe `SECURITY.md`) an den Agenten auf demselben PC.
+  `POST /auto-logon` ist nur von localhost erlaubt; Aufrufe aus dem LAN lehnt
+  der Agent mit 403 ab. Nur auf einem allein genutzten PC und nur mit
+  gesetztem Haekchen.
 - **Kurzzeitig auf der Platte:** Die `.reg` mit `DefaultPassword` liegt fuer
   Sekunden im Datenordner und wird nach dem Import geloescht; bei Fehlern
   loescht der Agent sie ebenfalls. Bleibt der PC zwischen Schreiben und Import
@@ -181,18 +188,22 @@ Windows bootet -> Winlogon liest AutoAdminLogon=1, Count=1 -> Anmeldung
 ## Tests
 
 - `cargo test --bin pc-agent`: `.reg`-Format (UTF-16-BOM, One-Shot-Werte,
-  Escaping von `\`/`"`), DISARM-Marker.
-- `cargo test --test http_endpoints`: `GET /auto-logon` liefert keinen
-  Kennwort-Schluessel und meldet `task_ready`, `POST` ohne Kopfzeile 403,
-  `POST` im Simulationsmodus schreibt keine `.reg`. Neu:
-  `POST /auto-logon/setup-task` verlangt die CSRF-Kopfzeile (403 ohne) und
-  oeffnet im Simulationsmodus keinen UAC-Dialog (`ok:false`, Hinweis,
-  `task_ready` unveraendert, nichts angelegt).
-- `cargo test --bin pc-agent`: zusaetzlich Task-Kommandozeile (Quoting bei
-  Leerzeichen im Datenordner, keine aeusseren Quotes, kein `\"`-Escaping),
+  Escaping von `\`/`"`, langer Wurzelschluessel `HKEY_LOCAL_MACHINE`,
+  DISARM-Marker) sowie Task-Kommandozeile (Quoting bei Leerzeichen im
+  Datenordner, keine aeusseren Quotes, kein `\"`-Escaping),
   `schtasks /Create`-Argumente (`ONLOGON`, `HIGHEST`, `/TN`, ein `/TR`-Argument)
   und Helfer-Parameter (`--setup-autologon "<Datenordner>"`).
-- Android (`AutoLogonTest`): Parser (inkl. `task_ready`), Body, Kopfzeilenname,
-  Profilfelder.
-- Von Hand: ARM im Simulationsmodus (UI zeigt Hinweis), ARM im Echt-Modus mit
-  anschliessendem `reg query` und `schtasks /query`, dann DISARM.
+- `cargo test --test http_endpoints`: `GET /auto-logon` liefert keinen
+  Kennwort-Schluessel und meldet `task_ready`; `GET` von LAN bleibt erreichbar
+  (dort Auth, 401 ohne Login); `POST` ohne Bestaetigungskopfzeile 403 ohne
+  `.reg`; `POST` von LAN 403 mit JSON `ok:false` und `detail`, ohne `.reg`;
+  `POST` von Loopback passiert den Guard bis zum Json-Extractor (400 bei
+  kaputtem JSON, kein Loopback-403); `POST /auto-logon/setup-task` ohne
+  CSRF-Kopfzeile 403.
+- Android (`AutoLogonTest`): Parser (inkl. `task_ready`), Body,
+  Kopfzeilenname, Profilfelder.
+- Ein echter ARM-/WoL-Durchlauf ist nicht automatisiert und destruktiv: er
+  schreibt die Registry, loest den Import-Task aus und meldet Windows beim
+  naechsten Start einmalig selbst an. Tests duerfen das nicht ausloesen; ein
+  manueller Test nur bewusst mit anschliessendem `reg query`, `schtasks /query`
+  und DISARM.

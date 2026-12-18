@@ -134,7 +134,7 @@ Neue Plugin-Freigabe: `steam` → `pc.steam()`. Neue Datei
 - [x] `cargo test` 78 gruen, `cargo build --release` ohne Warnungen,
       `gradlew assembleDebug` gruen.
 
-**Live-Messung (18.11.2026, echter Agent, Echtmodus)**
+**Live-Messung (18.11.2026, echter Agent)**
 
 ```text
 GET /steam -> detected:true, steam_path:"c:\\steam", millennium:true,

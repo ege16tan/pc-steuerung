@@ -99,7 +99,6 @@
       <h1 id="deviceName">PC</h1>
       <span class="pill" id="connPill"><span id="connText">Verbinde …</span></span>
       <span class="pill" id="livePill" hidden title="Live-Verbindung (SSE)">⚡ Live</span>
-      <button type="button" class="pill sim" id="modePill" title="Simulation und Echt umschalten">SIMULATION</button>
       <button type="button" class="pill" id="themePill" title="Darstellung wechseln">◐ System</button>
       <button type="button" class="pill" id="btnPhoneLogin"
               title="Mit dem Handy verbinden – Login per QR-Code">📱 Handy-Login</button>
@@ -189,7 +188,9 @@
       <div class="mut">Der PC muss dabei laufen: Windows liest die Anmeldung beim
         Hochfahren aus der Registry, deshalb muss sie <em>vor</em> dem
         Herunterfahren gesetzt sein. Nach dem Wecken ist der Agent erst wieder
-        erreichbar, wenn Windows schon angemeldet ist.</div>
+        erreichbar, wenn Windows schon angemeldet ist. Vormerken geht nur direkt
+        am PC über localhost (<code>127.0.0.1</code>); Aufrufe aus dem LAN lehnt
+        der Agent mit 403 ab.</div>
       <div class="field">
         <label for="autoLogonUser">Windows-Benutzer</label>
         <input id="autoLogonUser" autocomplete="off" placeholder="Microsoft-Konto: E-Mail-Adresse, lokal: NAME">
@@ -219,9 +220,11 @@
         wieder der Sperrbildschirm dran. Das Wecken übernimmt die Android-App; diese
         Seite braucht dafür einen laufenden Agenten.</div>
       <p class="mut" style="margin:10px 0 0"><strong>Risiko:</strong> Das
-        Windows-Kennwort geht im Klartext über das LAN (<code>http</code>, kein TLS)
-        und liegt bis zum Import kurz in einer <code>.reg</code>-Datei. Nur in einem
-        vertrauenswürdigen Heimnetz und nur auf einem PC benutzen, den du allein
+        Windows-Kennwort geht per HTTP im Klartext (<code>http</code>, kein TLS)
+        lokal an den Agenten auf diesem PC und liegt bis zum Import kurz in einer
+        <code>.reg</code>-Datei. Vormerken und Task-Einrichtung funktionieren nur
+        direkt am PC über localhost (<code>127.0.0.1</code>); Aufrufe aus dem LAN
+        lehnt der Agent mit 403 ab. Nur auf einem PC benutzen, den du allein
         nutzt. „Vormerkung aufheben“ löscht das Kennwort wieder aus der Registry.</p>
     </div>
 

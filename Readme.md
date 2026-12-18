@@ -31,7 +31,6 @@
 | ⬆️ **App-Update** | Neue Version in den Einstellungen über GitHub Releases laden und per Android oder Shizuku installieren |
 | 🖥️ **Web-Oberfläche** | Status, Steuerung und Ereignis-Log im Browser |
 | 📝 **Verlauf** | Dauerhafte Logdatei mit Datum/Uhrzeit – einsehbar in App und Web |
-| 🐞 **Debug-Modus** | Simulation ↔ Echtzeit umschalten (für Tests) |
 | 🪟 **Desktop-App** | Fenster und Tray-Symbol in einer EXE; Agent starten/stoppen und Status sehen |
 | 🔐 **Login** | Benutzername/Passwort (Basic Auth) für LAN-Zugriffe |
 | 📦 **Windows-Installer** | Rust-Agent pro Benutzer installieren |
@@ -170,14 +169,13 @@ Shizuku muss laufen und der App ausdrücklich autorisiert werden.
 | POST | `/power-plan?name=high\|balanced\|saver` | Energieplan wechseln |
 | POST | `/wake?mac=AA:BB:CC:DD:EE:FF&port=9` | Magic Packet senden |
 | GET | `/auto-logon` | Auto-Login-Status (nie das Passwort) |
-| POST | `/auto-logon` | Auto-Login vormerken/aufheben (`admin` + `X-Allow-Insecure-Autologon: 1`) |
+| POST | `/auto-logon` | Auto-Login vormerken/aufheben (nur localhost, `admin` + `X-Allow-Insecure-Autologon: 1`) |
 | GET | `/events` | letzte 50 Kommandos (mit Datum/Uhrzeit) |
 | GET | `/log?lines=200` | letzte Zeilen der Logdatei (Klartext) |
 | GET | `/setup-status` | ob Zugangsdaten noch fehlen |
 | GET | `/pairing-info` | PC-Name, LAN-IP und Port für die Einrichtung |
 | GET | `/pairing-qr.svg` | QR-Code ohne Zugangsdaten |
 | POST | `/setup` | Zugangsdaten anlegen (nur localhost) |
-| POST | `/mode?simulate=true\|false` | Simulation/Echtzeit umschalten |
 
 ## Sicherheit
 
@@ -186,13 +184,18 @@ Shizuku muss laufen und der App ausdrücklich autorisiert werden.
 - **Localhost** (PC selbst) ist ohne Login erreichbar – für Desktop-App und Web-UI
 - Firewall-Regel auf `LocalSubnet` beschränken
 - **Nicht ins Internet freigeben** (HTTP, nur fürs Heimnetz gedacht)
-- **Wake & Login** (Auto-Login) gibt es nur bewusst: Das Windows-Passwort geht im
-  Klartext per HTTP an den Agenten (TLS = Phase 2) und liegt bis zum Import
-  kurzzeitig in einer `.reg`. Details in [SECURITY.md](SECURITY.md) und
+- **Wake & Login** (Auto-Login) gibt es nur bewusst: Vormerken und
+  Task-Einrichtung gehen nur lokal am PC über localhost (LAN-Aufrufe lehnt der
+  Agent mit 403 ab). Das Windows-Passwort geht unverschlüsselt per HTTP (kein
+  TLS) an den Agenten auf demselben PC und liegt bis zum Import kurzzeitig in
+  einer `.reg`. Den Task `\PC Agent WoL` richtet man einmalig per UAC in der
+  Web-UI ein. Details in [SECURITY.md](SECURITY.md) und
   [ADR-002](docs/decisions/ADR-002-windows-auto-logon.md)
-- **Simulationsmodus:** Das Agent-Binary startet mit `PC_AGENT_SIMULATE=1`.
-  Die Desktop-App startet den Agenten für den regulären Betrieb mit
-  `PC_AGENT_SIMULATE=0`; Simulation bleibt über die Steuerung umschaltbar.
+- **Echtbetrieb:** Es gibt keinen Simulationsmodus; alle Aktionen wie
+  Herunterfahren, Ruhezustand, Registry-Änderungen, Wake-on-LAN und Auto-Login
+  wirken echt. Vorsicht bei destruktiven Systemaktionen – nie ohne ausdrückliche
+  Rückfrage auf dem echten PC ausführen; Tests nutzen isolierte Datenordner und
+  nur lesende/Validierungsaufrufe.
 
 ## Projektstruktur
 
@@ -218,9 +221,9 @@ Geplante Erweiterungen stehen in [ROADMAP.md](ROADMAP.md).
 ## Entwicklungsstand & Sicherheit
 
 Die Komponenten werden unabhängig versioniert und können unterschiedliche
-Versionsnummern tragen. Der Agent startet als Binary im Simulationsmodus; die
-Desktop-App setzt für den normalen Betrieb den Echtmodus. Vor Netzwerkbetrieb
-Sicherheitsregeln und Hinweise in [SECURITY.md](SECURITY.md) beachten.
+Versionsnummern tragen. Der Agent läuft immer im Echtbetrieb – Aktionen sind echt;
+Vorsicht bei destruktiven Systemaktionen. Vor Netzwerkbetrieb Sicherheitsregeln
+und Hinweise in [SECURITY.md](SECURITY.md) beachten.
 
 ## Sicherheit vor dem Push
 

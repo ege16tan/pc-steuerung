@@ -1,18 +1,21 @@
 # Sicherheit
 
-> **Vorab-Version:** Der Agent ist nur für ein privates Heimnetz gedacht. Das
-> Agent-Binary startet standardmäßig im Simulationsmodus; die Desktop-App startet
-> ihn im Echtmodus. Es gibt keine TLS-Verschlüsselung. Niemals den Port aus dem
-> Internet erreichbar machen.
+> **Vorab-Version:** Der Agent ist nur für ein privates Heimnetz gedacht. Er läuft
+> immer im Echtbetrieb; alle Aktionen (Herunterfahren, Ruhezustand, Registry,
+> Wake-on-LAN, Auto-Login) wirken echt. Es gibt keine TLS-Verschlüsselung.
+> Niemals den Port aus dem Internet erreichbar machen.
 
 ## Vor einer Veröffentlichung (z. B. GitHub public)
 
 - [ ] Auf einem sauberen Windows-Benutzerkonto installieren und Ersteinrichtung
       durchführen; keine Standard-Zugangsdaten verwenden.
-- [ ] Echtbetrieb nur über die Desktop-App aktivieren und alle Aktionen in der
-      eigenen Umgebung prüfen; das Agent-Binary allein bleibt Simulation.
-- [ ] **Wake & Login (ADR-002) separat prüfen oder für 1.0 deaktivieren:** Das
-      Windows-Kennwort wird unverschlüsselt über HTTP übertragen.
+- [ ] Alle Aktionen (Herunterfahren, Ruhezustand, Registry, WoL, Auto-Login) in
+      der eigenen Umgebung bewusst und mit ausdrücklicher Rückfrage prüfen; es
+      gibt keinen Simulationsmodus mehr.
+- [ ] **Wake & Login (ADR-002) separat prüfen oder für 1.0 deaktivieren:**
+      `POST /auto-logon` und die Task-Einrichtung sind nur von localhost erlaubt;
+      das Windows-Kennwort wird dabei unverschlüsselt per HTTP (kein TLS) an den
+      Agenten auf demselben PC übertragen.
 - [ ] **Firewall** auf `LocalSubnet` oder Handy-IP beschränken; keine weitere
       Freigabe und kein Port-Forwarding.
 - [x] **Persönliche Daten entfernen** (LAN-IPs, Hostnamen, Pfade, Namen):
@@ -44,15 +47,21 @@ New-NetFirewallRule -DisplayName "PC Steuerung (LAN)" -Direction Inbound `
 
 `-RemoteAddress LocalSubnet` ist der Kern: nur Geräte im gleichen Heimnetz
 (`192.168.x.x` bzw. das konfigurierte Subnetz) erreichen den Agenten. Optional
-lässt sich die Regel auf ein einzelnes Gerät (die Handy-IP) eingrenzen. Der
-Simulationsmodus ist kein Netzwerkschutz und verhindert nicht alle Schreibaktionen.
+lässt sich die Regel auf ein einzelnes Gerät (die Handy-IP) eingrenzen. Es gibt
+keinen Simulationsmodus als Schutz: Wer zugreifen darf, kann echte Aktionen
+auslösen; Authentifizierung, CSRF und Firewall begrenzen den Zugriff.
 
 ## Wake & Login (Auto-Login, ADR-002)
 
 Der One-Shot-Auto-Login ist die heikelste Funktion im Projekt: er nimmt den
 Sperrbildschirm nach dem Wecken bewusst weg. Deshalb gilt:
 
-- **Nicht über das LAN verwenden, solange HTTP aktiv ist.** Das Windows-Kennwort geht im **Klartext** an den Agenten. Wer den Netzwerkverkehr mitlesen kann, kann das Kennwort abfangen. Bis TLS vorhanden ist, die Funktion für Version 1.0 deaktivieren oder ausschließlich lokal am PC nutzen.
+- **Nur lokal, aber unverschlüsselt per HTTP.** `POST /auto-logon` ist auf
+  Loopback (`127.0.0.1`/`::1`) beschränkt; Aufrufe aus dem LAN beantwortet der
+  Agent mit HTTP 403 und JSON `{ok:false, detail}`. Das Windows-Kennwort geht
+  dabei im **Klartext** per HTTP (kein TLS) an den Agenten auf demselben PC.
+  Die Funktion ist optional; ohne TLS für Version 1.0 separat prüfen oder
+  deaktivieren.
 - **Einmalig statt dauerhaft.** Gespeichert bleiben nur `AutoAdminLogon=1` und
   `AutoLogonCount=1`; das Kennwort liegt hoechstens bis zum naechsten Start als
   `DefaultPassword` in der Registry. Windows zaehlt den Count herunter, danach
@@ -77,13 +86,13 @@ Sperrbildschirm nach dem Wecken bewusst weg. Deshalb gilt:
   `admin` (`WriteAuth`) und CSRF `X-PC-Steuerung: 1` und startet
   `pc-agent.exe --setup-autologon "<Datenordner>"` erhoeht ueber
   `ShellExecuteExW` (`runas`). Der Nutzer bestaetigt den UAC-Dialog bewusst;
-  bricht er ab, wird nichts angelegt. Im Simulationsmodus wird kein UAC-Dialog
-  geoeffnet. Der Endpunkt fragt kein Kennwort ab und aendert nichts an der
-  Klartext-Uebertragung von `POST /auto-logon` im LAN.
+  bricht er ab, wird nichts angelegt. Der Endpunkt fragt kein Kennwort ab und
+  ist wie `POST /auto-logon` nur über Loopback erreichbar.
 - **Rollen und CSRF.** Vormerken/Aufheben nur `admin` (`WriteAuth`) **und** nur
   mit der Kopfzeile `X-Allow-Insecure-Autologon: 1`; `viewer` und fremde
-  Webseiten bleiben aussen vor. `GET /auto-logon` gibt das Kennwort nie zurueck,
-  das Journal speichert nur Benutzer und Ergebnis.
+  Webseiten bleiben aussen vor. `GET /auto-logon` bleibt wie bisher auch aus dem
+  LAN erreichbar (dort Auth), gibt das Kennwort nie zurueck und das Journal
+  speichert nur Benutzer und Ergebnis.
 
 ## Melden von Sicherheitsproblemen
 
@@ -103,7 +112,7 @@ Da es sich um ein privates Entwicklungsprojekt handelt, bitte **keine
   bewusst im LAN; `GET /mini/ping` ist dann ohne Login lesbar (nur Version,
   `main_running`, Port und Alter/Quelle des letzten Stopps). Der HKCU-Run-Eintrag
   `PCMiniAgent` (Standard an) startet den Mini-Agenten; bei `ServiceAutoStart`
-  startet er einmalig `pc-agent.exe` im Echtbetrieb (`PC_AGENT_SIMULATE=0`).
+  startet er einmalig `pc-agent.exe` im Echtbetrieb.
   Die Android-App spricht den Mini-Agenten nur im Vordergrund an
   (`STARTED`) – es gibt keine Hintergrundverbindung.
 - **Web-UI-Zustand:** liegt in `<Datenordner>\webui.json`; nur
@@ -111,10 +120,14 @@ Da es sich um ein privates Entwicklungsprojekt handelt, bitte **keine
   schaltet die Web-UI nicht um.
 - Nur für das **eigene Heimnetz** gedacht
 - **Kein** Internet-Zugriff, kein VPN, kein Port-Forwarding
-- Simulationsmodus schützt vor versehentlichen PC-Aktionen, ist aber kein
-  Ersatz für Authentifizierung oder Netzwerkbegrenzung.
-- **Wake & Login** (ADR-002) ist für Version 1.0 noch zu entscheiden: über HTTP
-  geht das Windows-Kennwort im Klartext über das LAN. Bis TLS vorhanden ist,
-  nicht per LAN verwenden.
+- Ein Simulationsmodus existiert nicht mehr; jede Aktion wirkt echt. Vorsicht
+  bei destruktiven Systemaktionen (Herunterfahren, Ruhezustand, Registry, WoL,
+  Auto-Login). Authentifizierung, CSRF und Netzwerkbegrenzung bleiben Pflicht.
+- **Wake & Login** (ADR-002): `POST /auto-logon` und die Task-Einrichtung
+  (`POST /auto-logon/setup-task`) sind nur von localhost erlaubt, Aufrufe aus
+  dem LAN bekommen 403. Das Windows-Kennwort geht unverschlüsselt per HTTP
+  (kein TLS) lokal an den Agenten auf demselben PC; `GET /auto-logon` liefert es
+  nie. Den Task `\PC Agent WoL` richtet man einmalig am PC per UAC in der
+  Web-UI ein. Für Version 1.0 separat prüfen oder deaktivieren.
 - Der Pre-Push-Hook und die GitHub Action blockieren Zugangsdaten, Secrets
   und Build-Artefakte

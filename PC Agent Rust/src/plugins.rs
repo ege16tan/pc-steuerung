@@ -207,14 +207,12 @@ pub fn describe(app: &Arc<App>) -> Vec<Value> {
     out
 }
 
-/// Startet ein Plugin. `simulate` wird durchgereicht: im Simulationsmodus
-/// fuehrt das Plugin nichts aus, sondern protokolliert nur.
+/// Startet ein EXE-Plugin.
 pub fn start(
     app: &Arc<App>,
     id: &str,
     game: Option<String>,
     auto: bool,
-    simulate: bool,
 ) -> Result<Value, String> {
     let manifest = manifests(app)
         .into_iter()
@@ -250,9 +248,6 @@ pub fn start(
     }
     if auto {
         command.arg("--auto");
-    }
-    if simulate {
-        command.arg("--simulate");
     }
     command
         .stdin(Stdio::piped())
@@ -307,7 +302,6 @@ pub fn start(
         "pid": pid,
         "game": game,
         "auto": auto,
-        "simulate": simulate,
     }))
 }
 
@@ -397,7 +391,7 @@ mod tests {
     fn test_app(name: &str) -> (Arc<App>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("pcagent-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let app: Arc<App> = Arc::new(App::new(String::new(), true, &dir, 8000));
+        let app: Arc<App> = Arc::new(App::new(String::new(), &dir, 8000));
         (app, dir)
     }
 
@@ -430,7 +424,7 @@ mod tests {
     #[test]
     fn start_meldet_unbekanntes_plugin() {
         let (app, dir) = test_app("plugins-unknown");
-        let error = start(&app, "gibt-es-nicht", None, false, true).unwrap_err();
+        let error = start(&app, "gibt-es-nicht", None, false).unwrap_err();
         assert!(error.contains("unbekannt"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -445,9 +439,8 @@ mod tests {
             r#"{"id":"demo","name":"Demo","bin":"gibtsnicht.exe"}"#,
         )
         .unwrap();
-        let error = start(&app, "demo", None, false, true).unwrap_err();
+        let error = start(&app, "demo", None, false).unwrap_err();
         assert!(error.contains("nicht gefunden"), "unerwartet: {error}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-

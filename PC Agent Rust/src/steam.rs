@@ -131,17 +131,13 @@ pub fn steam_path() -> Option<PathBuf> {
 
 /// `reg query "HKCU\Software\Valve\Steam" /v SteamPath` (nur Lesen, immer echt).
 fn registry_steam_path() -> Option<PathBuf> {
-    let (code, out) = run(
-        &[
+    let (code, out) = run(&[
             "reg",
             "query",
             r"HKCU\Software\Valve\Steam",
             "/v",
             "SteamPath",
-        ],
-        false,
-        true,
-    );
+        ]);
     if code != 0 {
         return None;
     }
@@ -425,7 +421,7 @@ pub fn steam_set_bandwidth_limit(_app: &App, limit_kbps: u32) -> Result<Value, S
         return Err("steam.exe nicht gefunden".to_string());
     }
     let limit = if limit_kbps == 0 { "unlimited".to_string() } else { format!("{}K", limit_kbps) };
-    let (code, out) = run(&[steam_exe.to_str().unwrap(), "-no-browser", "-silent", "+download_throttle", &limit], false, true);
+    let (code, out) = run(&[steam_exe.to_str().unwrap(), "-no-browser", "-silent", "+download_throttle", &limit]);
     if code != 0 {
         return Err(format!("Bandbreitenlimit setzen fehlgeschlagen: {out}"));
     }
@@ -515,7 +511,7 @@ fn steam_download_control(app_id: &str, action: &str) -> Result<Value, String> {
         return Err("steam.exe nicht gefunden".to_string());
     }
     // steam.exe -no-browser -silent +download_pause <app_id>
-    let (code, out) = run(&[steam_exe.to_str().unwrap(), "-no-browser", "-silent", &format!("+download_{}", action), app_id], false, true);
+    let (code, out) = run(&[steam_exe.to_str().unwrap(), "-no-browser", "-silent", &format!("+download_{}", action), app_id]);
     if code != 0 {
         return Err(format!("{} fehlgeschlagen: {}", action, out));
     }

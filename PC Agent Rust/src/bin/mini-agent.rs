@@ -610,10 +610,8 @@ fn start_main(bind: Option<&str>, webui: Option<bool>) -> Result<bool, StartErro
         ));
     };
 
-    let mut overrides: Vec<(String, String)> = vec![
-        ("PC_AGENT_PORT".to_string(), MAIN_PORT.to_string()),
-        ("PC_AGENT_SIMULATE".to_string(), "0".to_string()),
-    ];
+    let mut overrides: Vec<(String, String)> =
+        vec![("PC_AGENT_PORT".to_string(), MAIN_PORT.to_string())];
     // Bind-Adresse: Parameter hat Vorrang, sonst die Einstellung der
     // Desktop-App, sonst der Agent-Default (0.0.0.0).
     let bind_setting = bind

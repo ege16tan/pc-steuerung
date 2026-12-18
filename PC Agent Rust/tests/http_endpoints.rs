@@ -1,10 +1,11 @@
 //! Integrationstests fuer die HTTP-Endpunkte des Agenten.
 //!
 //! Getestet wird die **gebaute** EXE als echter Kindprozess - ohne Mock und ohne
-//! zusaetzliche Crate. Der Agent laeuft mit `PC_AGENT_SIMULATE=1`, einem eigenen
+//! zusaetzliche Crate. Der Agent laeuft im Echtbetrieb mit einem eigenen
 //! Datenordner unter `std::env::temp_dir()` und einem freien Port aus
-//! 18300-18400. Echte Aktionen (Herunterfahren, Ruhezustand, Energieplan)
-//! werden nie ausgefuehrt, weil die Simulation alles nur protokolliert.
+//! 18300-18400. Die Tests rufen deshalb nur lesende Endpunkte oder
+//! Validierungs-/Auth-Fehler auf; echte Aktionen (Herunterfahren, Ruhezustand,
+//! Energieplan, Auto-Login, Speicherbereinigung) werden nie ausgeloest.
 //!
 //! Voraussetzung: `cargo build` (oder `cargo build --release`) in
 //! `PC Agent Rust`. Fehlt die EXE, werden die Tests mit einer klaren Meldung
@@ -20,7 +21,7 @@
 //! voneinander und es bleibt kein Prozess zurueck.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -200,12 +201,11 @@ fn unique_data_dir() -> PathBuf {
     std::env::temp_dir().join(format!("pc-agent-http-{}-{}", std::process::id(), nanos))
 }
 
-/// Startet den Agenten ohne Konsolenfenster; die Simulation ist fest an.
+/// Startet den Agenten ohne Konsolenfenster und mit isoliertem Datenordner.
 fn spawn_agent(exe: &Path, port: u16, data_dir: &Path) -> std::io::Result<Child> {
     Command::new(exe)
         .env("PC_AGENT_DATA", data_dir)
         .env("PC_AGENT_PORT", port.to_string())
-        .env("PC_AGENT_SIMULATE", "1")
         // Nichts aus der Umgebung des Testlaufs uebernehmen.
         .env_remove("PC_AGENT_TOKEN")
         .env_remove("PC_AGENT_CORS")
@@ -316,6 +316,19 @@ fn request(
     let address: SocketAddr = format!("127.0.0.1:{port}")
         .parse()
         .map_err(|error| format!("Adresse ungueltig: {error}"))?;
+    request_to(address, method, path, headers, body, timeout)
+}
+
+/// Wie `request`, aber an eine explizite Zieladresse (z. B. die LAN-IP des
+/// eigenen Rechners, damit der Agent die Anfrage als nicht-lokal einordnet).
+fn request_to(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<&str>,
+    timeout: Duration,
+) -> Result<HttpResponse, String> {
     let mut stream = TcpStream::connect_timeout(&address, timeout)
         .map_err(|error| format!("Verbindung zu {address} fehlgeschlagen: {error}"))?;
     stream
@@ -342,6 +355,19 @@ fn request(
         .map_err(|error| format!("Anfrage nicht sendbar: {error}"))?;
     let raw = read_response(&mut stream)?;
     parse_response(&raw)
+}
+
+/// Lokale, nicht-loopback IPv4-Adresse fuer einen echten LAN-Aufruf an den
+/// eigenen Agenten. UDP-connect sendet keine Pakete, waehlt nur die Route.
+fn lan_ipv4() -> Option<Ipv4Addr> {
+    ["192.0.2.1:80", "8.8.8.8:53"].iter().find_map(|target| {
+        let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect(target).ok()?;
+        match socket.local_addr().ok()?.ip() {
+            IpAddr::V4(ip) if !ip.is_loopback() => Some(ip),
+            _ => None,
+        }
+    })
 }
 
 /// Liest bis zum Verbindungsende oder bis die Antwort laut `Content-Length`
@@ -435,9 +461,9 @@ fn expect_status(response: &HttpResponse, expected: u16, what: &str) {
 
 // ---------------- Faelle ----------------
 
-/// 1) GET /status: online, Simulationsmodus, Energieplan.
+/// 1) GET /status: online, Energieplan, kein Simulationsfeld mehr.
 #[test]
-fn status_zeigt_simulation_und_energieplan() {
+fn status_zeigt_echtbetrieb_ohne_simulationsfeld() {
     // `None` = EXE fehlt, Meldung kam bereits aus `Agent::start`.
     let Some(agent) = Agent::start() else { return };
 
@@ -458,10 +484,9 @@ fn status_zeigt_simulation_und_energieplan() {
         json!(true),
         "online fehlt oder ist falsch: {body}"
     );
-    assert_eq!(
-        body["simulate"],
-        json!(true),
-        "PC_AGENT_SIMULATE=1 muss im Status stehen: {body}"
+    assert!(
+        body.get("simulate").is_none(),
+        "der Status darf kein simulate-Feld mehr liefern: {body}"
     );
     assert!(
         body["power_plan"].is_string(),
@@ -605,30 +630,24 @@ fn warnings_schreiben_braucht_csrf_kopfzeile() {
     expect_status(&restored, 200, "POST /warnings (zuruecksetzen)");
 }
 
-/// 6) POST /shutdown + /abort: `pending_shutdown` folgt der Simulation.
+/// 6) Abgeschalteter Simulations-Endpunkt und ungueltige Shutdown-Parameter
+///    werden abgewiesen, ohne eine echte Aktion auszuloesen.
 #[test]
-fn shutdown_und_abort_setzen_pending() {
+fn modus_endpunkt_entfernt_und_shutdown_validiert() {
     let Some(agent) = Agent::start() else { return };
 
-    let started = agent.post("/shutdown?delay=60", None);
-    expect_status(&started, 200, "POST /shutdown?delay=60");
+    let mode = agent.post("/mode?simulate=true", None);
+    expect_status(&mode, 404, "POST /mode (Endpunkt entfernt)");
+
+    let invalid = agent.post("/shutdown?delay=keine-zahl", None);
+    expect_status(&invalid, 422, "POST /shutdown mit ungueltigem delay");
+
+    let too_long = agent.post("/shutdown?delay=86401", None);
+    expect_status(&too_long, 422, "POST /shutdown mit zu grossem delay");
 
     let status = agent.get("/status").json();
     let pending = status["pending_shutdown"].as_f64().unwrap_or(-1.0);
-    assert!(
-        pending > 0.0,
-        "pending_shutdown muss nach /shutdown groesser als 0 sein: {status}"
-    );
-
-    let aborted = agent.post("/abort", None);
-    expect_status(&aborted, 200, "POST /abort");
-
-    let status = agent.get("/status").json();
-    let pending = status["pending_shutdown"].as_f64().unwrap_or(-1.0);
-    assert_eq!(
-        pending, 0.0,
-        "pending_shutdown muss nach /abort 0 sein: {status}"
-    );
+    assert_eq!(pending, 0.0, "ungueltige Anfragen duerfen nichts planen: {status}");
 }
 
 /// 7) GET /games: `scanned_at` und eine Liste (darf leer sein).
@@ -706,19 +725,43 @@ fn auto_logon_get_liefert_status() {
     );
 }
 
+/// GET /auto-logon bleibt von LAN erreichbar: dort greift wie bisher die
+/// Auth (401 ohne Login), nicht der Loopback-Guard des POST-Zweigs.
+#[test]
+fn auto_logon_get_von_lan_bleibt_lesbar() {
+    let Some(agent) = Agent::start() else { return };
+    let Some(lan) = lan_ipv4() else {
+        eprintln!("UEBERSPRUNGEN: keine nicht-loopback IPv4-Adresse gefunden.");
+        return;
+    };
+    let address = SocketAddr::from((lan, agent.port));
+
+    let response = request_to(address, "GET", "/auto-logon", &[], None, IO_TIMEOUT)
+        .unwrap_or_else(|error| panic!("GET /auto-logon via {address} fehlgeschlagen: {error}"));
+    expect_status(&response, 401, "GET /auto-logon von LAN ohne Login");
+    assert!(
+        response.header("www-authenticate").is_some(),
+        "GET /auto-logon darf nicht am Loopback-Guard haengen: {}",
+        response.preview()
+    );
+}
+
 /// 10) POST /auto-logon ohne `X-Allow-Insecure-Autologon` -> 403.
-/// Die Bestaetigung ist nicht nur UX-Vorgabe, sondern erzwungen.
+///     Die Bestaetigung ist nicht nur UX-Vorgabe, sondern erzwungen. CSRF ist
+///     gesetzt, damit der Request wirklich bis zur Kopfzeilen-Pruefung kommt;
+///     der leere Benutzer verhindert selbst bei einem Regressionsfehler jeden
+///     Schreibzugriff.
 #[test]
 fn auto_logon_post_braucht_bestaetigungs_kopfzeile() {
     let Some(agent) = Agent::start() else { return };
 
     let body = json!({
         "enabled": true,
-        "user": "test",
-        "password": "secret1234"
+        "user": "",
+        "password": ""
     })
     .to_string();
-    let headers: Vec<(&str, &str)> = vec![("Content-Type", "application/json")];
+    let headers: Vec<(&str, &str)> = vec![CSRF_HEADER, ("Content-Type", "application/json")];
     // bewusst ohne X-Allow-Insecure-Autologon
     let response = request(
         agent.port,
@@ -736,46 +779,103 @@ fn auto_logon_post_braucht_bestaetigungs_kopfzeile() {
         response.status,
         response.preview()
     );
+    let payload = response.json();
+    let detail = payload["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("Bestaetigung") && detail.contains("x-allow-insecure-autologon"),
+        "403 muss von der Bestaetigungs-Kopfzeile stammen, nicht von CSRF: {payload}"
+    );
+    let reg = agent.data_dir.join("settings").join("auto-logon.reg");
+    assert!(
+        !reg.exists(),
+        "abgelehnter POST darf keine .reg schreiben: {}",
+        reg.display()
+    );
 }
 
-/// 11) POST /auto-logon im Simulationsmodus -> 200, "simulated":true,
-/// **kein** Schreiben einer `.reg`-Datei und kein reales Registry-Effekt.
-/// Verifiziert, dass Tests die echte Registry nicht beruehren.
+/// POST /auto-logon von LAN -> 403 mit ok:false, bevor der Body gelesen
+/// oder eine Datei geschrieben wird. Absichtlich kaputtes JSON: ohne Guard
+/// wuerde schon der Json-Extractor ablehnen, der Handler liefe nie.
 #[test]
-fn auto_logon_post_simulate_modus_schreibt_nichts() {
+fn auto_logon_post_von_lan_ist_gesperrt() {
     let Some(agent) = Agent::start() else { return };
-
-    let body = json!({
-        "enabled": true,
-        "user": "test",
-        "password": "secret1234"
-    })
-    .to_string();
-    let headers: Vec<(&str, &str)> = vec![
-        ("Content-Type", "application/json"),
+    let Some(lan) = lan_ipv4() else {
+        eprintln!("UEBERSPRUNGEN: keine nicht-loopback IPv4-Adresse gefunden.");
+        return;
+    };
+    let address = SocketAddr::from((lan, agent.port));
+    let headers = [
         CSRF_HEADER,
         ("X-Allow-Insecure-Autologon", "1"),
+        ("Content-Type", "application/json"),
     ];
+
+    let response = request_to(
+        address,
+        "POST",
+        "/auto-logon",
+        &headers,
+        Some("{ungueltig"),
+        IO_TIMEOUT,
+    )
+    .unwrap_or_else(|error| panic!("POST /auto-logon via {address} fehlgeschlagen: {error}"));
+    expect_status(&response, 403, "POST /auto-logon von LAN");
+    assert!(
+        response
+            .header("content-type")
+            .unwrap_or_default()
+            .contains("application/json"),
+        "LAN-403 muss JSON sein: {}",
+        response.preview()
+    );
+    let body = response.json();
+    assert_eq!(body["ok"], json!(false), "LAN-403 ohne ok:false: {body}");
+    let detail = body["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("nur lokal") && detail.contains("localhost"),
+        "LAN-403 ohne klaren Hinweis auf localhost: {body}"
+    );
+    let reg = agent.data_dir.join("settings").join("auto-logon.reg");
+    assert!(
+        !reg.exists(),
+        "LAN-Aufruf darf keine .reg schreiben: {}",
+        reg.display()
+    );
+}
+
+/// POST /auto-logon von 127.0.0.1 kommt weiter bis zum
+/// Extractor (400 wegen kaputtem JSON, kein Loopback-403).
+#[test]
+fn auto_logon_post_von_loopback_bleibt_erlaubt() {
+    let Some(agent) = Agent::start() else { return };
+    let headers = [
+        CSRF_HEADER,
+        ("X-Allow-Insecure-Autologon", "1"),
+        ("Content-Type", "application/json"),
+    ];
+
     let response = request(
         agent.port,
         "POST",
         "/auto-logon",
         &headers,
-        Some(&body),
+        Some("{ungueltig"),
         IO_TIMEOUT,
     )
-    .expect("POST /auto-logon mit Bestaetigung");
-    expect_status(&response, 200, "POST /auto-logon (Bestaetigung)");
-    let body = response.json();
-    assert_eq!(body["ok"], json!(true), "Antwort ohne ok: {body}");
-
-    // Im Simulationsmodus darf die temporaere `.reg`-Datei nicht entstanden sein.
-    let reg_path = agent.data_dir.join("settings").join("auto-logon.reg");
-    assert!(
-        !reg_path.exists(),
-        "Simulationsmodus darf keine .reg-Datei schreiben, gefunden: {}",
-        reg_path.display()
+    .expect("POST /auto-logon von loopback");
+    assert_eq!(
+        response.status,
+        400,
+        "Loopback-POST muss den Guard passieren und am Json-Extractor scheitern: {}",
+        response.preview()
     );
+    assert!(
+        !response.body.contains("nur lokal"),
+        "Loopback-POST darf nicht vom Loopback-Guard abgelehnt werden: {}",
+        response.preview()
+    );
+    let reg = agent.data_dir.join("settings").join("auto-logon.reg");
+    assert!(!reg.exists(), "ungueltiger Body darf keine .reg schreiben");
 }
 
 /// 12) POST /auto-logon/setup-task ohne CSRF-Kopfzeile -> 403.
@@ -785,44 +885,4 @@ fn auto_logon_setup_task_braucht_csrf_kopfzeile() {
 
     let denied = agent.post_without_csrf("/auto-logon/setup-task", None);
     expect_status(&denied, 403, "POST /auto-logon/setup-task ohne X-PC-Steuerung");
-}
-
-/// 13) POST /auto-logon/setup-task im Simulationsmodus: kein UAC-Dialog,
-/// nichts anlegen, JSON-Vertrag {ok, task_ready, detail} mit Hinweis.
-#[test]
-fn auto_logon_setup_task_simulation_oeffnet_kein_uac() {
-    let Some(agent) = Agent::start() else { return };
-
-    let before = agent.get("/auto-logon").json();
-    let ready_before = before["task_ready"].as_bool();
-    assert!(ready_before.is_some(), "task_ready fehlt: {before}");
-
-    let response = agent.post("/auto-logon/setup-task", None);
-    expect_status(&response, 200, "POST /auto-logon/setup-task (Simulation)");
-    let body = response.json();
-    assert_eq!(body["ok"], json!(false), "Simulation darf kein ok:true liefern: {body}");
-    assert_eq!(
-        body["task_ready"].as_bool(),
-        ready_before,
-        "Simulation darf task_ready nicht veraendern: {body}"
-    );
-    let detail = body["detail"].as_str().unwrap_or_default();
-    assert!(
-        detail.contains("Simulation"),
-        "detail muss auf die Simulation hinweisen: {body}"
-    );
-
-    // Weiterhin kein Task angelegt und keine .reg-Datei geschrieben.
-    let after = agent.get("/auto-logon").json();
-    assert_eq!(
-        after["task_ready"].as_bool(),
-        ready_before,
-        "task_ready hat sich durch die Simulation geaendert: {after}"
-    );
-    let reg_path = agent.data_dir.join("settings").join("auto-logon.reg");
-    assert!(
-        !reg_path.exists(),
-        "Simulationsmodus darf keine .reg-Datei schreiben, gefunden: {}",
-        reg_path.display()
-    );
 }

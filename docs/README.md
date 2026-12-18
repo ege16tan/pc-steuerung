@@ -36,6 +36,6 @@ Dieser Ordner enthält die technische Dokumentation des Projekts. Für den schne
 
 Außerhalb dieses Ordners:
 
-- [`../PC Agent Rust/README.md`](../PC%20Agent%20Rust/README.md) – Agent, API, Start, Build und Simulation.
+- [`../PC Agent Rust/README.md`](../PC%20Agent%20Rust/README.md) – Agent, API, Start und Build.
 - [`../plugin-catalog/README.md`](../plugin-catalog/README.md) – Plugin-Pakete und Katalog.
 - [`../CREDITS.md`](../CREDITS.md) – verwendete Projekte und Bibliotheken.

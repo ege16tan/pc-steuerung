@@ -216,8 +216,9 @@ ein eigener Bestätigungsdialog (letzter offener Punkt aus dem Phase-3-Konzept).
 - **Verpasste Zeiten werden nicht nachgeholt** (kein Überraschungs-Shutdown
   nach dem Aufwachen).
 - **Rechte:** `admin` verwaltet/startet, `viewer` liest nur.
-- **Simulation:** Routinen nutzen dieselbe Aktionsschicht (`src/actions.rs`),
-  im Simulationsmodus wird nur geloggt.
+- **Aktionsschicht:** Routinen nutzen dieselbe Aktionsschicht (`src/actions.rs`)
+  wie HTTP-Aufrufe; Aktionen sind echt. Der frühere Simulationsmodus wurde
+  vollständig entfernt.
 
 **Technik:**
 

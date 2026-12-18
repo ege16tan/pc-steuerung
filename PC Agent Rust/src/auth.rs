@@ -489,7 +489,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Arc::new(App::new(String::new(), true, &dir, 8000))
+        Arc::new(App::new(String::new(), &dir, 8000))
     }
 
     fn parts_from(ip: std::net::IpAddr) -> Parts {

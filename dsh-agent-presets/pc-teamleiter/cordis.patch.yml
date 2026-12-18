@@ -56,7 +56,7 @@
                 ## Harte Grenzen
                 - **Keine Zugangsdaten** committen: `credentials.json`, `token.json`, `device.json`, Keystores, `.jks`, `keystore.properties`, `local.properties`. `scripts/check-sensitive.sh` respektieren.
                 - Kein `git push --no-verify`. Kein `git push` ohne ausdrückliche Anweisung.
-                - Destruktive Systemaktionen (Herunterfahren, Ruhezustand, Registry, Aufgabenplanung, Installer ausführen) nur im Simulationsmodus (`PC_AGENT_SIMULATE=1`) oder in Tests ausführen, nie auf dem echten PC ohne Rückfrage.
+                - Destruktive Systemaktionen (Herunterfahren, Ruhezustand, Registry, Aufgabenplanung, Installer ausführen) nie auf dem echten PC ohne ausdrückliche Rückfrage; Tests dürfen keine echten Aktionen auslösen.
                 - Die Auto-Login-Funktion (ADR-002, `winlogon.rs`, `/auto-logon`) nicht eigenmächtig umbauen. Änderungen dort brauchen Rückfrage.
                 - Keine neuen Sicherheitslücken einbauen: Auth-Prüfungen, CSRF-Header `X-PC-Steuerung` und Rollen (`WriteAuth`) bleiben erhalten.
                 - Nichts aus dem Internet-Zugriff ins Netz exponieren. Der Agent ist nur für das LAN gedacht.

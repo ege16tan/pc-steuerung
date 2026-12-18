@@ -6,8 +6,6 @@
 //!            beim ersten Start einrichten (nur am PC moeglich).
 //!          - Lokale Zugriffe (PC selbst) brauchen keinen Login.
 //!          - PC_AGENT_TOKEN  (Fallback-Schutz, bleibt kompatibel)
-//!          - PC_AGENT_SIMULATE=1 (Standard) -> es wird nichts ausgefuehrt,
-//!            sondern nur gelogt; /mode?simulate=true|false schaltet um.
 //!          - PC_WOL_Broadcast: Umgebungsvariable PC_WOL_BROADCAST fuer /wake.
 //!          - PC_AGENT_PORT (optional, Standard 8000) fuer Tests/Parallellauf.
 //!          - PC_AGENT_BIND (optional, Standard 0.0.0.0) fuer die Bind-Adresse:
@@ -52,8 +50,7 @@ fn main() {
     // Einmaliger Admin-Helfer (ADR-002): `pc-agent.exe --setup-autologon [Datenordner]`.
     // Legt nur den Task `\PC Agent WoL` an (erhoeht ueber UAC), startet keinen
     // HTTP-Server und initialisiert keine Plugins/Routinen. Der Schreibpfad
-    // laeuft bewusst mit simulate=false, damit der Helfer auch bei
-    // PC_AGENT_SIMULATE=1 wirklich schreibt.
+    // Der Helfer schreibt unabhaengig vom laufenden Agenten direkt.
     let mut helper_args = std::env::args().skip(1);
     while let Some(arg) = helper_args.next() {
         if arg == winlogon::SETUP_ARG {
@@ -63,12 +60,6 @@ fn main() {
     }
 
     let token = std::env::var("PC_AGENT_TOKEN").unwrap_or_default();
-    // Binary-Default ist Simulation = true (nur Loggen, keine echte Aktion).
-    // Der Desktop-Manager startet den Agenten bewusst mit PC_AGENT_SIMULATE=0
-    // und überschreibt diesen Default -> echter Betrieb.
-    let simulate = std::env::var("PC_AGENT_SIMULATE")
-        .map(|value| value != "0")
-        .unwrap_or(true);
     // Optionaler Port (Standard 8000). Praktisch fuer Tests auf einem
     // anderen Port oder wenn Port 8000 belegt ist.
     let port = std::env::var("PC_AGENT_PORT")
@@ -88,8 +79,7 @@ fn main() {
         eprintln!("Warnung: Datenordner konnte nicht erstellt werden: {error}");
     }
     migrate_legacy_data(&exe_dir, &data_dir);
-    let shared: SharedApp =
-        std::sync::Arc::new(app::App::new(token.clone(), simulate, &data_dir, port));
+    let shared: SharedApp = std::sync::Arc::new(app::App::new(token.clone(), &data_dir, port));
     // Spiel-Optimierung: Standardprofil einmal anlegen, damit Plugin und
     // Web-Oberflaeche dieselbe Kill-Liste sehen.
     games::ensure_config(shared.as_ref());
@@ -110,8 +100,7 @@ fn main() {
     }
 
     // Wake & Auto-Login (ADR-002): den elevated Import-Task einmalig
-    // registrieren. Im Simulationsmodus uebersprungen, damit Tests die
-    // echte Aufgabenplanung nicht beruehren.
+    // registrieren, falls er noch fehlt.
     if let Err(error) = winlogon::prepare_elevated_import(shared.as_ref()) {
         eprintln!("Hinweis: elevated Task fuer AutoLogon-Import: {error}");
     }
@@ -120,7 +109,7 @@ fn main() {
         .enable_all()
         .build()
         .expect("Tokio-Laufzeitumgebung");
-    runtime.block_on(run_server(shared, simulate, port));
+    runtime.block_on(run_server(shared, port));
 }
 
 /// Helfer-Modus `--setup-autologon`: Datenordner bestimmen, Task idempotent
@@ -140,8 +129,7 @@ fn run_autologon_setup_helper(data_dir_override: Option<PathBuf>) -> i32 {
         );
         return 1;
     }
-    // simulate=false: der Helfer schreibt unabhaengig von PC_AGENT_SIMULATE.
-    let app = app::App::new(String::new(), false, &data_dir, 0);
+    let app = app::App::new(String::new(), &data_dir, 0);
     match winlogon::prepare_elevated_import(&app) {
         Ok(()) => {
             println!(
@@ -216,7 +204,7 @@ fn migrate_legacy_data(exe_dir: &Path, data_dir: &Path) {
     }
 }
 
-async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
+async fn run_server(shared: SharedApp, port: u16) {
     // Zweite Referenz fuer den Live-Rundruf und die CORS-Schicht.
     let app = shared.clone();
     // Bind-Adresse vor dem Move in den Routinen-Loop sichern.
@@ -237,7 +225,6 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
             axum::routing::post(routes::pairing_login_qr),
         )
         .route("/setup", axum::routing::post(routes::setup))
-        .route("/mode", axum::routing::post(routes::set_mode))
         .route("/webui", axum::routing::post(routes::webui_set))
         .route("/status", axum::routing::get(routes::status_ep))
         .route("/metrics", axum::routing::get(routes::metrics_ep))
@@ -253,10 +240,14 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
         .route("/power-plan", axum::routing::post(routes::power_plan_ep))
         .route("/wake", axum::routing::post(routes::wake_ep))
         // Wake & Auto-Login (ADR-002): Status lesen, ARM/DISARM setzen.
-        // Schreibender Zugriff verlangt `X-Allow-Insecure-Autologon: 1`.
+        // Schreibender Zugriff nur von Loopback (sonst 403) und nur mit
+        // `X-Allow-Insecure-Autologon: 1`; Lesen bleibt fuer LAN offen.
         .route(
             "/auto-logon",
-            axum::routing::get(routes::auto_logon_ep).post(routes::auto_logon_set),
+            axum::routing::get(routes::auto_logon_ep).merge(
+                axum::routing::post(routes::auto_logon_set)
+                    .route_layer(axum::middleware::from_fn(routes::loopback_guard)),
+            ),
         )
         // Einmalige Einrichtung des elevated Tasks per UAC: nur Loopback,
         // zusaetzlich WriteAuth (admin) und CSRF (csrf_guard).
@@ -349,10 +340,7 @@ async fn run_server(shared: SharedApp, simulate: bool, port: u16) {
     let listener = tokio::net::TcpListener::bind((bind_host.as_str(), port))
         .await
         .expect("Port binden");
-    println!(
-        "PC-Agent laeuft auf http://{bind_host}:{port} (SIMULATION={})",
-        simulate
-    );
+    println!("PC-Agent laeuft auf http://{bind_host}:{port}");
     axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),

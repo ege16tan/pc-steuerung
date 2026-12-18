@@ -27,7 +27,7 @@ pub const PLAN_SAVER: &str = "a1841308-3541-4fab-bc81-f71556f20b4a";
 /// Fuehrt einen Befehl aus (delegiert an `crate::commands::run` mit `real = true`,
 /// damit der Befehl wirklich ausgefuehrt wird).
 pub fn run(cmd: &[&str]) -> (i32, String) {
-    crate::commands::run(cmd, false, true)
+    crate::commands::run(cmd)
 }
 
 /// Aktiver Energieplan als Name (`high`/`balanced`/`saver`/`anderer`).
@@ -414,10 +414,7 @@ pub fn boost_priority(_pid: u32) -> bool {
 /// Liefert zurueck: (trimmed, system_cache_purged, modified_flushed, standby_purged,
 /// standby_prio0_purged, registry_purged, combined, volume_flushed, admin)
 #[cfg(windows)]
-pub fn clean_memory_full(simulate: bool) -> (usize, bool, bool, bool, bool, bool, bool, bool, bool) {
-    if simulate {
-        return (0, false, false, false, false, false, false, false, is_admin());
-    }
+pub fn clean_memory_full() -> (usize, bool, bool, bool, bool, bool, bool, bool, bool) {
     let admin = is_admin();
     let trimmed = trim_all_processes();
     let system_cache = purge_system_file_cache();
@@ -437,7 +434,7 @@ pub fn clean_memory_full(simulate: bool) -> (usize, bool, bool, bool, bool, bool
 }
 
 #[cfg(not(windows))]
-pub fn clean_memory_full(_simulate: bool) -> (usize, bool, bool, bool, bool, bool, bool, bool, bool) {
+pub fn clean_memory_full() -> (usize, bool, bool, bool, bool, bool, bool, bool, bool) {
     (0, false, false, false, false, false, false, false, false)
 }
 

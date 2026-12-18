@@ -53,7 +53,6 @@ fun WakeLoginPage(
     status: AutoLogonStatus?,
     loading: Boolean,
     busy: Boolean,
-    simulate: Boolean?,
     user: String,
     onUserChange: (String) -> Unit,
     password: String,
@@ -183,14 +182,6 @@ fun WakeLoginPage(
                             )
                         }
                     }
-                }
-                if (simulate == true) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.autologon_simulated),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error,
-                    )
                 }
             }
         }

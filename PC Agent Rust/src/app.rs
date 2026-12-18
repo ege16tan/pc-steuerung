@@ -173,9 +173,7 @@ impl LoginLimiter {
 
 /// Veraenderbarer Zustand; alles ueber den Mutex geschuetzt.
 pub struct InnerApp {
-    pub simulate: bool,
     pub webui_enabled: bool,
-    pub sim_plan: Option<String>,
     pub pending_at: Option<f64>,
     pub pending_seconds: i64,
     pub events: VecDeque<Event>,
@@ -231,7 +229,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(token: String, simulate: bool, base_dir: &Path, port: u16) -> App {
+    pub fn new(token: String, base_dir: &Path, port: u16) -> App {
         let creds_file = base_dir.join("credentials.json");
         let log_file = base_dir.join("agent.log");
         let credentials = load_credentials(&creds_file);
@@ -254,9 +252,7 @@ impl App {
         );
         App {
             inner: Mutex::new(InnerApp {
-                simulate,
                 webui_enabled,
-                sim_plan: None,
                 pending_at: None,
                 pending_seconds: 0,
                 events: VecDeque::new(),

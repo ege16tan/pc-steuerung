@@ -48,7 +48,6 @@ data class AgentState(
     val status: PcStatus = PcStatus.UNKNOWN,
     val plan: String = "?",
     val pending: Int = 0,
-    val simulate: Boolean? = null,
     val bindAddress: String? = null,
     // Web-UI-Zustand aus `GET /status` (`webui_enabled`). Getrennt vom Service:
     // Start/Stop des Service aendert diesen Wert nicht.

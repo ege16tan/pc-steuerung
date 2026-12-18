@@ -91,8 +91,6 @@ Status).
   `desktop-settings.json` (`true` -> `0.0.0.0`). Fuer LAN-Zugriff bewusst
   freigeben; schreibende Remote-Aufrufe brauchen dann eine `admin`-Anmeldung
   aus `credentials.json`.
-- `PC_AGENT_SIMULATE` (Default `1` im Agent-Binary, von der Desktop-App auf `0` gesetzt) = Simulation bei `1`, echte Aktionen bei `0`.
-  Simulation nur bewusst einschalten; destruktive Aufrufe (Shutdown) immer mit Countdown testen.
 - `PC_WOL_BROADCAST` (Default `192.168.1.255`) = Broadcast-Ziel für `/wake`.
 - `PC_AGENT_CORS` (Default leer) = Komma-getrennte Origins, die die Geräteliste im
   Browser lesen dürfen (z. B. `http://192.168.x.x:8000`). Leer = kein CORS; `*`
@@ -101,7 +99,7 @@ Status).
   Nur eine Tray-Instanz gleichzeitig (Mutex `Local\PCSteuerungTray`).
 - Push-Schutz: `scripts/check-sensitive.sh` (Pre-Push-Hook in `.githooks/`,
   aktivieren mit `scripts/install-hooks.ps1`); GitHub Actions prüft dasselbe.
-- **Sicherheit:** Das Agent-Binary startet im Simulationsmodus; die Desktop-App startet den Echtbetrieb. Vor Netzwerkbetrieb und Veröffentlichung die Hinweise in `SECURITY.md` beachten.
+- **Sicherheit:** Der Agent läuft immer im Echtbetrieb; einen Simulationsmodus gibt es nicht mehr. Aktionen (Herunterfahren, Ruhezustand, Registry, WoL, Auto-Login) sind echt: destruktive Systemaktionen nie auf dem echten PC ohne ausdrückliche Rückfrage; Tests dürfen keine echten Aktionen auslösen. Vor Netzwerkbetrieb und Veröffentlichung die Hinweise in `SECURITY.md` beachten.
 
 ## Architektur / Wichtige Fakten
 
@@ -113,7 +111,7 @@ Status).
   `GET /routines`, `POST /routines`, `DELETE /routines/{id}`, `POST /routines/{id}/run`,
   `GET /routine-templates`,
   `GET /ping`, `GET /setup-status`, `GET /pairing-info`, `GET /pairing-qr.svg`,
-  `POST /setup`, `POST /mode?simulate=`, `GET /` (Web-UI-Gerüst),
+  `POST /setup`, `GET /` (Web-UI-Gerüst),
   `GET /app.css`, `GET /app.js`, `POST /webui?enabled=`,
   `GET /plugins`, `POST /plugins/{id}/start?game=&auto=`, `POST /plugins/{id}/stop`,
   `GET /plugins/{id}/output?lines=`, `GET /plugins/{id}/bundle`,
@@ -131,8 +129,8 @@ Status).
   Desktop/Android nicht gesendet; vor dem Login HTTP 409 mit `ok:false`),
   `POST /mini/stop-main`, `POST /wake?mac=&port=`.
   Schreibende Aufrufe von localhost brauchen `X-PC-Steuerung: 1`, entfernte eine
-  `admin`-Anmeldung. Der Mini-Agent startet `pc-agent.exe` (`PC_AGENT_SIMULATE=0`)
-  im Dienstmodus in der Benutzersitzung, im Konsolenmodus als Kindprozess, und
+  `admin`-Anmeldung. Der Mini-Agent startet `pc-agent.exe` im Dienstmodus in der
+  Benutzersitzung, im Konsolenmodus als Kindprozess, und
   beendet ihn per `taskkill`. `ServiceAutoStart` in `desktop-settings.json`
   laesst ihn einmalig je Anmeldung starten.
 - **Plugins (neu, 15.11.2026):** `src/jsplugins.rs` betreibt JavaScript-Plugins mit
@@ -216,7 +214,7 @@ Status).
   Knopf „PC herunterfahren (60 s)" / „Herunterfahren abbrechen (noch N s)" folgt
   `pending_shutdown` (auch wenn der Shutdown von Handy/Web-UI/Routine kommt).
   Aktionen per `POST` mit `X-PC-Steuerung: 1`; Agent-Start per `Process.Start` ohne
-  Konsolenfenster (`PC_AGENT_PORT`, `PC_AGENT_SIMULATE=0`). Einzelinstanz über Mutex
+  Konsolenfenster (`PC_AGENT_PORT`). Einzelinstanz über Mutex
   `Local\PCSteuerungDesktop` (zweiter Start holt das Fenster nach vorn), Watchdog-Checkbox
   „Service automatisch starten" (pausiert nach manuellem Stopp, gespeichert in
   `%LOCALAPPDATA%\PC Steuerung\desktop-settings.json`). Icons in `assets\` (eingebettet).
@@ -262,7 +260,7 @@ Status).
   1–3 Aktionen `shutdown`/`hibernate`/`power_plan`). Die Schleife prüft alle 10 s;
   `last_run` wird **vor** dem Ausführen gespeichert, verpasste Zeiten werden nicht
   nachgeholt. `src/actions.rs` bündelt die Aktionsausführung für HTTP und Routinen
-  (gleiche Simulation/Journal/pending-Werte). Web-UI-Kachel „Routinen“ mit
+  (gleiche Journal-/pending-Werte; Aktionen sind echt). Web-UI-Kachel „Routinen“ mit
   An/Aus, „Jetzt“, Löschen und Formular (nur `admin`); eigener
   `<dialog>`-Bestätigungsdialog statt `window.confirm()`.
 - **Routinen (Phase E, 23.11.2026):** Auslöser zusätzlich `event` mit
@@ -322,8 +320,8 @@ Status).
   `shutdown /h`, `powercfg /setactive`).
 - WoL: Die Android-App sendet das Magic Packet direkt per `DatagramSocket`
   (Broadcast-Adresse in den Einstellungen, Default `255.255.255.255`); der Agent
-  bietet zusätzlich `/wake` für Web-UI/Tests (`PC_WOL_BROADCAST`). Im
-  Simulationsmodus loggt der Agent nur.
+  bietet zusätzlich `/wake` für Web-UI/Tests (`PC_WOL_BROADCAST`). Das Magic
+  Packet wird echt gesendet – der PC wacht tatsächlich auf.
 - **Wake & Login / Auto-Login (ADR-002, `GET/POST /auto-logon`):** WoL weckt den
   PC nur bis zum Sperrbildschirm, und der Agent laeuft erst **nach** der
   Windows-Anmeldung. Deshalb wird der Login vorher vorgemerkt: `POST /auto-logon`
@@ -335,20 +333,21 @@ Status).
   setzt `AutoAdminLogon=0` und loescht `AutoLogonCount`/`DefaultPassword`.
   `GET /auto-logon` liefert `{enabled,user,auto_logon_count,task_ready}` und nie
   das Kennwort (`task_ready` = steht der elevated Task bereit?).
+  POST /auto-logon nur von localhost.
   Elevation: Der Agent bleibt unelevated und versucht beim Start einmalig den
   Task `\PC Agent WoL` anzulegen (`ONLOGON`, `HIGHEST`, Aktion
   `cmd /c if exist "<Datenordner>\settings\auto-logon.reg" reg import "<...>" && del /f "<...>"`,
   ohne aeussere Quotes um die if-Kette). Fehlen die Adminrechte, richtet
   `POST /auto-logon/setup-task` (nur Loopback, sonst 403; `admin` + CSRF) den
   Task per UAC-Abfrage ein: die Route startet `pc-agent.exe --setup-autologon
-  "<Datenordner>"` erhoeht (`ShellExecuteExW`/`runas`, Helfer schreibt mit
-  `simulate=false`, kein HTTP-Server) und antwortet
+  "<Datenordner>"` erhoeht (`ShellExecuteExW`/`runas`, Helfer schreibt echt in
+  die Registry, kein HTTP-Server) und antwortet
   `{ok,task_ready,detail}`. Die Web-UI zeigt dafuer im Tab „Wake & Login“ bei
   `task_ready=false` den Knopf „Einmalig als Administrator einrichten“.
   `POST /auto-logon` schreibt die `.reg` (UTF-16 LE mit BOM) und loest on-demand
   `schtasks /run` aus. Die Datei verschwindet nach dem Import bzw. bei Fehlern
-  durch den Agenten; der `ONLOGON`-Trigger ist ohne Datei ein No-Op. Im
-  Simulationsmodus wird nichts geschrieben. Reihenfolge ist Pflicht: vormerken
+  durch den Agenten; der `ONLOGON`-Trigger ist ohne Datei ein No-Op. Die
+  Registry-Werte und die `.reg` werden echt geschrieben. Reihenfolge ist Pflicht: vormerken
   (PC laeuft) -> herunterfahren -> wecken; nach dem Wecken ist der Agent erst nach
   der Anmeldung erreichbar. Clients: Web-UI-Tab „Wake & Login“, Android-Seite
   „Wake & Login“ (Kennwort nur auf Wunsch, verschluesselt im Keystore, Speicher
@@ -420,12 +419,13 @@ Status).
 ## Testen
 
 - Agent per `curl` testen (`/status`, `/shutdown?delay=60`, `/abort`, `/power-plan`,
-  `/wake?mac=AA:BB:CC:DD:EE:FF&port=9`, `/warnings`, …); Simulationsmodus ist Default.
+  `/wake?mac=AA:BB:CC:DD:EE:FF&port=9`, `/warnings`, …); Aktionen sind echt.
+  Destruktive Systemaktionen nie auf dem echten PC ohne ausdrückliche Rückfrage
+  auslösen; Tests nutzen isolierte Datenordner und nur lesende/Validierungsaufrufe.
 - **Warnungen (Phase C):** `curl http://127.0.0.1:8000/warnings` zeigt Regeln, aktive
   Warnungen und Verlauf. Regeln ersetzen (nur `admin`):
   `curl -X POST -H "X-PC-Steuerung: 1" -H "Content-Type: application/json" -d "{\"rules\":[{\"id\":\"cpu-high\",\"label\":\"CPU-Last\",\"metric\":\"cpu_percent\",\"op\":\">\",\"threshold\":90,\"duration_s\":30,\"enabled\":true}]}" http://127.0.0.1:8000/warnings`.
-  Messwerte werden echt gelesen (auch im Simulationsmodus); `warnings.json` liegt im
-  Datenordner.
+  Messwerte werden echt gelesen; `warnings.json` liegt im Datenordner.
 - **Plugins:** `curl http://127.0.0.1:8000/plugins`,
   `curl -X POST -H "X-PC-Steuerung: 1" http://127.0.0.1:8000/plugins/system-monitor/start`,
   danach `curl "http://127.0.0.1:8000/plugins/system-monitor/output?lines=20"`;
@@ -441,7 +441,8 @@ Status).
 - **Wake & Login (ADR-002):** `curl http://127.0.0.1:8000/auto-logon` zeigt den
   Status (nie das Kennwort). Vormerken nur mit beiden Kopfzeilen:
   `curl -X POST -H "X-PC-Steuerung: 1" -H "Content-Type: application/json" -H "X-Allow-Insecure-Autologon: 1" -d "{\"enabled\":true,\"user\":\"NAME\",\"password\":\"geheim\"}" http://127.0.0.1:8000/auto-logon`;
-  Aufheben mit `{"enabled":false}`. Im Simulationsmodus (Default der EXE)
-  passiert nichts, auch nicht in der Registry. Echt-Modus nur bewusst, danach
+  Aufheben mit `{"enabled":false}`. Achtung: Das Vormerken schreibt echt in die
+  Registry und ist destruktiv – nur bewusst und mit ausdrücklicher Rückfrage;
+  Tests dürfen keine echten Aktionen auslösen. Danach
   `reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"` und
   `schtasks /query /tn "\PC Agent WoL"` pruefen und mit DISARM aufraeumen.

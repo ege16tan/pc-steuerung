@@ -159,7 +159,7 @@ Messwerte: `cpu_percent`, `ram_percent`, `gpu_percent`, `disk_free_percent`
       fertig, PC inaktiv seit X Minuten).
 - [x] **E2** Bedingungen: Wochentag, Plugin aktiv, Energieplan.
 - [x] **E3** Aktionskette mit Verzoegerung zwischen Schritten.
-- [x] **E4** Vorschau „naechster Lauf“, Test-Knopf (Simulation), Verlauf je Routine.
+- [x] **E4** Vorschau „naechster Lauf“, Verlauf je Routine; der frühere Simulations-Testknopf ist entfernt, Aktionen sind echt (mit Bestätigungsdialog).
 - [x] **E5** Vorlagen „Feierabend“ und „Nachts sparen“.
 - [x] **E6** Keine Einschalt-Routinen (der Agent laeuft nur bei eingeschaltetem PC).
 

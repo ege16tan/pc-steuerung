@@ -162,12 +162,8 @@ function Start-Agent {
         Copy-Item -LiteralPath $script:stagedRustExe -Destination $exe -Force
     }
     $oldPort = $env:PC_AGENT_PORT
-    $oldSimulation = $env:PC_AGENT_SIMULATE
     try {
         $env:PC_AGENT_PORT = "$Port"
-        # Echtbetrieb ist Standard: Aktionen werden wirklich ausgefuehrt.
-        # Nur wenn PC_AGENT_SIMULATE=1 ausdruecklich gesetzt ist, wird simuliert.
-        if (-not $env:PC_AGENT_SIMULATE) { $env:PC_AGENT_SIMULATE = '0' }
         if ($ShowConsole) {
             Write-Host "Starte Agent: $exe"
             Write-Host "Datenordner: $stateDir"
@@ -180,8 +176,6 @@ function Start-Agent {
     } finally {
         if ($null -eq $oldPort) { Remove-Item Env:PC_AGENT_PORT -ErrorAction SilentlyContinue }
         else { $env:PC_AGENT_PORT = $oldPort }
-        if ($null -eq $oldSimulation) { Remove-Item Env:PC_AGENT_SIMULATE -ErrorAction SilentlyContinue }
-        else { $env:PC_AGENT_SIMULATE = $oldSimulation }
     }
 
     $deadline = (Get-Date).AddSeconds(15)

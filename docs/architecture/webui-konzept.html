@@ -26,7 +26,6 @@ main{padding:18px;max-width:1200px;width:100%}
 header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 h1{margin:0;font-size:24px}
 .pill{padding:5px 12px;border-radius:99px;font-size:12px;border:1px solid var(--line);background:var(--card);color:var(--mut)}
-.pill.sim{color:var(--amb);border-color:#fbbf2466}
 .grid{display:grid;gap:14px;grid-template-columns:repeat(2,1fr)}
 @media(min-width:700px){.grid{grid-template-columns:repeat(4,1fr)}}
 .tile{background:linear-gradient(180deg,var(--card),#10162a);border:1px solid var(--line);border-radius:22px;padding:16px;animation:in .5s both;position:relative;overflow:hidden;min-height:140px;display:flex;flex-direction:column;gap:6px}
@@ -62,12 +61,12 @@ svg{width:100%;height:64px;display:block;margin-top:auto}
  <div class="user"><span class="av">+</span><span class="mut">Benutzer einladen (bald)</span></div>
 </aside>
 <main>
- <header><h1 id="title"></h1><span class="pill" id="conn"></span><span class="pill sim" id="mode" style="cursor:pointer" title="Klicken zum Umschalten"></span></header>
+ <header><h1 id="title"></h1><span class="pill" id="conn"></span><span class="pill" id="mode" title="Echtbetrieb"></span></header>
  <div class="grid" id="g"></div>
 </main></div>
 <script>
 const D=[{n:'Wohnzimmer-PC',ip:'192.168.x.x',on:true,plan:'balanced',pend:0,cpu:[],ram:42},{n:'Büro-PC',ip:'192.168.x.y',on:false,plan:'saver',pend:0,cpu:[],ram:0}];
-let cur=0,sim=true,log=['18:02  status  ok','18:03  power-plan balanced  ok'];
+let cur=0,log=['18:02  status  ok','18:03  power-plan balanced  ok'];
 const $=id=>document.getElementById(id);
 const PL={high:'Höchstleistung',balanced:'Ausbalanciert',saver:'Spar'};
 const t=()=>new Date().toTimeString().slice(0,5);
@@ -78,7 +77,7 @@ function render(){
  $('devs').innerHTML=D.map((x,i)=>'<button class="dev '+(i==cur?'on':'')+'" onclick="cur='+i+';render()"><span class="dot '+(x.on?'on-dot':'off-dot')+'"></span><span>'+x.n+'<small>'+x.ip+'</small></span></button>').join('')+'<button class="dev soon" onclick="alert(\'Konzept: Weitere Geräte per QR-Code hinzufügen\')"><span>＋</span><span>Gerät hinzufügen</span></button>';
  $('title').textContent=d.n;
  $('conn').innerHTML='<span class="dot '+(d.on?'on-dot':'off-dot')+'" style="display:inline-block;margin-right:6px"></span>'+(d.on?'Online':'Offline');
- $('mode').textContent=sim?'SIMULATION':'ECHT';$('mode').style.color=sim?'':'var(--red)';
+ $('mode').textContent='ECHT';
  const pct=d.pend?Math.min(1,d.pend/(d.total||1)):0, C=2*Math.PI*40;
  let h='';
  h+='<div class="tile w2 h2"><div class="glow" style="background:'+(d.on?'var(--grn)':'var(--red)')+'"></div><div class="lab">Status</div><div class="big">'+(d.on?'Online':'Aus')+'</div><div class="mut">'+(d.on?'Agent läuft · '+PL[d.plan]:'Wake-on-LAN bereit')+'</div>'
@@ -98,7 +97,6 @@ function shut(){const d=D[cur];if(confirm(d.n+' in 60 Sekunden herunterfahren?')
 function timer(s){D[cur].pend=s;D[cur].total=s;act('shutdown in '+s+'s')}
 function abort(){D[cur].pend=0;act('abort')}
 function wake(){act('wake gesendet');setTimeout(()=>{D[cur].on=true;D[cur].ram=38;render()},2500)}
-$('mode').onclick=()=>{sim=!sim;render()};
 setInterval(()=>{D.forEach(d=>{if(d.on){d.cpu.push(Math.round(Math.max(3,Math.min(95,(d.cpu.at(-1)||20)+(Math.random()*20-10)))));if(d.cpu.length>30)d.cpu.shift();d.ram=Math.max(20,Math.min(80,d.ram+Math.round(Math.random()*4-2)))}
  if(d.pend>0){d.pend--;if(!d.pend){d.on=false;d.cpu=[]}}});render()},1000);
 render();

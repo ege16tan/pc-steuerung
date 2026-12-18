@@ -31,7 +31,7 @@ Kurze Uebersicht der Komponenten, die seit 15.12.2026 zusammenspielen.
   angemeldetem Benutzer (`WTSGetActiveConsoleSessionId` + `WTSQueryUserToken`)
   und startet `pc-agent.exe` mit `CreateProcessAsUserW` in `winsta0\default`,
   `CREATE_NO_WINDOW`, Benutzer-Umgebungsblock (korrektes `LOCALAPPDATA`,
-  `USERPROFILE`, HKCU) und `PC_AGENT_PORT=8000`, `PC_AGENT_SIMULATE=0`,
+  `USERPROFILE`, HKCU) und `PC_AGENT_PORT=8000`,
   `PC_AGENT_BIND` aus `BindAddress` bzw. `?bind=`, kein `PC_AGENT_WEBUI`.
   Nur wenn der konfigurierte `DataDir` vom Benutzer-Datenordner abweicht, geht
   zusaetzlich `PC_AGENT_DATA` mit. Der grosse Agent laeuft nie als SYSTEM.

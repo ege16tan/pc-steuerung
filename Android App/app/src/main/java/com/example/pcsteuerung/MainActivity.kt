@@ -1406,7 +1406,6 @@ fun MainApp(
     var refresh by remember { mutableStateOf(0) }
     var showShutdownConfirm by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
-    var showRealModeConfirm by remember { mutableStateOf(false) }
     var timerHours by remember { mutableStateOf("") }
     var timerMinutes by remember { mutableStateOf("") }
     var showLog by remember { mutableStateOf(false) }
@@ -1581,7 +1580,7 @@ fun MainApp(
      * ("Manager offen lassen", Default) oder es geht zurueck zur Uebersicht.
      */
     fun startPlugin(plugin: PluginInfo) = {
-        val pluginAutoClose = settings.pluginAutoClose[plugin.id] ?: false
+        val pluginAutoClose = settings.pluginAutoClose[plugin.id] ?: settings.pluginAutoClose["*"] ?: false
         pluginAction("/plugins/${plugin.id}/start", "POST", "${plugin.name} gestartet") {
             if (pluginAutoClose) route = Route.Plugins
         }
@@ -2192,7 +2191,7 @@ fun MainApp(
                         if (parsed?.enabled == true) {
                             R.string.autologon_ok_armed
                         } else {
-                            R.string.autologon_simulated
+                            R.string.autologon_not_confirmed
                         },
                     )
                 }
@@ -2229,13 +2228,7 @@ fun MainApp(
                     autoLogonStatus = parseAutoLogon(raw)
                     AutoLogonStore.forget(context, active.id)
                     autoLogonPass = ""
-                    message = context.getString(
-                        if (state.simulate == true) {
-                            R.string.autologon_simulated
-                        } else {
-                            R.string.autologon_ok_disarmed
-                        },
-                    )
+                    message = context.getString(R.string.autologon_ok_disarmed)
                 }
             } finally {
                 busy = false
@@ -2854,7 +2847,8 @@ fun MainApp(
                             subtitle = stringResource(R.string.plugins_detail_subtitle),
                             onBack = { route = backTarget(screen) },
                         ) {
-                            val pluginAutoClose = settings.pluginAutoClose[plugin?.id ?: ""] ?: false
+                            val pluginAutoClose = settings.pluginAutoClose[plugin?.id ?: ""]
+                                ?: settings.pluginAutoClose["*"] ?: false
                             PluginDetailPage(
                                 plugin = plugin,
                                 output = pluginOutput,
@@ -3020,7 +3014,6 @@ fun MainApp(
                             status = autoLogonStatus,
                             loading = autoLogonLoading,
                             busy = busy,
-                            simulate = state.simulate,
                             user = autoLogonUser,
                             onUserChange = { autoLogonUser = it },
                             password = autoLogonPass,
@@ -3141,6 +3134,7 @@ fun MainApp(
                             onDelete = ::deleteProfile,
                             onSave = ::saveProfile,
                             onTestConnection = ::testConnection,
+                            onOpenPlugins = { route = Route.Plugins },
                         )
                     }
                 }
@@ -3274,30 +3268,6 @@ fun MainApp(
             },
             dismissButton = {
                 TextButton(onClick = { showTimer = false }) { Text("Abbrechen") }
-            }
-        )
-    }
-
-    if (showRealModeConfirm) {
-        val realModeActivated = stringResource(R.string.real_mode_activated)
-        AlertDialog(
-            onDismissRequest = { showRealModeConfirm = false },
-            title = { Text("Echtzeitmodus aktivieren?") },
-            text = {
-                Text(
-                    "Achtung: Befehle werden wirklich ausgeführt - " +
-                        "Herunterfahren, Ruhezustand und Energieplan wirken sofort."
-                )
-            },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    showRealModeConfirm = false
-                    state = state.copy(simulate = false)
-                    runAction("/mode?simulate=false", realModeActivated)
-                }) { Text("Ja, aktivieren") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRealModeConfirm = false }) { Text("Abbrechen") }
             }
         )
     }
@@ -3612,28 +3582,6 @@ private fun ControlTab(
                 }
             }
 
-            AnimatedVisibility(
-                visible = state.simulate == true,
-                enter = fadeIn(tween(240)) + expandVertically(tween(320)),
-                exit = fadeOut(tween(180)) + shrinkVertically(tween(320))
-            ) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                    )
-                ) {
-                    Text(
-                        text = stringResource(R.string.banner_simulation),
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-
             if (state.status == PcStatus.ERROR) {
                 Text(
                     text = stringResource(R.string.error_credentials),
@@ -3656,27 +3604,6 @@ private fun ControlTab(
                 when (status) {
                     PcStatus.ONLINE -> {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            // Kompakter Hinweis statt roter Zeile oben in der
-                            // Statuskarte: direkt vor den ausfuehrenden Aktionen.
-                            if (state.simulate == false) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(MaterialTheme.colorScheme.error),
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = stringResource(R.string.mode_real),
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
                             Button(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -5090,6 +5017,7 @@ private fun SettingsTab(
     onDelete: (String) -> Unit,
     onSave: (Profile) -> Unit,
     onTestConnection: () -> Unit,
+    onOpenPlugins: () -> Unit,
 ) {
     var destination by remember { mutableStateOf<SettingsDestination?>(null) }
 
@@ -5209,6 +5137,7 @@ private fun SettingsTab(
                 profiles = profiles,
                 modules = installedModules,
                 onOpenPage = { destination = it },
+                onOpenPlugins = onOpenPlugins,
                 onTestConnection = onTestConnection,
                 onSettingsChange = onSettingsChange,
                 onModulesChange = onModulesChange,
@@ -5893,6 +5822,7 @@ private fun SettingsOverview(
     profiles: List<Profile>,
     modules: Set<String>,
     onOpenPage: (SettingsDestination) -> Unit,
+    onOpenPlugins: () -> Unit,
     onTestConnection: () -> Unit,
     onSettingsChange: (AppSettings) -> Unit,
     onModulesChange: (Set<String>) -> Unit,
@@ -6185,7 +6115,21 @@ private fun SettingsOverview(
                             icon = Icons.Default.Build,
                             title = item.title,
                             subtitle = item.subtitle,
-                            onClick = { onOpenPage(SettingsDestination.ABOUT) },
+                            onClick = onOpenPlugins,
+                        )
+
+                        "data_export", "data_import" -> SettingsOverviewRow(
+                            icon = Icons.Default.Build,
+                            title = item.title,
+                            subtitle = item.subtitle,
+                            onClick = { onOpenPage(SettingsDestination.BACKUP) },
+                        )
+
+                        "data_reset" -> SettingsOverviewRow(
+                            icon = Icons.Default.Build,
+                            title = item.title,
+                            subtitle = item.subtitle,
+                            onClick = { onOpenPage(SettingsDestination.RESET) },
                         )
 
                         else -> Unit

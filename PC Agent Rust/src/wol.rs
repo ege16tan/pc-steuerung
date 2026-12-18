@@ -31,11 +31,8 @@ pub fn build_packet(mac_bytes: &[u8; 6]) -> Vec<u8> {
     packet
 }
 
-/// Sendet das WoL-Paket; im Simulationsmodus wird nur geprueft (true/Ablehnung).
-pub fn send_wol(mac_bytes: &[u8; 6], port: u16, broadcast: &str, simulate: bool) -> bool {
-    if simulate {
-        return true;
-    }
+/// Sendet das WoL-Paket per UDP-Broadcast.
+pub fn send_wol(mac_bytes: &[u8; 6], port: u16, broadcast: &str) -> bool {
     let packet = build_packet(mac_bytes);
     let result = UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
         socket.set_broadcast(true)?;

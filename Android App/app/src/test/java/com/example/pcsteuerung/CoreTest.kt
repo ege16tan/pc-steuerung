@@ -90,11 +90,10 @@ class CoreTest {
 
     @Test
     fun status_parsesOnlineJson() {
-        val state = parseStatus("""{"power_plan":"balanced","pending_shutdown":120,"simulate":true}""")
+        val state = parseStatus("""{"power_plan":"balanced","pending_shutdown":120}""")
         assertEquals(PcStatus.ONLINE, state.status)
         assertEquals("balanced", state.plan)
         assertEquals(120, state.pending)
-        assertEquals(true, state.simulate)
         assertEquals("Online · Ausbalanciert", state.text)
     }
 

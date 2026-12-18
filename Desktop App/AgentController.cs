@@ -10,7 +10,6 @@ namespace PcSteuerung.Desktop;
 internal sealed record ServiceStatus(
     string PowerPlan,
     int PendingShutdown,
-    bool Simulate,
     string BindAddress,
     bool WebUiEnabled);
 
@@ -147,8 +146,6 @@ internal sealed class AgentController
                     pending.TryGetInt32(out int seconds)
                         ? Math.Max(seconds, 0)
                         : 0,
-                Simulate: root.TryGetProperty("simulate", out JsonElement simulate) &&
-                    simulate.ValueKind == JsonValueKind.True,
                 BindAddress: root.TryGetProperty("bind_address", out JsonElement bind) &&
                     bind.ValueKind == JsonValueKind.String
                         ? bind.GetString() ?? "0.0.0.0"
@@ -465,11 +462,6 @@ internal sealed class AgentController
             // Kein PC_AGENT_WEBUI: die Web-UI hat ihren eigenen, gespeicherten
             // Zustand (webui.json im Datenordner) und bleibt beim Service-Start
             // genau so, wie sie zuletzt geschaltet wurde.
-            // Echtbetrieb ist Standard; Simulation nur bewusst einschalten.
-            // Immer setzen (nicht nur wenn leer), damit ein global gesetztes
-            // PC_AGENT_SIMULATE=1 nicht den Echtbetrieb überschreibt.
-            info.Environment["PC_AGENT_SIMULATE"] = "0";
-
             using Process? started = Process.Start(info);
             return started != null
                 ? (true, "Service gestartet.")

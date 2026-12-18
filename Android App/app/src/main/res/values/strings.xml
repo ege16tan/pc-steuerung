@@ -11,11 +11,9 @@
 
     <!-- Status und Modus -->
     <string name="status_header">Status · %1$s</string>
-    <string name="mode_real">Modus: ECHT – Befehle werden ausgeführt</string>
     <string name="home_hero_shutdown">Herunterfahren</string>
     <string name="home_hero_abort">Abbrechen</string>
     <string name="home_hero_control">Steuerung</string>
-    <string name="banner_simulation">SIMULATION AKTIV – es wird nur geloggt, nichts ausgeführt.</string>
     <string name="error_credentials">Bitte Benutzername/Passwort in den Einstellungen prüfen.</string>
     <string name="action_open_settings">Einstellungen öffnen</string>
 
@@ -443,7 +441,6 @@
     <string name="games_scanned">Spiele gesucht</string>
     <string name="memory_cleaned">RAM bereinigt</string>
     <string name="shutdown_triggered">Herunterfahren ausgelöst</string>
-    <string name="real_mode_activated">Echtzeitmodus aktiviert</string>
     <string name="shutdown_planned">Herunterfahren in %1$d s geplant</string>
     <string name="shutdown_planned_hours">Herunterfahren in %1$d h geplant</string>
     <string name="shutdown_planned_minutes">Herunterfahren in %1$d min geplant</string>
@@ -498,20 +495,20 @@
     <string name="autologon_count_none">nicht gesetzt</string>
     <string name="autologon_remember">Kennwort auf dem Handy merken (verschlüsselt)</string>
     <string name="autologon_remember_hint">Ohne Häkchen wird das Kennwort nur für diesen Vorgang benutzt und nirgends gespeichert.</string>
-    <string name="autologon_allow_insecure">Klartext über das LAN erlauben</string>
-    <string name="autologon_warning">Das Kennwort geht unverschlüsselt (http, kein TLS) an den Agenten und liegt bis zum Import kurz in einer .reg-Datei. Nur im vertrauenswürdigen Heimnetz und nur auf einem PC nutzen, den du allein benutzt.</string>
+    <string name="autologon_allow_insecure">Klartext per HTTP (ohne TLS) erlauben</string>
+    <string name="autologon_warning">Das Kennwort geht per HTTP im Klartext (kein TLS) an den Agenten auf dem PC und liegt bis zum Import kurz in einer .reg-Datei. Vormerken geht nur direkt am PC über localhost; Aufrufe aus dem LAN lehnt der Agent mit 403 ab. Nur auf einem PC nutzen, den du allein benutzt.</string>
     <string name="autologon_arm">Für nächsten Start vormerken</string>
     <string name="autologon_disarm">Vormerkung aufheben</string>
     <string name="autologon_wake">Jetzt wecken (WoL)</string>
     <string name="autologon_flow">Vormerken (PC läuft) → herunterfahren → wecken → Windows meldet sich einmalig selbst an.</string>
     <string name="autologon_wake_hint">Das Wecken hilft nur, wenn vorher vorgemerkt wurde. Nach dem Wecken ist der Agent erst erreichbar, wenn Windows schon angemeldet ist.</string>
-    <string name="autologon_need_pc">Der PC muss für das Vormerken laufen.</string>
+    <string name="autologon_need_pc">Vormerken geht nur direkt am PC über localhost; der PC muss dafür laufen. Aufrufe aus dem LAN lehnt der Agent mit 403 ab.</string>
     <string name="autologon_need_user">Bitte Windows-Benutzer und Kennwort eintragen.</string>
-    <string name="autologon_need_allow">Bitte zuerst „Klartext über das LAN erlauben“ einschalten.</string>
+    <string name="autologon_need_allow">Bitte zuerst „Klartext per HTTP (ohne TLS) erlauben“ einschalten. Vormerken geht nur direkt am PC über localhost; Aufrufe aus dem LAN lehnt der Agent mit 403 ab.</string>
     <string name="autologon_ok_armed">Vorgemerkt. Jetzt herunterfahren und später wecken.</string>
     <string name="autologon_ok_disarmed">Vormerkung aufgehoben, Kennwort aus der Registry entfernt.</string>
-    <string name="autologon_simulated">Simulation aktiv – es wurde nichts geschrieben.</string>
-    <string name="autologon_task_missing">Der Import-Task fehlt auf dem PC. Den Service einmalig als Administrator starten, damit der Agent ihn anlegen kann.</string>
+    <string name="autologon_not_confirmed">Vormerken wurde nicht bestätigt – die Auto-Login-Werte stehen nicht in der Registry.</string>
+    <string name="autologon_task_missing">Der Import-Task fehlt auf dem PC. Einmalig direkt am PC in der Web-UI im Tab „Wake &amp; Login“ über „Einmalig als Administrator einrichten“ mit UAC-Bestätigung anlegen.</string>
     <string name="autologon_next_step">Nächster Schritt</string>
     <string name="autologon_not_supported">Dieser Agent kennt /auto-logon noch nicht (ältere Version).</string>
     <string name="autologon_section_status">STATUS</string>

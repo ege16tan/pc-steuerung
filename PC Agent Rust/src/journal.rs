@@ -120,11 +120,9 @@ mod tests {
     fn events_ringpuffer_neueste_zuerst() {
         let dir = std::env::temp_dir().join(format!("pcagent-puffer-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let app = App::new(String::new(), true, &dir, 8000);
+        let app = App::new(String::new(), &dir, 8000);
         let mut inner = InnerApp {
-            simulate: true,
             webui_enabled: true,
-            sim_plan: None,
             pending_at: None,
             pending_seconds: 0,
             events: VecDeque::new(),

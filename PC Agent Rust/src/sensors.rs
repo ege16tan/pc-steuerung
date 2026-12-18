@@ -804,7 +804,6 @@ mod tests {
     fn live_read_ist_plausibel_und_haelt_den_vertrag() {
         let app = App::new(
             String::new(),
-            true,
             &std::env::temp_dir().join("pc-agent-sensors-test"),
             0,
         );

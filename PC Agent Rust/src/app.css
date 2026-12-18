@@ -49,8 +49,6 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.3px; }
   background: var(--card); color: var(--mut); font: inherit; font-size: 12px;
   display: inline-flex; align-items: center; gap: 6px;
 }
-.pill.sim { color: var(--amb); border-color: #fbbf2466; cursor: pointer; }
-.pill.sim.echt { color: var(--red); border-color: #f8717166; }
 .pill.ok { color: var(--grn); border-color: #34d39955; }
 .pill.off { color: var(--red); border-color: #f8717155; }
 .pill.live { color: var(--teal); border-color: #2dd4bf55; cursor: default; }
@@ -337,4 +335,3 @@ input:focus, select:focus { outline: 2px solid #2dd4bf55; border-color: var(--te
 :root[data-theme="light"] button.stop,
 :root[data-theme="light"] .plans button.on { color: #ffffff; }
 :root[data-theme="light"] .glow { opacity: .18; }
-

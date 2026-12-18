@@ -1,5 +1,5 @@
-//! Ausfuehrung der Windows-Befehle (shutdown/powercfg) mit Simulations-Schalter
-//! und Erkennung des aktiven Energieplans. Paritaet zum Python-Agent `_run`.
+//! Ausfuehrung der Windows-Befehle (shutdown/powercfg) und Erkennung des
+//! aktiven Energieplans.
 
 use std::process::{Command, Stdio};
 
@@ -16,12 +16,9 @@ pub const PLANS: [(&str, &str); 3] = [
 /// Windows-Schalter, damit kein Konsolenfenster aufblinkt.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Fuehrt einen Befehl aus. `simulate && !real` -> nur Text zurueck.
+/// Fuehrt einen Befehl aus.
 /// Rueckgabe (Rueckgabecode, Ausgabe), wie Python `_run`.
-pub fn run(cmd: &[&str], simulate: bool, real: bool) -> (i32, String) {
-    if simulate && !real {
-        return (0, format!("simuliert: {}", cmd.join(" ")));
-    }
+pub fn run(cmd: &[&str]) -> (i32, String) {
     let mut command = Command::new(cmd[0]);
     command.args(&cmd[1..]);
     command.stdout(Stdio::piped());
@@ -55,13 +52,6 @@ pub fn detect_active_plan(output: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn run_simuliert_nur_text() {
-        let (code, output) = run(&["shutdown", "/s", "/t", "60"], true, false);
-        assert_eq!(code, 0);
-        assert_eq!(output, "simuliert: shutdown /s /t 60");
-    }
 
     #[test]
     fn detect_active_plan_durch_unterschiedliche_formate() {

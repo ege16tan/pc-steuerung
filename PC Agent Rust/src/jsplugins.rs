@@ -401,8 +401,7 @@ const GAME_OPTIMIZER_JS: &str = r#"
 var previousPlan = null;
 
 function activate() {
-  var status = pc.status();
-  pc.log("Game Optimization startet" + (status.simulate ? " (SIMULATION)" : ""));
+  pc.log("Game Optimization startet");
   var config = pc.gameConfig();
   previousPlan = pc.powerPlan();
   pc.log("Energieplan vorher: " + previousPlan);
@@ -421,7 +420,7 @@ function activate() {
     pc.log("Hinweis: ohne Administratorrechte bleibt die Standby-Liste unveraendert.");
   }
   pc.setStatus("optimiert");
-  pc.log("> Optimierung aktiv (Modus " + (status.simulate ? "SIMULATION" : "ECHT") + ")");
+  pc.log("> Optimierung aktiv");
 }
 
 function stop() {
@@ -1221,8 +1220,7 @@ fn parse_catalog(text: &str) -> Vec<CatalogEntry> {
 }
 
 /// Laedt eine Datei ueber `curl.exe` (Windows-Bordmittel) als Text.
-/// Gibt (Inhalt, SHA-256-Hex) zurück. Downloads sind lesend und laufen auch
-/// im Simulationsmodus.
+/// Gibt (Inhalt, SHA-256-Hex) zurück. Downloads sind lesend.
 fn validate_download_url(url: &str) -> Result<(), String> {
     if url.trim().is_empty() {
         return Err("Download-URL fehlt".to_string());
@@ -1253,8 +1251,7 @@ fn download(_app: &App, url: &str) -> Option<(String, String)> {
         sanitize_file_name(url)
     ));
     let (code, _out) =
-        crate::commands::run(
-            &[
+        crate::commands::run(&[
                 "curl",
                 "-fsSL",
                 "--proto",
@@ -1266,10 +1263,7 @@ fn download(_app: &App, url: &str) -> Option<(String, String)> {
                 "-o",
                 &target.to_string_lossy(),
                 url,
-            ],
-            false,
-            false,
-        );
+            ]);
     if code != 0 {
         let _ = std::fs::remove_file(&target);
         return None;
@@ -1892,19 +1886,16 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
         }
         "now" => Ok(json!(now_epoch() * 1000.0)),
         "status" => {
-            let (simulate, pending_seconds, sim_plan, events) = {
+            let (pending_seconds, events) = {
                 let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
                 (
-                    guard.simulate,
                     crate::app::remaining_seconds(guard.pending_at, now_epoch()),
-                    guard.sim_plan.clone(),
                     guard.events.len(),
                 )
             };
             // powercfg nicht unter der Sperre aufrufen.
-            let plan = sim_plan.or_else(crate::optimize::active_plan_name);
+            let plan = crate::optimize::active_plan_name();
             Ok(json!({
-                "simulate": simulate,
                 "pending_seconds": pending_seconds,
                 "power_plan": plan,
                 "events": events,
@@ -2046,20 +2037,11 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
                         .collect()
                 })
                 .unwrap_or_default();
-            let simulate = app.inner.lock().unwrap_or_else(|e| e.into_inner()).simulate;
-            let killed = if simulate {
-                names.clone()
-            } else {
-                crate::optimize::kill_list(&names, None)
-            };
+            let killed = crate::optimize::kill_list(&names, None);
             Ok(json!({ "killed": killed }))
         }
         "boost" => {
             let exe = args.get(0).and_then(Value::as_str).unwrap_or_default();
-            let simulate = app.inner.lock().unwrap_or_else(|e| e.into_inner()).simulate;
-            if simulate {
-                return Ok(json!({ "ok": true, "simulated": true }));
-            }
             match crate::optimize::find_process(exe) {
                 Some((name, pid)) => Ok(json!({
                     "ok": crate::optimize::boost_priority(pid),
@@ -2070,33 +2052,13 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
             }
         }
 "cleanMemory" => {
-            let simulate = app.inner.lock().unwrap_or_else(|e| e.into_inner()).simulate;
-            if simulate {
-                let metrics = crate::metrics::read(&app.metrics);
-                return Ok(json!({
-                    "simulated": true,
-                    "admin": crate::optimize::is_admin(),
-                    "trimmed": 0,
-                    "system_cache": false,
-                    "modified": false,
-                    "standby": false,
-                    "standby_prio0": false,
-                    "registry": false,
-                    "combined": false,
-                    "volume": false,
-                    "used_mb": metrics.ram_used_mb,
-                    "free_mb": metrics.ram_total_mb.saturating_sub(metrics.ram_used_mb),
-                    "before_used_mb": metrics.ram_used_mb,
-                    "before_free_mb": metrics.ram_total_mb.saturating_sub(metrics.ram_used_mb),
-                }));
-            }
             let plugin_id = host.plugin_id.clone();
             let app_clone = Arc::clone(app);
             let app_for_emit = Arc::clone(app);
             // In Thread mit Timeout ausfuehren (Standby-Purge kann lange dauern)
             let handle = std::thread::spawn(move || {
                 let before = crate::metrics::read(&app_clone.metrics);
-                let result = crate::optimize::clean_memory_full(false);
+                let result = crate::optimize::clean_memory_full();
                 let after = crate::metrics::read(&app_clone.metrics);
                 (result, before, after)
             });
@@ -2153,7 +2115,7 @@ mod tests {
     fn test_app(name: &str) -> (Arc<App>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("pcagent-js-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let app: Arc<App> = Arc::new(App::new(String::new(), true, &dir, 8000));
+        let app: Arc<App> = Arc::new(App::new(String::new(), &dir, 8000));
         (app, dir)
     }
 

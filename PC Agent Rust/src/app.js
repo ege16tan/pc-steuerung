@@ -52,7 +52,6 @@ const state = {
   // Login per QR-Code: `required` kommt aus GET /setup-status (keine Zugangsdaten).
   setupRequired: false,
   phoneLoginBusy: false,
-  simulate: true,
   connected: false,
   pendingTotal: null,
   selectedGame: '',
@@ -596,7 +595,6 @@ function mount() {
     button.onclick = () => runAction(() => setPlan(button.dataset.plan));
   });
 
-  $('modePill').onclick = toggleMode;
   $('themePill').onclick = cycleTheme;
   if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').addEventListener) {
     window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
@@ -815,11 +813,6 @@ function render() {
   const name = (status && status.device_name) || (state.pairing && state.pairing.name) ||
     (status && status.host) || 'PC';
   $('deviceName').textContent = name + (isOwnOrigin() ? '' : ' · ' + state.base.replace(/^https?:\/\//, ''));
-
-  const modePill = $('modePill');
-  modePill.textContent = state.simulate ? 'SIMULATION' : 'ECHT';
-  modePill.className = 'pill sim' + (state.simulate ? '' : ' echt');
-  modePill.disabled = !canWrite();
 
   $('statusBig').textContent = connected ? 'Online' : 'Unbekannt';
   $('statusSub').textContent = connected
@@ -2996,10 +2989,11 @@ async function armAutoLogon() {
   }
   const ok = await askConfirm({
     title: 'Auto-Login vormerken',
-    text: 'Windows-Kennwort im Klartext ueber das LAN senden und den PC beim ' +
-      'naechsten Start einmalig automatisch anmelden?\n\n' +
-      'Die Verbindung ist http ohne TLS. Nur in einem vertrauenswuerdigen ' +
-      'Heimnetz und nur auf einem PC, den du allein nutzt.',
+    text: 'Windows-Kennwort im Klartext per HTTP an den Agenten auf diesem PC senden ' +
+      'und den PC beim naechsten Start einmalig automatisch anmelden?\n\n' +
+      'Das geht nur lokal am PC ueber localhost (127.0.0.1/::1); Aufrufe aus dem ' +
+      'LAN lehnt der Agent ab (403). Die Verbindung ist http ohne TLS – nur auf ' +
+      'einem PC nutzen, den du allein nutzt.',
     ok: 'Vormerken',
     danger: true,
   });
@@ -3011,10 +3005,7 @@ async function armAutoLogon() {
       body: JSON.stringify({ enabled: true, user: user, password: password }),
     });
     $('autoLogonPass').value = '';
-    if (state.simulate) {
-      state.autoLogonHint = 'Simulation aktiv – es wurde nichts geschrieben. Erst den Echt-Modus einschalten, dann vormerken.';
-      state.autoLogonHintError = false;
-    } else if (result && result.enabled) {
+    if (result && result.enabled) {
       state.autoLogonHint = 'Vorgemerkt fuer den naechsten Start – jetzt herunterfahren, spaeter wecken.';
       state.autoLogonHintError = false;
     } else {
@@ -3048,9 +3039,7 @@ async function disarmAutoLogon() {
       headers: { [AUTOLOGON_ALLOW_HEADER]: '1' },
       body: JSON.stringify({ enabled: false, user: '', password: '' }),
     });
-    state.autoLogonHint = state.simulate
-      ? 'Simulation aktiv – es wurde nichts geschrieben.'
-      : 'Vormerkung aufgehoben, Kennwort aus der Registry entfernt.';
+    state.autoLogonHint = 'Vormerkung aufgehoben, Kennwort aus der Registry entfernt.';
     state.autoLogonHintError = false;
     clearBanner();
   } catch (error) {
@@ -3212,21 +3201,6 @@ async function scheduleShutdown(seconds) {
 
 async function setPlan(plan) {
   await api('/power-plan?name=' + encodeURIComponent(plan), { method: 'POST' });
-}
-
-async function toggleMode() {
-  if (state.simulate) {
-    const ok = await askConfirm({
-      title: 'Echtzeitmodus',
-      text: 'Echtzeitmodus aktivieren? Befehle werden wirklich ausgeführt!',
-      ok: 'Echt aktivieren',
-      danger: true,
-    });
-    if (!ok) return;
-    await api('/mode?simulate=false', { method: 'POST' });
-  } else {
-    await api('/mode?simulate=true', { method: 'POST' });
-  }
 }
 
 async function wake() {
@@ -3405,7 +3379,6 @@ async function tick() {
   try {
     const status = await api('/status');
     state.status = status;
-    state.simulate = !!status.simulate;
     // Rolle kommt nur bei /status mit (SSE-Rundrufe sind rollen-neutral).
     state.role = status.role === 'viewer' ? 'viewer' : 'admin';
     if (Array.isArray(status.cors_origins)) state.corsOrigins = status.cors_origins;
@@ -3477,7 +3450,6 @@ function applyState(payload) {
   const wasOffline = !state.connected;
   if (payload.status) {
     state.status = payload.status;
-    state.simulate = !!payload.status.simulate;
     if (Array.isArray(payload.status.cors_origins)) state.corsOrigins = payload.status.cors_origins;
     state.connected = true;
   }

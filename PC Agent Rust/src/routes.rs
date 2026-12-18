@@ -1,6 +1,6 @@
 //! HTTP-Endpunkte des Agenten:
 //! GET /, GET /setup-status, POST /setup,
-//! POST /mode, GET /status,
+//! GET /status,
 //! GET /sensors (CPU, RAM, GPU, Netzwerk, Datentraeger),
 //! GET/POST /warnings (Schwellen mit Dauer, Phase C),
 //! POST /shutdown, POST /abort, POST /hibernate, POST /power-plan,
@@ -78,8 +78,6 @@ fn first_query<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str>
 
 /// Schnappschuss aus dem Zustands-Mutex (kleine kritische Abschnitte).
 struct Snapshot {
-    simulate: bool,
-    sim_plan: Option<String>,
     pending_at: Option<f64>,
     pending_seconds: i64,
     credentials: Option<crate::app::Credentials>,
@@ -89,8 +87,6 @@ struct Snapshot {
 fn snapshot(app: &App) -> Snapshot {
     let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
     Snapshot {
-        simulate: guard.simulate,
-        sim_plan: guard.sim_plan.clone(),
         pending_at: guard.pending_at,
         pending_seconds: guard.pending_seconds,
         credentials: guard.credentials.clone(),
@@ -303,18 +299,23 @@ pub async fn csrf_guard(
 }
 
 /// Nur Loopback: fuer Endpunkte, die eine lokale UAC-Abfrage ausloesen
-/// duerfen (z. B. `POST /auto-logon/setup-task`). Laueft als `route_layer`
-/// vor den Extractor-Pruefungen, damit LAN-Aufrufe immer 403 erhalten.
+/// duerfen (`POST /auto-logon/setup-task`) oder Windows-Anmeldedaten schreiben
+/// (`POST /auto-logon`). Laueft als `route_layer` vor den Extractor-Pruefungen,
+/// damit LAN-Aufrufe immer 403 erhalten.
 pub async fn loopback_guard(
     ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     if !addr.ip().is_loopback() {
-        return error_response(
+        return (
             StatusCode::FORBIDDEN,
-            "Die Auto-Login-Einrichtung ist nur lokal am PC (localhost) moeglich.".to_string(),
-        );
+            Json(json!({
+                "ok": false,
+                "detail": "Auto-Login-Schreibzugriffe sind nur lokal am PC (localhost) moeglich.",
+            })),
+        )
+            .into_response();
     }
     next.run(request).await
 }
@@ -693,57 +694,21 @@ pub async fn setup(
 
 // ---------------- Endpunkte mit Anmeldung (Auth) ----------------
 
-/// POST /mode?simulate= — Schaltschalter Simulation/Echt; pending wird
-/// zurueckgesetzt und der simulierte Plan entleert (wie Python).
-pub async fn set_mode(
-    State(app): State<SharedApp>,
-    Query(query): Query<Vec<(String, String)>>,
-    _auth: WriteAuth,
-) -> Response {
-    let simulate = match first_query(&query, "simulate").and_then(parse_query_bool) {
-        Some(simulate) => simulate,
-        None => {
-            return error_response(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Query-Parameter 'simulate' fehlt oder ist ungueltig".to_string(),
-            )
-        }
-    };
-    let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
-    guard.simulate = simulate;
-    guard.sim_plan = None;
-    guard.pending_at = None;
-    guard.pending_seconds = 0;
-    log_event(
-        &app,
-        &mut guard,
-        "mode",
-        if simulate { "SIMULATION" } else { "ECHT" },
-        true,
-    );
-    Json(json!({ "ok": true, "simulate": simulate })).into_response()
-}
-
 /// Baut den Status (ohne Rollenangabe) – genutzt von `GET /status` und vom
 /// Live-Rundruf (`/events/stream`).
 pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
     let snap = snapshot(app);
     let seconds = remaining_seconds(snap.pending_at, now_epoch());
-    let power_plan = if snap.simulate && snap.sim_plan.is_some() {
-        snap.sim_plan.clone().unwrap()
-    } else {
-        let simulate = snap.simulate;
-        tokio::task::spawn_blocking(move || {
-            let (code, out) = run(&["powercfg", "/getactivescheme"], simulate, true);
-            if code != 0 {
-                "unbekannt".to_string()
-            } else {
-                detect_active_plan(&out)
-            }
-        })
-        .await
-        .unwrap_or_else(|_| "unbekannt".to_string())
-    };
+    let power_plan = tokio::task::spawn_blocking(move || {
+        let (code, out) = run(&["powercfg", "/getactivescheme"]);
+        if code != 0 {
+            "unbekannt".to_string()
+        } else {
+            detect_active_plan(&out)
+        }
+    })
+    .await
+    .unwrap_or_else(|_| "unbekannt".to_string());
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "?".to_string());
     let name = device_name(app);
     let wol = configured_mac(app).is_some();
@@ -751,7 +716,6 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
         "online": true,
         "host": host,
         "device_name": name,
-        "simulate": snap.simulate,
         "power_plan": power_plan,
         "pending_shutdown": seconds,
         "pending_seconds": snap.pending_seconds,
@@ -763,8 +727,7 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
     })
 }
 
-/// GET /status — Plan-Erkennung laeuft auch im Simulationsmodus echt ab
-/// (nur Lesen), genau wie beim Python-Agent. Enthaelt die Rolle des Aufrufers.
+/// GET /status — inklusive echt gelesenem Energieplan und Rolle des Aufrufers.
 pub async fn status_ep(State(app): State<SharedApp>, auth: Auth) -> Response {
     let mut value = status_payload(&app).await;
     value["role"] = json!(auth.role);
@@ -804,13 +767,12 @@ pub async fn sensors_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
 /// Registry Cache leeren (Win 8.1+), Memory Combine (Win 10+), Volume Cache flushen.
 /// Braucht Admin-Rechte fuer Standby-bezogene Operationen.
 pub async fn clean_memory_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
-    let simulate = snapshot(&app).simulate;
     // Metrik VOR dem Bereinigen lesen
     let before = crate::metrics::read(&app.metrics);
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(15),
         tokio::task::spawn_blocking(move || {
-            crate::optimize::clean_memory_full(simulate)
+            crate::optimize::clean_memory_full()
         })
     )
     .await
@@ -910,8 +872,7 @@ pub async fn shutdown_ep(
 /// Erfolg (`shutdown /a` Code 0) zurueckgesetzt; bei Fehler gibt es 500 mit
 /// `detail`, damit die Anzeige nicht faelschlich "kein Herunterfahren" zeigt.
 pub async fn abort_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
-    let simulate = snapshot(&app).simulate;
-    let (code, out) = tokio::task::spawn_blocking(move || run(&["shutdown", "/a"], simulate, false))
+    let (code, out) = tokio::task::spawn_blocking(move || run(&["shutdown", "/a"]))
         .await
         .unwrap_or((-1, String::new()));
     let state_text = if out.is_empty() {
@@ -1011,11 +972,7 @@ pub async fn wake_ep(
         Ok(port) => port,
         Err(message) => return error_response(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
-    let simulate = snapshot(&app).simulate;
-    let mut detail = format!("Magic Packet an {mac} (Port {port})");
-    if simulate {
-        detail.push_str(" (simuliert)");
-    }
+    let detail = format!("Magic Packet an {mac} (Port {port})");
     let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mac_bytes) = parse_mac(&mac) else {
         // Unlesbare MAC: sauber Fehler melden, statt unkontrolliert abzubrechen.
@@ -1024,7 +981,7 @@ pub async fn wake_ep(
     };
     drop(guard);
     let broadcast = configured_broadcast();
-    let ok = tokio::task::spawn_blocking(move || send_wol(&mac_bytes, port, &broadcast, simulate))
+    let ok = tokio::task::spawn_blocking(move || send_wol(&mac_bytes, port, &broadcast))
         .await
         .unwrap_or(false);
     let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1287,7 +1244,6 @@ pub async fn plugin_start(
     Query(query): Query<Vec<(String, String)>>,
     _auth: WriteAuth,
 ) -> Response {
-    let simulate = snapshot(&app).simulate;
     let auto = first_query(&query, "auto")
         .and_then(parse_query_bool)
         .unwrap_or(false);
@@ -1327,7 +1283,7 @@ pub async fn plugin_start(
         };
     }
 
-    match crate::plugins::start(&app, &id, game, auto, simulate) {
+    match crate::plugins::start(&app, &id, game, auto) {
         Ok(value) => Json(value).into_response(),
         Err(message) => {
             let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1937,7 +1893,7 @@ pub async fn auto_logon_set(
             StatusCode::FORBIDDEN,
             format!(
                 "Auto-Login verlangt die Bestaetigung '{}: 1' \
-                 (Windows-Passwort wird im Klartext ueber LAN uebertragen)",
+                 (Windows-Passwort wird per HTTP im Klartext uebertragen; nur von localhost)",
                 crate::winlogon::ALLOW_HEADER
             ),
         );
@@ -1979,8 +1935,7 @@ pub async fn auto_logon_set(
 /// (`ShellExecuteExW`, Verb `runas`), wartet im Blocking-Pool auf das Ende
 /// (Zeitlimit `winlogon::SETUP_TIMEOUT`) und prueft danach `task_exists()`.
 /// Antwort ist immer JSON `{ok, task_ready, detail}` mit HTTP 200; nur
-/// Auth-/CSRF-/Loopback-Fehler sind 401/403. Im Simulationsmodus wird kein
-/// UAC-Dialog geoeffnet und nichts angelegt (`ok:false` mit Hinweis).
+/// Auth-/CSRF-/Loopback-Fehler sind 401/403.
 pub async fn auto_logon_setup_task(
     State(app): State<SharedApp>,
     WriteAuth(_auth): WriteAuth,
@@ -1993,20 +1948,6 @@ pub async fn auto_logon_setup_task(
         }))
         .into_response()
     };
-    let simulate = {
-        let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.simulate
-    };
-    if simulate {
-        let ready = crate::winlogon::task_ready();
-        return respond(
-            false,
-            ready,
-            "Simulation aktiv – es wurde kein UAC-Dialog geoeffnet und kein Task angelegt. \
-             Erst den Echt-Modus einschalten, dann einrichten."
-                .to_string(),
-        );
-    }
     if crate::winlogon::task_ready() {
         return respond(
             true,

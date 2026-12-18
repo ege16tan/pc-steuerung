@@ -36,7 +36,6 @@ struct Options {
     data_dir: Option<PathBuf>,
     game: Option<String>,
     auto: bool,
-    simulate: bool,
     once: bool,
 }
 
@@ -48,10 +47,9 @@ fn parse_options() -> Options {
             "--data" => options.data_dir = args.next().map(PathBuf::from),
             "--game" => options.game = args.next(),
             "--auto" => options.auto = true,
-            "--simulate" => options.simulate = true,
             "--once" => options.once = true,
             "--help" | "-h" => {
-                println!("game-optimizer [--data <ordner>] [--game <exe>] [--auto] [--simulate] [--once]");
+                println!("game-optimizer [--data <ordner>] [--game <exe>] [--auto] [--once]");
                 std::process::exit(0);
             }
             _ => {}
@@ -86,7 +84,6 @@ fn load_config(data_dir: &Path) -> GameConfig {
 /// Ergebnis der Optimierung (wird als `game-optimizer.status.json` abgelegt).
 #[derive(Debug, Default, Serialize)]
 struct Report {
-    simulate: bool,
     game: Option<String>,
     started_at: String,
     admin: bool,
@@ -122,21 +119,13 @@ fn main() {
     let config = load_config(&data_dir);
 
     let mut report = Report {
-        simulate: options.simulate,
         game: options.game.clone(),
         started_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         admin: is_admin(),
         ..Default::default()
     };
 
-    result(&format!(
-        "Game Optimization startet{}",
-        if options.simulate {
-            " (SIMULATION - nichts wird ausgefuehrt)"
-        } else {
-            ""
-        }
-    ));
+    result("Game Optimization startet");
     if let Some(game) = options.game.as_deref() {
         result(&format!("Spiel: {game}"));
     } else if options.auto {
@@ -145,17 +134,12 @@ fn main() {
 
     // 1) Energieplan
     report.power_plan_before = active_plan_name();
-    if options.simulate {
+    let (code, out) = run(&["powercfg", "/setactive", PLAN_HIGH]);
+    if code == 0 {
         report.power_plan = Some("high".to_string());
-        result("Energieplan -> Hoechstleistung (simuliert)");
+        result("Energieplan -> Hoechstleistung");
     } else {
-        let (code, out) = run(&["powercfg", "/setactive", PLAN_HIGH]);
-        if code == 0 {
-            report.power_plan = Some("high".to_string());
-            result("Energieplan -> Hoechstleistung");
-        } else {
-            result(&format!("Energieplan fehlgeschlagen: {out}"));
-        }
+        result(&format!("Energieplan fehlgeschlagen: {out}"));
     }
 
     // 2) Hintergrund-Apps schliessen (niemals das Spiel selbst)
@@ -174,10 +158,6 @@ fn main() {
                 continue;
             }
         }
-        if options.simulate {
-            report.killed.push(format!("{name} (simuliert)"));
-            continue;
-        }
         let (code, out) = run(&["taskkill", "/IM", name, "/F"]);
         if code == 0 {
             report.killed.push(name.to_string());
@@ -194,29 +174,23 @@ fn main() {
 
     // 3) Arbeitsspeicher bereinigen
     report.memory_before_mb = available_mb();
-    if options.simulate {
-        result("Arbeitsspeicher wuerde bereinigt (simuliert)");
-    } else {
-        let trimmed = trim_all_processes();
-        let purged = report.admin && purge_standby();
-        report.memory_after_mb = available_mb();
-        if !report.admin {
-            say("Hinweis: ohne Administratorrechte bleibt die Standby-Liste unberuehrt.");
-        }
-        result(&format!(
-            "Arbeitsspeicher frei: {} MB -> {} MB ({} Prozesse bereinigt, Standby {})",
-            report.memory_before_mb,
-            report.memory_after_mb,
-            trimmed,
-            if purged { "geleert" } else { "unveraendert" }
-        ));
+    let trimmed = trim_all_processes();
+    let purged = report.admin && purge_standby();
+    report.memory_after_mb = available_mb();
+    if !report.admin {
+        say("Hinweis: ohne Administratorrechte bleibt die Standby-Liste unberuehrt.");
     }
+    result(&format!(
+        "Arbeitsspeicher frei: {} MB -> {} MB ({} Prozesse bereinigt, Standby {})",
+        report.memory_before_mb,
+        report.memory_after_mb,
+        trimmed,
+        if purged { "geleert" } else { "unveraendert" }
+    ));
 
     // 4) Prioritaet des Spiels anheben
     if let Some(game) = options.game.as_deref() {
-        if options.simulate {
-            result("Spiel-Prioritaet -> hoch (simuliert)");
-        } else if let Some((name, pid)) = find_process(game) {
+        if let Some((name, pid)) = find_process(game) {
             if boost_priority(pid) {
                 result(&format!("{name} (pid {pid}) -> hohe Prioritaet"));
             } else {
@@ -229,10 +203,7 @@ fn main() {
 
     report.state = "optimiert".to_string();
     write_status(&data_dir, &report);
-    result(&format!(
-        "Optimierung aktiv (Modus {})",
-        if options.simulate { "SIMULATION" } else { "ECHT" }
-    ));
+    result("Optimierung aktiv");
 
     if options.once {
         return;
@@ -241,13 +212,11 @@ fn main() {
     wait_for_stop();
 
     // Zurueck zum vorherigen Energieplan (Apps werden bewusst nicht neu gestartet).
-    if !options.simulate {
-        if let Some(previous) = report.power_plan_before.clone() {
-            if let Some(guid) = plan_guid(&previous) {
-                let (code, _) = run(&["powercfg", "/setactive", guid]);
-                if code == 0 {
-                    result(&format!("Energieplan zurueck auf {previous}"));
-                }
+    if let Some(previous) = report.power_plan_before.clone() {
+        if let Some(guid) = plan_guid(&previous) {
+            let (code, _) = run(&["powercfg", "/setactive", guid]);
+            if code == 0 {
+                result(&format!("Energieplan zurueck auf {previous}"));
             }
         }
     }

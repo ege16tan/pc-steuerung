@@ -121,7 +121,7 @@ pub fn file_name(exe: &str) -> Option<String> {
 
 /// Namen aller laufenden Prozesse (klein geschrieben) ueber `tasklist`.
 pub fn running_exes() -> Vec<String> {
-    let (code, out) = run(&["tasklist", "/fo", "csv", "/nh"], false, true);
+    let (code, out) = run(&["tasklist", "/fo", "csv", "/nh"]);
     if code != 0 {
         return Vec::new();
     }
@@ -273,7 +273,7 @@ pub fn reg_query(key: &str, value: Option<&str>) -> Vec<String> {
         }
         None => args.push("/s"),
     }
-    let (code, out) = run(&args, false, true);
+    let (code, out) = run(&args);
     if code != 0 {
         return Vec::new();
     }

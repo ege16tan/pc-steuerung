@@ -73,6 +73,7 @@ object AppSettingsStore {
     private const val KEY_LIVE_WARNINGS = "live_warnings"
     private const val KEY_LIVE_STARTING = "live_starting"
     private const val KEY_PLUGIN_AUTO_CLOSE = "plugin_auto_close_map"
+    private const val LEGACY_KEY_PLUGIN_AUTO_CLOSE = "plugin_auto_close"
     private const val KEY_HISTORY_LINES = "history_lines"
     private const val KEY_ACCENT_COLOR = "accent_color"
     private const val KEY_TILE_COLUMNS = "tile_columns"
@@ -100,13 +101,18 @@ object AppSettingsStore {
         val autoCloseJson = prefs.getString(KEY_PLUGIN_AUTO_CLOSE, null)
         val pluginAutoClose: Map<String, Boolean> = if (autoCloseJson != null) {
             runCatching<Map<String, Boolean>> { gson.fromJson(autoCloseJson, mapType) }.getOrDefault(emptyMap())
+        } else if (prefs.contains(LEGACY_KEY_PLUGIN_AUTO_CLOSE)) {
+            // Migration vom alten Einzel-Schalter: "*" gilt als Standard fuer alle Plugins
+            // und wird sofort dauerhaft gespeichert (der alte Schluessel entfaellt).
+            val migrated: Map<String, Boolean> =
+                if (prefs.getBoolean(LEGACY_KEY_PLUGIN_AUTO_CLOSE, false)) mapOf("*" to true) else emptyMap()
+            prefs.edit()
+                .putString(KEY_PLUGIN_AUTO_CLOSE, gson.toJson(migrated))
+                .remove(LEGACY_KEY_PLUGIN_AUTO_CLOSE)
+                .apply()
+            migrated
         } else {
-            // Migration from old single boolean
-            if (prefs.getBoolean("plugin_auto_close", false)) {
-                mapOf("*" to true)
-            } else {
-                emptyMap()
-            }
+            emptyMap()
         }
         val accentColor = prefs.getString(KEY_ACCENT_COLOR, null)
             ?.let { runCatching { AccentColor.valueOf(it) }.getOrNull() }

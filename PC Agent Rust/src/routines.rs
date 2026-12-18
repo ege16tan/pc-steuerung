@@ -842,19 +842,10 @@ fn plugin_data_equals(app: &App, plugin_id: &str, key: &str, value: &str) -> boo
     data.get(key).map(|v| v.as_str() == Some(value)).unwrap_or(false)
 }
 
-/// Aktiver Energieplan (wie in `GET /status`; im Simulationsmodus der gemerkte).
-async fn active_plan(app: &SharedApp) -> String {
-    let (simulate, sim_plan) = {
-        let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
-        (guard.simulate, guard.sim_plan.clone())
-    };
-    if simulate {
-        if let Some(plan) = sim_plan {
-            return plan;
-        }
-    }
+/// Aktiver Energieplan (wie in `GET /status`).
+async fn active_plan(_app: &SharedApp) -> String {
     tokio::task::spawn_blocking(move || {
-        let (code, out) = crate::commands::run(&["powercfg", "/getactivescheme"], simulate, true);
+        let (code, out) = crate::commands::run(&["powercfg", "/getactivescheme"]);
         if code != 0 {
             "unbekannt".to_string()
         } else {
@@ -1371,62 +1362,4 @@ mod tests {
         assert_eq!(list[1].actions[0].delay, 120);
     }
 
-    #[tokio::test]
-    async fn ausfuehren_loggt_aktion_und_ereignis() {
-        let dir = std::env::temp_dir().join(format!("routines-run-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let app = std::sync::Arc::new(App::new(String::new(), true, &dir, 0));
-        let routine = daily("23:30");
-
-        run_chain(&app, &routine).await.unwrap();
-
-        let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(guard
-            .events
-            .iter()
-            .any(|event| event.action == "hibernate" && event.ok));
-        assert!(guard
-            .events
-            .iter()
-            .any(|event| event.action == "routine" && event.detail.contains("Test")));
-        drop(guard);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn lauf_schreibt_verlauf_und_letzten_lauf() {
-        let dir = std::env::temp_dir().join(format!("routines-history-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let app = std::sync::Arc::new(App::new(String::new(), true, &dir, 0));
-        let mut routine = daily("23:30");
-        routine.actions = vec![RoutineAction {
-            kind: "power_plan".to_string(),
-            plan: "saver".to_string(),
-            delay: 0,
-            wait: 0,
-        }];
-        {
-            let mut guard = app.routines.lock().unwrap_or_else(|e| e.into_inner());
-            guard.routines.push(routine.clone());
-        }
-
-        // Geplanter Lauf: `last_run` und Verlauf stehen vor dem Ausfuehren.
-        assert!(start_run(&app, &routine, &at(18, 0), true).is_some());
-        let state = load(&app.routines_file);
-        assert_eq!(state.routines[0].last_run, "2026-11-14 18:00");
-        assert_eq!(state.routines[0].history.len(), 1);
-        assert_eq!(state.routines[0].history[0].at, "2026-11-14 18:00");
-        assert_eq!(state.routines[0].history[0].text, "Energieplan saver");
-
-        // „Jetzt“ schreibt ebenfalls in den Verlauf, laesst `last_run` aber stehen.
-        run_now(&app, &routine).unwrap();
-        let state = load(&app.routines_file);
-        assert_eq!(state.routines[0].last_run, "2026-11-14 18:00");
-        assert_eq!(state.routines[0].history.len(), 2);
-        assert_eq!(state.routines[0].history[0].text, "Energieplan saver");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
-

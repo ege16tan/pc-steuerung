@@ -74,9 +74,9 @@ muss der letzte Schritt sein. Der Agent prüft alle 10 s und speichert
 der Verlauf speichert die letzten fünf Läufe.
 
 `admin` darf Routinen anlegen, ausfuehren und loeschen; `viewer` sieht sie nur.
-Im Simulationsmodus wird auch bei Routinen nur geloggt. Ein „Einschalten“ per
-Routine gibt es nicht: Der Agent laeuft nur, wenn der PC an ist (WoL braeuchte
-ein zweites Geraet oder einen RTC-Wake-Timer).
+Aktionen aus Routinen werden echt ausgefuehrt. Ein „Einschalten“ per Routine
+gibt es nicht: Der Agent laeuft nur, wenn der PC an ist (WoL braeuchte ein
+zweites Geraet oder einen RTC-Wake-Timer).
 
 ## Mehrere PCs (CORS)
 
@@ -162,7 +162,7 @@ per Checkbox „Mini-Agent im LAN erreichbar") und startet `pc-agent.exe`:
 
 - einmalig beim eigenen Start, wenn `ServiceAutoStart` in
   `desktop-settings.json` gesetzt ist (Checkbox „Service mit Windows starten",
-  Standard an, Echtbetrieb `PC_AGENT_SIMULATE=0`), oder
+  Standard an), oder
 - auf Anforderung von Desktop-App/Android (`POST /mini/start-main`).
 
 Ein bewusst gestoppter Service bleibt aus, bis er manuell oder beim naechsten
@@ -175,8 +175,6 @@ Service-Start/-Stop aendert ihn nicht. `scripts\start-agent.bat` und
 ## Umgebungsvariablen
 
 - `PC_AGENT_TOKEN`           Fallback-Schutz, wenn keine Zugangsdaten existieren.
-- `PC_AGENT_SIMULATE`        Standard im Agent-Binary: `1` (Simulation); `0` = echt.
-                              Die Desktop-App startet den Agenten mit `0`.
 - `PC_WOL_BROADCAST`         Broadcast-Ziel fuer `/wake` (Standard 192.168.1.255).
 - `PC_AGENT_PORT`            Optionaler Port (Standard 8000), z. B. fuer Tests.
 - `PC_AGENT_BIND`            Bind-Adresse (Standard `0.0.0.0`): `127.0.0.1` = nur PC,
@@ -199,18 +197,22 @@ Service-Start/-Stop aendert ihn nicht. `scripts\start-agent.bat` und
 
 `GET/POST /auto-logon` ermöglicht optional einen einmaligen Windows-Login nach
 Wake-on-LAN. Das Vormerken erfordert Admin-Rechte, die Kopfzeile
-`X-Allow-Insecure-Autologon: 1` und den eingerichteten Task `\\PC Agent WoL`.
-Im Simulationsmodus werden weder Registry noch Datei geändert. Das Kennwort
-wird unverschlüsselt über HTTP im LAN übertragen; Details und Grenzen stehen
-in `SECURITY.md` und `docs/decisions/ADR-002-windows-auto-logon.md`.
+`X-Allow-Insecure-Autologon: 1`, den eingerichteten Task `\\PC Agent WoL` und
+läuft nur von localhost (`127.0.0.1`/`::1`); Aufrufe aus dem LAN beantwortet der
+Agent mit 403. `GET /auto-logon` bleibt wie bisher erreichbar und liefert nie
+das Kennwort. Registry und `.reg`-Datei werden echt geschrieben. Das Kennwort
+wird unverschlüsselt per HTTP (kein TLS) lokal an den Agenten übertragen; die
+Task-Einrichtung erfolgt einmalig per UAC in der Web-UI am PC. Details und
+Grenzen stehen in `SECURITY.md` und
+`docs/decisions/ADR-002-windows-auto-logon.md`.
 
 ## Hinweise
 
 - Windows-Firewall: beim ersten Start einmalig Netzwerkzugriff erlauben
   (private Netzwerke), damit das Handy den Agent erreicht.
-- Sicherheitsschalter: Das Agent-Binary startet standardmaessig im
-  Simulationsmodus. Die Desktop-App startet fuer den normalen Betrieb mit
-  `PC_AGENT_SIMULATE=0`; der Modus kann danach ueber `POST /mode` umgeschaltet werden.
+- Echtbetrieb: Der Agent fuehrt Aktionen immer echt aus; einen Simulationsmodus
+  gibt es nicht mehr. Herunterfahren, Ruhezustand, Energieplan, WoL und
+  Auto-Login nur bewusst und mit ausdruecklicher Rueckfrage ausloesen.
 - `target/`, `agent.log*`, `token.json`, `device.json` und `credentials.json`
   sind ignoriert und duerfen nicht committet werden.
 
@@ -219,14 +221,15 @@ in `SECURITY.md` und `docs/decisions/ADR-002-windows-auto-logon.md`.
 - Einheitstests: PBKDF2-Kompatibilitaetsvektor, Basic Auth (inkl. Rollen),
   MAC-Parsing, WoL-Paket, Log-Format/Rotation, Query-Validierung, Ringpuffer,
   CORS-Allowlist.
-- Live-Test im Simulationsmodus: Setup, Auth (401/403/200), Status,
-  Shutdown/Abort/Hibernate, Energieplan, Wake (auch ungueltige MAC),
-  Ping, Events und Log wurden gegen die laufende EXE geprueft.
+- Integrationstests (`tests/http_endpoints.rs`): Sie starten die gebaute EXE mit
+  isoliertem Datenordner und pruefen nur lesende Endpunkte sowie Validierungs-
+  und Auth-Fehler (u. a. Status ohne `simulate`-Feld, entferntes `/mode`,
+  ungueltiger Shutdown-Delay); echte Aktionen werden nicht ausgeloest.
 - Phase 3 geprueft: `/events/stream` liefert `state` alle 2 s und `event`
   sofort; `viewer` bekommt 403 auf `/shutdown`, `/users` und DELETE, `admin`
   200; CORS-Preflight und -Kopfzeilen nur fuer erlaubte Origins.
-- Phase 4 geprueft: neun Unit-Tests fuer Zeitparsing, Wochentage, `last_run`,
-  `next_run`, Validierung und die Ausfuehrung (Simulation/Journal); Live-Test auf
+- Phase 4 geprueft: Unit-Tests fuer Zeitparsing, Wochentage, `last_run`,
+  `next_run`, Validierung und Journal; Live-Test auf
   Port 8123: Routine in der aktuellen
   Minute feuert innerhalb von 10 s (Ereignis `routine`), `next_in` zeigt den
   Folgetag, `POST /routines/{id}/run` fuehrt manuell aus, ungueltige Zeit -> 422,
