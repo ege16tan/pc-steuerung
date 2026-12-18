@@ -27,6 +27,10 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 
 Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 halten historische Release-Stände fest; sie beweisen nicht, dass die Komponenten im aktuellen Arbeitsbaum dieselbe Version haben.
 
+## Geprüfte Umgebung (19.12.2026)
+
+- **PC:** Windows 11 Pro, Version 26H2, Build 26300.10253 (Registry: `ProductName` = „Windows 10 Pro" aus Kompatibilitätsgründen, `EditionID` = Professional, `DisplayVersion` = 26H2, `CurrentBuild` = 26300, `UBR` = 10253; `cmd /c ver` = 10.0.26300.10253). Read-only per Registry und `ver` geprüft; Build ≥ 22000 kennzeichnet Windows 11.
+
 ## Betrieb und Sicherheit
 
 - Der Agent bindet standardmäßig an `0.0.0.0:8000`, damit Geräte im LAN zugreifen können. Die Windows-Firewall soll auf `LocalSubnet` begrenzt bleiben; keine Router-Portfreigabe.
