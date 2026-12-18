@@ -64,8 +64,13 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 
 ## Offen – Phase W4: Feinschliff, Barrierefreiheit, Bilder
 
-- [ ] Sichtprüfung Handy (≤ 520 px) / Tablet / Desktop 1440 px, Abstände der neuen
-      Kacheln (Systemwerte, Warnungen, Plugin-Detail)
+- [x] Sichtprüfung Handy (≤ 520 px) / Tablet / Desktop 1440 px, Abstände der neuen
+      Kacheln (Systemwerte, Warnungen, Plugin-Detail) – erledigt 18.12.2026:
+      Befunde B1–B5 aus `reports/ui-review-2026-12-16/` behoben (`<main>`-Container,
+      umbrechende Energieplan-Knöpfe inkl. passender Titelgröße, nicht mehr
+      gestreckter Plugin-Chip, Punkt+Text in aktiven Warnzeilen auf dem Handy,
+      einzeilige wischbare Tab-Leiste); neu geprüft in 25 Zuständen, Belege unter
+      `reports/ui-review-2026-12-19/`.
 - [ ] `aria`-Attribute für neue Schalter (`role="switch"` geprüft), Fokus-Reihenfolge,
       Kontrast der Statusfarben
 - [ ] Screenshots fürs README (Übersicht, Systemwerte, Warnungen, Plugin-Detail)

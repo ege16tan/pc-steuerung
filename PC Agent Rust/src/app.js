@@ -3183,6 +3183,8 @@ function selectTab(tab) {
     const on = button.dataset.tab === tab;
     button.classList.toggle('on', on);
     button.setAttribute('aria-selected', on ? 'true' : 'false');
+    // In der schmalen, horizontal scrollenden Leiste den aktiven Tab zeigen.
+    if (on && button.scrollIntoView) button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
   document.querySelectorAll('[data-tab]').forEach((el) => {
     if (el.classList.contains('tab')) return;
@@ -4549,6 +4551,12 @@ async function boot() {
   if (savedBtn) savedBtn.click();
 
   $('app').hidden = false;
+  // Beim Wiederherstellen des gespeicherten Tabs (z. B. „Einstellungen“ am Handy)
+  // sichtbar der aktive Reiter statt des linken Anfangs der Tab-Leiste.
+  const activeTabButton = document.querySelector('.tab.on');
+  if (activeTabButton && activeTabButton.scrollIntoView) {
+    activeTabButton.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
   await refreshIdentity();
   await tick();
   await refreshPlugin();

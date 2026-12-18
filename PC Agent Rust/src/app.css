@@ -72,8 +72,16 @@ h1 { margin: 0; font-size: 22px; letter-spacing: -.3px; }
 
 /* Raster */
 [hidden] { display: none !important; }
-.tabs { display: flex; gap: 6px; margin: 0 0 14px; flex-wrap: wrap; }
-.tab { background: var(--card); border: 1px solid var(--border); color: var(--fg); padding: 8px 14px; border-radius: 8px; cursor: pointer; font: inherit; }
+/* Tab-Leiste: eine Zeile, auf schmalen Geraeten horizontal wischbar statt
+   mehrzeilig umbrechend. Der Fokusrahmen liegt innen, damit der Scrollbereich
+   ihn nicht abschneidet. */
+.tabs {
+  display: flex; gap: 6px; margin: 0 0 14px; flex-wrap: nowrap;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+.tab { background: var(--card); border: 1px solid var(--border); color: var(--fg); padding: 8px 14px; border-radius: 8px; cursor: pointer; font: inherit; flex: 0 0 auto; white-space: nowrap; }
+.tab:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
 .tab.on { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
 .tab:hover { opacity: .85; }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(2, 1fr); margin-bottom: 14px; }
@@ -113,9 +121,13 @@ button.ghost { background: transparent; }
 .btns button { flex: 1; min-width: 96px; }
 
 /* Energieplan-Segmente */
-.plans { display: flex; gap: 6px; margin-top: auto; }
-.plans button { flex: 1; padding: 10px 4px; font-size: 12px; }
-.plans button.on { background: var(--blue); color: #06142e; border: 0; font-weight: 700; }
+/* Duerfen in schmalen Kacheln umbrechen (2+1 bzw. untereinander), statt
+   rechts aus der Kachel zu laufen; die Beschriftung bleibt einzeilig. */
+.plan-tile { container-type: inline-size; }
+#planName { font-size: clamp(14px, 13.2cqw, 22px); white-space: nowrap; }
+.plans { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.plans button { flex: 1 1 auto; padding: 10px 6px; font-size: 12px; white-space: nowrap; }
+.plans button.on { background: var(--blue); color: #06142e; border-color: var(--blue); font-weight: 700; }
 
 /* Timer-Ring */
 .ring { width: 96px; height: 96px; transform: rotate(-90deg); margin: auto; display: block; }
@@ -185,6 +197,8 @@ input:focus, select:focus { outline: 2px solid #2dd4bf55; border-color: var(--te
 @media (max-width: 520px) {
   .devrow { flex-wrap: wrap; }
   .devrow .grow { flex-basis: 100%; }
+  /* Punkt und Text bleiben in einer Zeile: 8px Punkt + 8px Abstand + Rest. */
+  .devrow .dot + .grow { flex-basis: calc(100% - 16px); }
 }
 
 /* Eigener Bestätigungsdialog statt window.confirm() */
@@ -215,6 +229,8 @@ input:focus, select:focus { outline: 2px solid #2dd4bf55; border-color: var(--te
 .meter > span.warn { background: var(--amb); }
 .meter > span.danger { background: var(--red); }
 .devrow .meter { margin-top: 6px; min-width: 90px; }
+/* Datentraegerliste: duenner Scrollbalken zeigt weitere Laufwerke an. */
+#sysDisks { scrollbar-width: thin; scrollbar-color: var(--line) transparent; overscroll-behavior: contain; }
 
 /* Ein/Aus-Schalter (Warnregeln) */
 .switch {
@@ -241,6 +257,8 @@ input:focus, select:focus { outline: 2px solid #2dd4bf55; border-color: var(--te
 }
 @media (max-width: 520px) { .ptiles { grid-template-columns: 1fr; } }
 .ptiles .tile { min-height: 0; border-radius: 16px; padding: 12px; gap: 4px; }
+/* Status-Chip bleibt ein Pill statt sich als Flex-Kind ueber die Kachel zu strecken. */
+.ptiles .tile > .chip { align-self: flex-start; }
 .ptiles .tile strong { font-size: 14px; }
 .ptiles .tile .lab { font-size: 11px; }
 .ptiles .tile .btns { margin-top: 8px; }
