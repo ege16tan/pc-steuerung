@@ -114,11 +114,17 @@ button {
 }
 button:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--blue); }
 button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
-button.go { background: linear-gradient(135deg, #0f766e, #14b8a6); border: 0; font-weight: 700; }
-button.stop { background: linear-gradient(135deg, #b91c1c, #ef4444); border: 0; font-weight: 700; }
+button.go { background: linear-gradient(135deg, #115e59, #0f766e); border: 0; font-weight: 700; color: #ffffff; }
+button.stop { background: linear-gradient(135deg, #b91c1c, #dc2626); border: 0; font-weight: 700; color: #ffffff; }
 button.ghost { background: transparent; }
 .btns { display: flex; gap: 8px; margin-top: auto; flex-wrap: wrap; }
 .btns button { flex: 1; min-width: 96px; }
+
+/* Einheitlicher Tastatur-Fokus (beide Themes). Der Abstand liegt innerhalb der
+   Kachel-Polsterung; die Tab-Leiste behaelt ihren nach innen gelegten Rahmen. */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid var(--teal); outline-offset: 2px;
+}
 
 /* Energieplan-Segmente */
 /* Duerfen in schmalen Kacheln umbrechen (2+1 bzw. untereinander), statt
@@ -150,7 +156,7 @@ input, select {
   font: inherit; font-size: 14px; padding: 11px 12px; border-radius: 12px;
   border: 1px solid var(--line); background: #0d1322; color: var(--text); width: 100%;
 }
-input:focus, select:focus { outline: 2px solid #2dd4bf55; border-color: var(--teal); }
+input:focus, select:focus { outline: 2px solid var(--teal); outline-offset: 2px; border-color: var(--teal); }
 .field { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .field > label { font-size: 13px; color: var(--mut); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
@@ -301,7 +307,7 @@ input:focus, select:focus { outline: 2px solid #2dd4bf55; border-color: var(--te
 .logrow { padding: 2px 0; }
 .logrow .lt { color: var(--mut); }
 .logrow.err { color: var(--red); }
-.logrow.err .lt { color: inherit; opacity: .8; }
+.logrow.err .lt { color: inherit; }
 .logrow .lbadge { font-weight: 700; }
 
 /* Barrierefreiheit */
@@ -334,8 +340,8 @@ input:focus, select:focus { outline: 2px solid #2dd4bf55; border-color: var(--te
   --primary-fg: #ffffff;
   --blue: #2563eb;
   --red: #c02626;
-  --amb: #a16207;
-  --grn: #15803d;
+  --amb: #92400e;
+  --grn: #166534;
 }
 :root[data-theme="light"] body {
   background: radial-gradient(900px 500px at 10% -10%, #dbe7ff, var(--bg) 60%) fixed;

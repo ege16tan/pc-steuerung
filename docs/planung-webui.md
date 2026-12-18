@@ -71,8 +71,14 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
       gestreckter Plugin-Chip, Punkt+Text in aktiven Warnzeilen auf dem Handy,
       einzeilige wischbare Tab-Leiste); neu geprüft in 25 Zuständen, Belege unter
       `reports/ui-review-2026-12-19/`.
-- [ ] `aria`-Attribute für neue Schalter (`role="switch"` geprüft), Fokus-Reihenfolge,
-      Kontrast der Statusfarben
+- [x] `aria`-Attribute für neue Schalter (`role="switch"` geprüft), Fokus-Reihenfolge,
+      Kontrast der Statusfarben – erledigt 18.12.2026: Warnregel-Schalter mit
+      regelbezogenem `aria-label` und Fokus-Wiederherstellung nach dem Neuaufbau;
+      Plugin-Einstellungs-Schalter per `label for` verknüpft; einheitliche
+      `:focus-visible`-Ringe; Pfeiltasten/Pos1/Ende in der Tab-Leiste; `button.go`,
+      `button.stop` und Light-Theme `--amb`/`--grn` kontrastreich (≥ 4,5:1, Werte
+      nachgerechnet). Offen als eigener Folgeschritt: Nichttext-Kontrast der
+      Schalter-Hintergründe (`.switch`).
 - [ ] Screenshots fürs README (Übersicht, Systemwerte, Warnungen, Plugin-Detail)
 - [x] Fußzeile der Web-UI aktualisieren, falls sie weiterhin eine alte Phase nennt.
       Erledigt 18.12.2026: Fußzeile lautet jetzt schlicht „PC Steuerung · Dashboard“.

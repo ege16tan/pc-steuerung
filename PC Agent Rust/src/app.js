@@ -1915,10 +1915,10 @@ function renderPluginSettings() {
     const value = settingValue(field);
     if (field.type === 'switch') {
       return '<div class="checkline">' +
-        '<button type="button" class="switch" role="switch" aria-checked="' +
+        '<button type="button" id="' + id + '" class="switch" role="switch" aria-checked="' +
         (value === true ? 'true' : 'false') + '" data-setting="' + key + '" aria-label="' +
         label + '"' + (write ? '' : ' disabled') + '></button>' +
-        '<label>' + label + '</label></div>';
+        '<label for="' + id + '">' + label + '</label></div>';
     }
     if (field.type === 'select') {
       const options = Array.isArray(field.options) ? field.options : [];
@@ -2728,28 +2728,35 @@ function renderWarnings() {
     : 'Diese Sitzung hat nur Lesezugriff.';
 }
 
+// Nur nach einem Klick auf einen Warnregel-Schalter: dessen ID, damit der
+// Fokus nach dem Neuaufbau in renderWarnRules() wieder dorthin zurueckkehrt.
+let pendingWarnFocusId = '';
+
 function renderWarnRules() {
   const box = $('warnRules');
   const data = state.warnings;
   if (!data) {
+    pendingWarnFocusId = '';
     box.innerHTML = '<div class="mut">Wird geladen …</div>';
     return;
   }
   const rules = Array.isArray(data.rules) ? data.rules : [];
   if (!rules.length) {
+    pendingWarnFocusId = '';
     box.innerHTML = '<div class="mut">Keine Regel angelegt – der Agent warnt dann nie.</div>';
     return;
   }
   const write = canWrite();
   box.innerHTML = rules.map((rule) => {
-    const label = rule.label || warnMetricShort(rule.metric);
+    const label = (rule.label && String(rule.label).trim()) || warnMetricShort(rule.metric);
     return '<div class="devrow" data-warn="' + esc(rule.id) + '">' +
       '<div class="grow">' + esc(label) +
       '<div class="sub">' + esc(warnMetricShort(rule.metric)) + ' ' +
       esc(warnRuleText(rule)) + '</div></div>' +
       (write
         ? '<button type="button" class="switch" role="switch" aria-checked="' +
-          (rule.enabled ? 'true' : 'false') + '" aria-label="Regel ein- oder ausschalten" ' +
+          (rule.enabled ? 'true' : 'false') + '" aria-label="Regel „' + esc(label) +
+          '“ ein- oder ausschalten" ' +
           'data-warn-toggle="' + esc(rule.id) + '"></button>' +
           '<button type="button" data-warn-remove="' + esc(rule.id) + '">Löschen</button>'
         : '<span class="chip">' + (rule.enabled ? 'an' : 'aus') + '</span>') +
@@ -2761,13 +2768,23 @@ function renderWarnRules() {
     if (!rule) return;
     button.onclick = () => saveWarningRules(rules.map((entry) => entry.id === rule.id
       ? Object.assign({}, entry, { enabled: !rule.enabled })
-      : entry));
+      : entry), rule.id);
   });
   box.querySelectorAll('[data-warn-remove]').forEach((button) => {
     const rule = rules.find((entry) => entry.id === button.dataset.warnRemove);
     if (!rule) return;
     button.onclick = () => removeWarningRule(rule, rules);
   });
+
+  // Fokus nur zurueckgeben, wenn der Schalter nach dem Neuaufbau noch existiert
+  // (nicht beim ersten Laden und nicht, wenn die Regel verschwunden ist).
+  if (pendingWarnFocusId) {
+    const focusId = pendingWarnFocusId;
+    pendingWarnFocusId = '';
+    const target = Array.prototype.find.call(box.querySelectorAll('[data-warn-toggle]'),
+      (button) => button.dataset.warnToggle === focusId);
+    if (target) target.focus({ preventScroll: true });
+  }
 }
 
 function renderWarnActive() {
@@ -2821,9 +2838,14 @@ function nextWarningId(rules, metric, op) {
   return 'regel-' + Date.now().toString(36);
 }
 
-/// Speichert den kompletten Regelsatz und lädt danach neu.
-async function saveWarningRules(rules) {
-  if (!guardWrite()) return;
+/// Speichert den kompletten Regelsatz und lädt danach neu. `focusId` ist die
+/// Regel-ID des ausgeloesten Schalters (nur beim Umschalten, nicht beim Anlegen/Loeschen).
+async function saveWarningRules(rules, focusId) {
+  pendingWarnFocusId = focusId || '';
+  if (!guardWrite()) {
+    pendingWarnFocusId = '';
+    return;
+  }
   const button = $('btnAddWarning');
   if (button) button.disabled = true;
   try {
@@ -2836,6 +2858,9 @@ async function saveWarningRules(rules) {
     if (button) button.disabled = false;
     await refreshWarnings();
     render();
+    // Falls die Liste nicht neu aufgebaut wurde, bleibt der Fokus ohnehin auf
+    // dem Schalter; eine uebrige Merk-ID darf nicht in spaetere Ticks wandern.
+    pendingWarnFocusId = '';
   }
 }
 
@@ -4540,6 +4565,25 @@ async function boot() {
   document.querySelectorAll('.tab').forEach((btn) => {
     btn.addEventListener('click', () => selectTab(btn.dataset.tab));
   });
+  // Pfeiltasten sowie Pos1/Ende wechseln den Tab (Tastaturbedienung der Leiste).
+  const tabList = document.querySelector('.tabs');
+  if (tabList) {
+    tabList.addEventListener('keydown', (event) => {
+      const tabs = Array.prototype.slice.call(tabList.querySelectorAll('.tab'));
+      const active = event.target.closest ? event.target.closest('.tab') : null;
+      const current = tabs.indexOf(active);
+      if (current < 0) return;
+      let next = -1;
+      if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabs.length - 1;
+      if (next < 0) return;
+      event.preventDefault();
+      tabs[next].focus();
+      selectTab(tabs[next].dataset.tab);
+    });
+  }
   // Gespeicherten Tab wiederherstellen (nur bekannte Tabs übernehmen)
   const knownTabs = Array.prototype.map.call(document.querySelectorAll('.tab'),
     (el) => el.dataset.tab);
