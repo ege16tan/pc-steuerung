@@ -424,6 +424,10 @@ fn sse_event(message: LiveMessage) -> SseEvent {
             .event("event")
             .json_data(event)
             .unwrap_or_else(|_| SseEvent::default().event("event").data("{}")),
+        LiveMessage::PluginOutput { id, output } => SseEvent::default()
+            .event("plugin-output")
+            .json_data(json!({ "id": id, "output": output }))
+            .unwrap_or_else(|_| SseEvent::default().event("plugin-output").data("{}")),
     }
 }
 

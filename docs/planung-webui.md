@@ -75,7 +75,12 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 
 - [ ] Sensoren über SSE mitliefern (`state`-Ereignis um `sensors` erweitern) statt
       5-s-Polling – nur wenn das Polling im Alltag stört
-- [ ] Plugin-Ausgabe per SSE statt 3-s-Polling (gleiche Bedingung)
+- [x] Plugin-Ausgabe per SSE statt 3-s-Polling (gleiche Bedingung) –
+      erledigt 18.12.2026: `LiveMessage::PluginOutput` → SSE-Event `plugin-output`
+      mit `{id, output}`; `push_line` verteilt die Pufferausgabe. Die UI hört darauf,
+      nur bei offener Detailansicht; der 3-s-Takt bleibt Fallback ohne SSE. Ein
+      20-s-Präsenz-Heartbeat (`GET .../output?lines=1`) hält den Idle-Timeout (D2)
+      am Leben, solange die Ansicht sichtbar ist.
 
 ## Offen – technische Kleinigkeiten
 

@@ -39,6 +39,7 @@ use sha2::{Digest, Sha256};
 
 use crate::app::App;
 use crate::journal::log_event;
+use crate::live::LiveMessage;
 
 /// So viele Ausgabezeilen werden je Plugin aufbewahrt.
 pub const OUTPUT_MAX: usize = 300;
@@ -1437,16 +1438,20 @@ pub fn describe(app: &Arc<App>) -> Vec<Value> {
         .collect()
 }
 
-/// Gibt eine Zeile aus (Ringpuffer + Journal fuer Ergebniszeilen).
+/// Gibt eine Zeile aus (Ringpuffer + Journal fuer Ergebniszeilen) und schickt
+/// die gesamte aktuelle Pufferausgabe live an offene SSE-Clients.
 pub fn push_line(app: &Arc<App>, id: &str, line: &str) {
-    {
+    let output = {
         let mut state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
         let buffer = state.output.entry(id.to_string()).or_default();
         buffer.push_back(line.to_string());
         while buffer.len() > OUTPUT_MAX {
             buffer.pop_front();
         }
-    }
+        // Lock erst droppen, dann publizieren (kein Deadlock).
+        buffer.iter().cloned().collect::<Vec<_>>().join("\n")
+    };
+    app.live.publish(LiveMessage::PluginOutput { id: id.to_string(), output });
     if line.starts_with('>') {
         let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
         log_event(app, &mut guard, "plugin", line.trim_start_matches('>').trim(), true);
@@ -2129,6 +2134,30 @@ mod tests {
         };
         let error = host_call(&host, "gibtesnicht", &Value::Null).unwrap_err();
         assert!(error.contains("Unbekannte Host-Funktion"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn push_line_sendet_plugin_output_ueber_live() {
+        let (app, dir) = test_app("live-plugin-output");
+        let mut rx = app.live.subscribe();
+        push_line(&app, "demo", "hallo");
+        match rx.try_recv().unwrap() {
+            LiveMessage::PluginOutput { id, output } => {
+                assert_eq!(id, "demo");
+                assert_eq!(output, "hallo");
+            }
+            other => panic!("unerwartete Nachricht: {other:?}"),
+        }
+        // Zweite Zeile: die Nachricht enthaelt den gesamten Puffer in Reihenfolge.
+        push_line(&app, "demo", "zweite");
+        match rx.try_recv().unwrap() {
+            LiveMessage::PluginOutput { id, output } => {
+                assert_eq!(id, "demo");
+                assert_eq!(output, "hallo\nzweite");
+            }
+            other => panic!("unerwartete Nachricht: {other:?}"),
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

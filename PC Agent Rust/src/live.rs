@@ -25,11 +25,13 @@ const CHANNEL_CAPACITY: usize = 64;
 /// So viele Ereignisse haengen am Rundruf (der Ringpuffer hat 50).
 const STATE_EVENTS: usize = 20;
 
-/// Eine Rundruf-Nachricht: entweder ein kompletter Stand oder ein einzelnes Ereignis.
+/// Eine Rundruf-Nachricht: ein kompletter Stand, ein einzelnes Ereignis oder
+/// die aktuelle Ausgabe eines Plugins (Ringpuffer, max. `OUTPUT_MAX` Zeilen).
 #[derive(Clone, Debug)]
 pub enum LiveMessage {
     State(Value),
     Event(Event),
+    PluginOutput { id: String, output: String },
 }
 
 /// Sender fuer Live-Updates plus die CORS-Allowlist.

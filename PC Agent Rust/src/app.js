@@ -23,8 +23,12 @@ const WARN_DURATION_MAX_S = 3600;
 // Wake & Auto-Login (ADR-002): der Agent verlangt diese Kopfzeile, weil das
 // Windows-Kennwort im Klartext ueber die Leitung geht. Ohne sie antwortet er 403.
 const AUTOLOGON_ALLOW_HEADER = 'X-Allow-Insecure-Autologon';
-// Plugins (Phasen B1/B2): Ausgabe nur bei offener Detailansicht, dann alle 3 s.
+// Plugins (Phasen B1/B2): Ausgabe nur bei offener Detailansicht. Live per SSE
+// (`plugin-output`), der 3-s-Takt ist nur Fallback, falls SSE nicht verfügbar ist.
 const PLUGIN_OUTPUT_MS = 3000;
+// Hält bei Live-SSE den Idle-Timeout (D2) am Leben, solange die
+// Plugin-Detailansicht sichtbar ist; nur Präsenz, keine Ausgabeanzeige.
+const PLUGIN_HEARTBEAT_MS = 20000;
 const PLUGIN_OUTPUT_LINES = 40;
 // Routinen (Phase E): 1-3 Schritte, Wartezeit vor einem Schritt hoechstens 300 s.
 const ROUTINE_MAX_STEPS = 3;
@@ -792,6 +796,7 @@ function mount() {
       stopSensors();
       stopWarnings();
       stopPluginDetailPolling();
+      stopPluginHeartbeat();
     } else {
       startLive();
       if (!state.live) startPolling();
@@ -1450,8 +1455,9 @@ function renderPluginTiles() {
 
 /* ---------------- Plugins: Detailansicht (Phasen B2/B4) ----------------
    Im selben Tab eingeblendet (`#pluginDetail`), „Zurück“ führt zum Raster.
-   Die Ausgabe wird nur hier abgefragt (3 s) – nie im Hintergrund, nie in
-   einem anderen Tab (Regel D1). */
+   Die Ausgabe kommt live per SSE (`plugin-output`); nur ohne SSE fragt die
+   Ansicht alle 3 s nach – nie im Hintergrund, nie in einem anderen Tab
+   (Regel D1). */
 
 function applyPluginDetailVisibility() {
   const overview = $('pluginOverview');
@@ -1510,6 +1516,7 @@ function closePluginDetail() {
   state.scanPathHint = '';
   state.scanPathError = false;
   stopPluginDetailPolling();
+  stopPluginHeartbeat();
   state.pluginTileSignature = '';
   applyPluginDetailVisibility();
   renderPluginTiles();
@@ -1785,10 +1792,12 @@ async function installPluginFromCatalog(id) {
   }
 }
 
-/* ---- Plugin-Ausgabe (3 s, nur bei offener Detailansicht) ---- */
+/* ---- Plugin-Ausgabe (Live per SSE, 3-s-Fallback ohne SSE) ---- */
 
 let pluginDetailTimer = null;
+let pluginHeartbeatTimer = null;
 
+/// Stoppt nur den 3-s-Fallback-Timer (nicht den D2-Heartbeat).
 function stopPluginDetailPolling() {
   if (pluginDetailTimer) {
     window.clearInterval(pluginDetailTimer);
@@ -1796,16 +1805,48 @@ function stopPluginDetailPolling() {
   }
 }
 
-/// Startet/stoppt den Ausgabe-Takt passend zu Tab, Detailansicht und Sichtbarkeit.
+/// Stoppt nur den D2-Heartbeat bei Live-SSE.
+function stopPluginHeartbeat() {
+  if (pluginHeartbeatTimer) {
+    window.clearInterval(pluginHeartbeatTimer);
+    pluginHeartbeatTimer = null;
+  }
+}
+
+/// Startet/stoppt Ausgabe-Takt und D2-Heartbeat passend zu Tab, Detailansicht,
+/// Sichtbarkeit und SSE-Zustand. Bei live stehendem SSE läuft kein 3-s-Takt,
+/// sondern nur der Heartbeat als Nutzungsnachweis (D2).
 function syncPluginDetailPolling() {
   const active = !document.hidden && state.activeTab === 'plugins' &&
     !!state.pluginDetail && state.pluginDetail.kind === 'plugin';
   if (!active) {
     stopPluginDetailPolling();
+    stopPluginHeartbeat();
     return;
   }
+  if (state.live) {
+    stopPluginDetailPolling();
+    if (!pluginHeartbeatTimer) {
+      pluginHeartbeatTimer = window.setInterval(pluginHeartbeat, PLUGIN_HEARTBEAT_MS);
+    }
+    return;
+  }
+  stopPluginHeartbeat();
   if (!pluginDetailTimer) {
     pluginDetailTimer = window.setInterval(refreshPluginOutput, PLUGIN_OUTPUT_MS);
+  }
+}
+
+/// D2-Nutzungsnachweis bei Live-SSE: `GET .../output` aktualisiert `last_seen`
+/// im Agenten, die Antwort wird verworfen und nicht angezeigt.
+async function pluginHeartbeat() {
+  const detail = state.pluginDetail;
+  if (!detail || detail.kind !== 'plugin') return;
+  if (document.hidden || state.activeTab !== 'plugins' || !state.live) return;
+  try {
+    await api('/plugins/' + encodeURIComponent(detail.id) + '/output?lines=1');
+  } catch (error) {
+    // still: Heartbeat-Fehler beeinflussen die Anzeige nicht
   }
 }
 
@@ -3446,6 +3487,8 @@ function stopLive() {
     liveWatchdog = null;
   }
   state.live = false;
+  // Ohne SSE (falls Detail sichtbar) auf den 3-s-Fallback wechseln.
+  syncPluginDetailPolling();
 }
 
 function applyState(payload) {
@@ -3493,6 +3536,8 @@ function startLive() {
     lastLiveAt = Date.now();
     state.live = true;
     stopPolling();
+    // SSE ist live: den 3-s-Fallback fuer die Plugin-Ausgabe stoppen.
+    syncPluginDetailPolling();
     try {
       applyState(JSON.parse(event.data));
     } catch (error) {
@@ -3508,11 +3553,33 @@ function startLive() {
     }
   });
 
+  source.addEventListener('plugin-output', (event) => {
+    let data;
+    try {
+      data = JSON.parse(event.data);
+    } catch (error) {
+      // kaputte Nachricht: ignorieren
+      return;
+    }
+    if (!data || !state.pluginDetail || state.pluginDetail.kind !== 'plugin' ||
+        state.pluginDetail.id !== data.id) {
+      return;
+    }
+    state.pluginOutput = typeof data.output === 'string'
+      ? data.output
+      : String(data.output || '');
+    state.pluginOutputError = '';
+    // Regel D1: nie im Hintergrund / fremden Tab rendern.
+    if (!document.hidden && state.activeTab === 'plugins') renderPluginOutput();
+  });
+
   source.onerror = () => {
     // EventSource verbindet selbst neu; bis dahin pollt die Oberflaeche.
     state.live = false;
     render();
     startPolling();
+    // Falls die Plugin-Detailansicht offen ist: 3-s-Fallback starten.
+    syncPluginDetailPolling();
   };
 
   liveWatchdog = window.setInterval(() => {
@@ -3708,6 +3775,7 @@ function resetData() {
   state.catalogInstalling = '';
   state.catalogSignature = '';
   stopPluginDetailPolling();
+  stopPluginHeartbeat();
   // Routinen: Vorlagen erneut laden, Verlauf zuklappen.
   state.routineTemplates = [];
   state.routineTemplatesLoaded = false;
