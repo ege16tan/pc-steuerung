@@ -18,6 +18,10 @@
   --red: #f87171;
   --amb: #fbbf24;
   --grn: #34d399;
+  /* Schalter: Track/Knopf mit >= 3:1 gegen Karte (--card, --card2) und Knopf. */
+  --switch-off: #687594;
+  --switch-on: #059669;
+  --switch-knob: #ffffff;
 }
 
 * { box-sizing: border-box; }
@@ -163,6 +167,11 @@ input:focus, select:focus { outline: 2px solid var(--teal); outline-offset: 2px;
 .row > * { flex: 1 1 160px; }
 .checkline { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
 .checkline input { width: auto; flex: 0 0 auto; }
+/* Checkboxen groesser als das native 13-px-Kaestchen; das Label bleibt Klickziel. */
+.checkline input[type="checkbox"] {
+  width: 18px; height: 18px; min-width: 18px; padding: 0; margin: 0;
+  flex: 0 0 auto; accent-color: var(--teal); cursor: pointer;
+}
 .checkline label { font-size: 13px; }
 
 /* Spiele */
@@ -241,18 +250,18 @@ input:focus, select:focus { outline: 2px solid var(--teal); outline-offset: 2px;
 /* Ein/Aus-Schalter (Warnregeln) */
 .switch {
   position: relative; width: 44px; height: 24px; padding: 0; flex: 0 0 auto;
-  border-radius: 99px; border: 1px solid var(--line); background: var(--line);
+  border-radius: 99px; border: 1px solid var(--switch-off); background: var(--switch-off);
 }
 .switch::after {
   content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
-  border-radius: 50%; background: #fff; transition: left .15s;
+  border-radius: 50%; background: var(--switch-knob); transition: left .15s;
 }
-.switch[aria-checked="true"] { background: var(--grn); border-color: var(--grn); }
+.switch[aria-checked="true"] { background: var(--switch-on); border-color: var(--switch-on); }
 .switch[aria-checked="true"]::after { left: 22px; }
 /* .devrow button setzt Polsterung – beim Schalter soll der Knopf zentriert sein. */
 .devrow button.switch { padding: 0; }
-.switch:hover:not(:disabled) { transform: none; border-color: var(--line); }
-.switch[aria-checked="true"]:hover:not(:disabled) { border-color: var(--grn); }
+.switch:hover:not(:disabled) { transform: none; border-color: var(--switch-off); }
+.switch[aria-checked="true"]:hover:not(:disabled) { border-color: var(--switch-on); }
 
 /* ---------------- Plugins-Raster und Routine-Schritte (Phasen B1/B2/E) ----------------
    Das Raster nutzt bewusst dieselbe .tile-Optik wie die Übersicht, nur kleiner;
@@ -342,6 +351,8 @@ input:focus, select:focus { outline: 2px solid var(--teal); outline-offset: 2px;
   --red: #c02626;
   --amb: #92400e;
   --grn: #166534;
+  --switch-off: #64748b;
+  --switch-on: #166534;
 }
 :root[data-theme="light"] body {
   background: radial-gradient(900px 500px at 10% -10%, #dbe7ff, var(--bg) 60%) fixed;

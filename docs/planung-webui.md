@@ -26,7 +26,7 @@ danach `dist\pc-agent.exe` ersetzen und Service neu starten.
   - [x] **Routinen** mit Ereignis-Auslösern, Bedingungen, Schrittkette samt
         Wartezeit, `next_run`, Verlauf, Vorlagen (`GET /routine-templates`)
 
-## Phase W1: Plugin-Katalog (teilweise erledigt)
+## Erledigt – Phase W1: Plugin-Katalog
 
 Die Web-UI zeigt installierte Plugins und den Marktplatz.
 
@@ -67,7 +67,7 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 - [x] „Automatisch"/`auto`-Schalter der Spiel-Optimierung sichtbar machen
       (`game-config.auto`)
 
-## Offen – Phase W4: Feinschliff, Barrierefreiheit, Bilder
+## Erledigt – Phase W4: Feinschliff, Barrierefreiheit, Bilder
 
 - [x] Sichtprüfung Handy (≤ 520 px) / Tablet / Desktop 1440 px, Abstände der neuen
       Kacheln (Systemwerte, Warnungen, Plugin-Detail) – erledigt 18.12.2026:
@@ -82,8 +82,12 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
       Plugin-Einstellungs-Schalter per `label for` verknüpft; einheitliche
       `:focus-visible`-Ringe; Pfeiltasten/Pos1/Ende in der Tab-Leiste; `button.go`,
       `button.stop` und Light-Theme `--amb`/`--grn` kontrastreich (≥ 4,5:1, Werte
-      nachgerechnet). Offen als eigener Folgeschritt: Nichttext-Kontrast der
-      Schalter-Hintergründe (`.switch`).
+      nachgerechnet). Nachtrag 19.12.2026: Auch der Nichttext-Kontrast der
+      `.switch`-Schalter ist behoben (eigene Theme-Variablen `--switch-off`,
+      `--switch-on`, `--switch-knob`; Track/Knopf und Track/Karte jeweils ≥ 3:1,
+      Minimum 3,36:1) und `.checkline`-Checkboxen sind 18 × 18 px mit
+      `accent-color: var(--teal)`. Finaler Lauf mit 25 Screenshots, 0 JS-Ausnahmen,
+      Tastatur-/Fokusprüfung und 215 grünen Rust-Tests: `reports/ui-final-2026-12-19/`.
 - [x] Screenshots fürs README (Übersicht, Systemwerte, Warnungen, Plugin-Detail) –
       erledigt 19.12.2026: acht aktuelle Aufnahmen (Desktop/Tablet/Handy, dunkel/hell)
       liegen unter `docs/screenshots/` und sind in `Readme.md` eingebunden; Vorlage
@@ -91,7 +95,7 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 - [x] Fußzeile der Web-UI aktualisieren, falls sie weiterhin eine alte Phase nennt.
       Erledigt 18.12.2026: Fußzeile lautet jetzt schlicht „PC Steuerung · Dashboard“.
 
-## Optional – Phase W5: Live statt Polling
+## Erledigt – Phase W5: Live statt Polling
 
 - [x] Sensoren über SSE mitliefern (`state`-Ereignis um `sensors` erweitern) statt
       5-s-Polling – erledigt 18.12.2026: `live::state_message` liest die Sensoren
@@ -105,7 +109,7 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
       20-s-Präsenz-Heartbeat (`GET .../output?lines=1`) hält den Idle-Timeout (D2)
       am Leben, solange die Ansicht sichtbar ist.
 
-## Offen – technische Kleinigkeiten
+## Erledigt – technische Kleinigkeiten
 
 - [x] `warnings.rs`: UI und Backend-Grenze gegentesten; das Backend begrenzt auf 3600 s.
       Erledigt 18.12.2026: UI prüft jetzt ebenfalls gegen `WARN_DURATION_MAX_S = 3600`

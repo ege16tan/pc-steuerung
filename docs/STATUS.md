@@ -1,4 +1,4 @@
-# Projektstatus – 15.12.2026
+# Projektstatus – 19.12.2026
 
 Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orientierung, kein Ersatz für die technischen Details in `AGENTS.md` und den Komponenten-READMEs.
 
@@ -42,9 +42,9 @@ Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 h
 ## Bekannte offene Doku-/Produktarbeit
 
 - Versionsnummern und Android-versionCode zwischen Agent (0.17.0), Desktop/Installer (0.20.0) und App (0.20.0) abstimmen, bevor ein Release gebaut wird.
-- Web-UI visuell auf Handy, Tablet und Desktop prüfen; Tastaturfokus und Statusfarben prüfen.
+- Web-UI: Sichtprüfung auf Handy (390 px), Tablet (768 px) und Desktop (1440 px) sowie Tastaturfokus, `aria`-Schalter und Statusfarben sind am 18./19.12.2026 erfolgt und behoben (B1–B5, Kontraste ≥ 4,5:1 für Text, Schalter ≥ 3:1; Belege unter `reports/ui-review-2026-12-19/` und `reports/ui-final-2026-12-19/`).
 - Screenshots für das README: erstellt am 19.12.2026 (`docs/screenshots/`, in `Readme.md` eingebunden).
-- `docs/planung-webui.md` enthält noch offene Punkte; SSE für Sensoren/Plugin-Ausgabe ist optional.
+- `docs/planung-webui.md`: alle Punkte erledigt, inklusive SSE für Sensoren und Plugin-Ausgabe (Live-`state` mit `sensors`, Event `plugin-output`), Offline-Katalog-Fallback, Barrierefreiheit und Screenshots.
 - Home-Assistant-/Tasker-Integration ist als Doku und Beispiele über die vorhandene REST-API umgesetzt (Anleitung `integration-home-assistant-tasker.md`, HA-Paket `integration/home-assistant-package.yaml`, Stand 19.12.2026); kein neuer Agent-Endpunkt, keine neue Abhängigkeit.
 
 ## Dokumentationseinstieg

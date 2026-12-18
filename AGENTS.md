@@ -155,8 +155,10 @@ Status).
   in den Datenordner geschrieben und sind danach normal bearbeitbar/deinstallierbar.
   Pakete für den Marktplatz sind JSON (`plugin.json` + Dateien), Katalog:
   `plugin-catalog/plugins.json` im Repo (URL `CATALOG_URL` in `jsplugins.rs`),
-  Download per `curl.exe`. Ausgabe-Ringpuffer 300 Zeilen, Ergebniszeilen mit `>`
-  landen zusätzlich im Journal.
+  Download per `curl.exe`. Der eingebettete Offline-Fallback ist dieselbe Datei
+  per `include_str!` (4 Einträge, Stand 19.12.2026): ohne Netz zeigt der Marktplatz
+  diese Einträge; die Installation selbst braucht weiterhin Internet. Ausgabe-Ringpuffer
+  300 Zeilen, Ergebniszeilen mit `>` landen zusätzlich im Journal.
 - **Steam + Millennium (18.11.2026, Feinschliff 19.11.2026, Vereinfachung 29.11.2026):**
   `src/steam.rs` liest read-only die Steam-Installation (Registry
   `HKCU\Software\Valve\Steam`, Fallback-Pfade), `steamapps\libraryfolders.vdf` und
@@ -239,12 +241,20 @@ Status).
   `src/app.css`, `src/app.js` – per `include_str!` im Binary, ohne Login unter `/`,
   `/app.css`, `/app.js`. **Phase 3:** SSE unter `GET /events/stream` (Rundruf alle 2 s
   als `state`, neue Log-Einträge sofort als `event`; UI fällt bei Fehler auf Polling
-  zurück), Geräteliste im Browser (localStorage `pcDevices`/`pcActiveDevice`, fremde
+  zurück). **Seit 19.12.2026** enthält `state` zusätzlich `sensors` (dieselbe Struktur
+  wie `GET /sensors`, in `spawn_blocking` gelesen, bei Fehler `null`); neue
+  Plugin-Ausgabezeilen kommen sofort als Event `plugin-output` mit `{id, output}`
+  (`push_line` verteilt den Ringpuffer). Die UI nutzt SSE live und schaltet die
+  jeweiligen Takt-Fallbacks (Sensoren 5 s, Plugin-Ausgabe 3 s) nur ohne SSE ein;
+  ein 20-s-Heartbeat (`GET /plugins/{id}/output?lines=1`) hält bei offener
+  Plugin-Detailansicht den Idle-Timeout (D2) am Leben. Geräteliste im Browser
+  (localStorage `pcDevices`/`pcActiveDevice`, fremde
   Agenten brauchen `PC_AGENT_CORS`), Rollen `admin`/`viewer` in `credentials.json`
   (`users`-Liste, `WriteAuth` → 403 für viewer; Kachel „Benutzer & Rechte“).
 - **Web-UI (23.11.2026, Kachel-Rework gespiegelt):** Tabs Übersicht, **Wake & Login**
   (ADR-002: Status, Vormerken/Aufheben, getrenntes „Jetzt wecken“), **Systemwerte**
-  (`GET /sensors`, Takt 5 s nur bei offenem Tab), **Warnungen** (Regeln lesen,
+  (live aus dem SSE-`state`; `GET /sensors` nur als 5-s-Fallback ohne SSE, nie im
+  Hintergrund), **Warnungen** (Regeln lesen,
   bearbeiten mit `POST /warnings`, aktive und ausgelöste Warnungen, Takt 30 s),
   Routinen (Ereignis-Auslöser, Bedingungen, Schritte mit Wartezeit, `next_run`,
   Verlauf, Vorlagen aus `GET /routine-templates`), Plugins (Kachelraster, Detail mit
