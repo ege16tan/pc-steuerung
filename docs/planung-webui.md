@@ -37,7 +37,12 @@ Die Web-UI zeigt installierte Plugins und den Marktplatz.
 - [x] „Entfernen" gibt es schon in der Detailansicht (`DELETE /plugins/{id}`) –
       im Katalog installierte Einträge als „installiert" markieren
 - [x] Abnahme: Installation und Entfernen aktualisieren die Ansicht.
-- [ ] Offline-Fallback mit Katalogeinträgen ergänzen; aktuell ist der eingebettete Fallback leer.
+- [x] Offline-Fallback mit Katalogeinträgen ergänzen; aktuell ist der eingebettete Fallback leer.
+      Erledigt 19.12.2026: `DEFAULT_CATALOG` bettet `plugin-catalog/plugins.json` per
+      `include_str!` ein (4 Einträge: game-optimizer, system-monitor,
+      steam-millennium, millennium-live); Test
+      `eingebetteter_katalog_fallback_enthaelt_alle_eintraege`. Ohne Netz werden die
+      Einträge angezeigt; die Installation selbst braucht weiterhin Internet.
 
 ## Erledigt – Phase W2: Log wie in der Android-App (Phase F)
 

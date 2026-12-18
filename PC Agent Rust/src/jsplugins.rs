@@ -1177,11 +1177,9 @@ impl Default for CatalogEntry {
     }
 }
 
-/// Einbetteter Fallback, falls das Repository nicht erreichbar ist.
-const DEFAULT_CATALOG: &str = r#"{
-  "catalogVersion": 1,
-  "plugins": []
-}"#;
+/// Einbetteter Fallback aus plugin-catalog/plugins.json, falls das Repository
+/// nicht erreichbar ist.
+const DEFAULT_CATALOG: &str = include_str!("../../plugin-catalog/plugins.json");
 
 /// Katalog vom Server laden; bei Fehlern den eingebauten Stand nehmen.
 pub fn catalog(app: &App) -> Vec<CatalogEntry> {
@@ -2313,6 +2311,36 @@ mod tests {
             .eval(Source::from_bytes(b"typeof pc.steam === 'function'"))
             .expect("Pruefung laeuft");
         assert!(check.to_boolean(), "pc.steam() fehlt im Vorspann");
+    }
+
+    #[test]
+    fn eingebetteter_katalog_fallback_enthaelt_alle_eintraege() {
+        let entries = parse_catalog(DEFAULT_CATALOG);
+        assert_eq!(
+            entries.len(),
+            4,
+            "Katalog-Fallback sollte die 4 Katalogeintraege liefern"
+        );
+        for id in [
+            "game-optimizer",
+            "system-monitor",
+            "steam-millennium",
+            "millennium-live",
+        ] {
+            assert!(
+                entries.iter().any(|entry| entry.id == id),
+                "Eintrag {id} fehlt im Fallback"
+            );
+        }
+        for entry in &entries {
+            assert!(!entry.id.trim().is_empty(), "id fehlt");
+            assert!(
+                !entry.name.trim().is_empty(),
+                "name fehlt bei {}",
+                entry.id
+            );
+            assert!(!entry.url.trim().is_empty(), "url fehlt bei {}", entry.id);
+        }
     }
 
     #[test]
