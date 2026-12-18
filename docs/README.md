@@ -26,6 +26,7 @@ Dieser Ordner enthält die technische Dokumentation des Projekts. Für den schne
 | [`architecture/installer-und-updates.md`](architecture/installer-und-updates.md) | Updatefähiger Inno-Setup-Installer (Upgrade, Prozesse stoppen, Daten erhalten) |
 | [`decisions/ADR-001-desktop-app.md`](decisions/ADR-001-desktop-app.md) | Desktop-App mit Fenster und Tray; Service-Autostart über Mini-Agent (Nachtrag 2026-12-15) |
 | [`decisions/ADR-002-windows-auto-logon.md`](decisions/ADR-002-windows-auto-logon.md) | One-Shot-Auto-Login nach Wake-on-LAN |
+| [`integration-home-assistant-tasker.md`](integration-home-assistant-tasker.md) | Home Assistant und Tasker über die vorhandene HTTP-API anbinden; kopierfertiges [HA-Paket](integration/home-assistant-package.yaml) |
 | [`projektstruktur.md`](projektstruktur.md) | Vorschlag zur Projekt- und Vault-Struktur; nicht verbindlich |
 
 ## Release-Notizen und Befunde

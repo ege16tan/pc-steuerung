@@ -197,6 +197,11 @@ Shizuku muss laufen und der App ausdrücklich autorisiert werden.
 | GET | `/pairing-qr.svg` | QR-Code ohne Zugangsdaten |
 | POST | `/setup` | Zugangsdaten anlegen (nur localhost) |
 
+Home Assistant und Tasker lassen sich über dieselbe HTTP-API anbinden (REST-Sensoren,
+REST-Commands, Tasker-HTTP-Request) – ohne Add-on oder Cloud. Anleitung:
+[Home Assistant und Tasker einbinden](docs/integration-home-assistant-tasker.md),
+kopierfertiges Paket: [`docs/integration/home-assistant-package.yaml`](docs/integration/home-assistant-package.yaml).
+
 ## Sicherheit
 
 - **Basic Auth** für alle LAN-Zugriffe; Passwort nur als **PBKDF2-Hash**

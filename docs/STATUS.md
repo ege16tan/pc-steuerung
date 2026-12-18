@@ -45,7 +45,7 @@ Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 h
 - Web-UI visuell auf Handy, Tablet und Desktop prüfen; Tastaturfokus und Statusfarben prüfen.
 - Screenshots für das README: erstellt am 19.12.2026 (`docs/screenshots/`, in `Readme.md` eingebunden).
 - `docs/planung-webui.md` enthält noch offene Punkte; SSE für Sensoren/Plugin-Ausgabe ist optional.
-- Home-Assistant-/Tasker-Integration ist noch nicht umgesetzt.
+- Home-Assistant-/Tasker-Integration ist als Doku und Beispiele über die vorhandene REST-API umgesetzt (Anleitung `integration-home-assistant-tasker.md`, HA-Paket `integration/home-assistant-package.yaml`, Stand 19.12.2026); kein neuer Agent-Endpunkt, keine neue Abhängigkeit.
 
 ## Dokumentationseinstieg
 

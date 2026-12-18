@@ -90,7 +90,7 @@
       `tests/http_endpoints.rs` existiert)
 - [x] CI über GitHub Actions (`.github/workflows/checks.yml`)
 - [x] Screenshots fürs README (19.12.2026: `docs/screenshots/`, eingebunden in `Readme.md`)
-- [ ] Home-Assistant-/Tasker-Integration
+- [x] Home-Assistant-/Tasker-Integration (19.12.2026: Doku + HA-Paket über die vorhandene REST-API, keine Änderung am Agenten)
 
 
 ## Stand 02.12.2026

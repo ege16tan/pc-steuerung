@@ -1,0 +1,175 @@
+# =============================================================================
+# PC Steuerung - Home-Assistant-Paket (REST-Sensoren + REST-Commands)
+# =============================================================================
+# Nutzt ausschliesslich die vorhandene HTTP-API des Agenten (Port 8000).
+# Kein Add-on, kein Cloud-Dienst, keine zusaetzliche Abhaengigkeit im Agenten.
+#
+# Vor dem Einbinden anpassen:
+#   1. <PC-IP> durch die LAN-IP des PCs ersetzen (z. B. 192.168.1.50).
+#   2. In secrets.yaml ergaenzen (niemals hier eintragen):
+#        pc_agent_user: "DEIN_BENUTZER"
+#        pc_agent_password: "DEIN_PASSWORT"
+#      Fuer schreibende Befehle (rest_command) braucht der Benutzer die Rolle
+#      "admin"; "viewer" darf nur lesen und bekommt bei POST 403.
+#   3. Datei nach packages/pc_steuerung.yaml kopieren und in configuration.yaml
+#      einbinden, z. B.:
+#        homeassistant:
+#          packages: !include_dir_named packages
+#      Danach die REST-Integrationen neu laden oder Home Assistant neu starten.
+#
+# Hinweis: Der Agent spricht HTTP (Klartext) und ist nur fuer das Heimnetz
+# gedacht. Der Header X-PC-Steuerung ist nur fuer POSTs von localhost noetig;
+# aus dem LAN genuet Basic Auth. Anleitung: docs/integration-home-assistant-tasker.md
+# =============================================================================
+
+rest:
+  # --- Status: online, Energieplan, laufender Countdown ----------------------
+  - resource: "http://<PC-IP>:8000/status"
+    authentication: basic
+    username: !secret pc_agent_user
+    password: !secret pc_agent_password
+    scan_interval: 15
+    timeout: 5
+    sensor:
+      # pending_shutdown = verbleibende Sekunden (0 = kein Countdown),
+      # pending_seconds = geplante Gesamtdauer.
+      - name: "PC Energieplan"
+        unique_id: pc_steuerung_energieplan
+        value_template: "{{ value_json.power_plan | default('unbekannt') }}"
+        json_attributes:
+          - host
+          - device_name
+          - pending_shutdown
+          - pending_seconds
+          - wol_enabled
+          - role
+    binary_sensor:
+      - name: "PC Agent erreichbar"
+        unique_id: pc_steuerung_agent_erreichbar
+        device_class: connectivity
+        value_template: "{{ value_json.online | default(false) }}"
+      - name: "PC Herunterfahren geplant"
+        unique_id: pc_steuerung_shutdown_geplant
+        value_template: "{{ (value_json.pending_shutdown | default(0)) | int(0) > 0 }}"
+
+  # --- Messwerte: CPU, RAM, Laufzeit -----------------------------------------
+  # Die erste Antwort von /metrics liefert cpu_percent: null; bis zum ersten
+  # echten Messwert bleibt sensor.pc_cpu_auslastung deshalb unavailable.
+  - resource: "http://<PC-IP>:8000/metrics"
+    authentication: basic
+    username: !secret pc_agent_user
+    password: !secret pc_agent_password
+    scan_interval: 30
+    timeout: 5
+    sensor:
+      - name: "PC CPU-Auslastung"
+        unique_id: pc_steuerung_cpu_auslastung
+        unit_of_measurement: "%"
+        state_class: measurement
+        availability: "{{ value_json.cpu_percent is number }}"
+        value_template: "{{ value_json.cpu_percent }}"
+      - name: "PC RAM-Auslastung"
+        unique_id: pc_steuerung_ram_auslastung
+        unit_of_measurement: "%"
+        state_class: measurement
+        value_template: "{{ value_json.ram_percent }}"
+      - name: "PC RAM belegt"
+        unique_id: pc_steuerung_ram_belegt
+        unit_of_measurement: "MiB"
+        device_class: data_size
+        state_class: measurement
+        value_template: "{{ value_json.ram_used_mb }}"
+      - name: "PC Laufzeit"
+        unique_id: pc_steuerung_laufzeit
+        unit_of_measurement: "s"
+        device_class: duration
+        value_template: "{{ value_json.uptime_s }}"
+
+# --- Schreibende Befehle (nur Rolle admin; Aktionen sind echt!) --------------
+# Aufruf aus Automation/Skript/Button:
+#   action: rest_command.pc_agent_shutdown
+#   data:
+#     delay: 60
+rest_command:
+  # Herunterfahren mit Verzoegerung in Sekunden (0..86400); ohne delay gilt 60.
+  pc_agent_shutdown:
+    url: "http://<PC-IP>:8000/shutdown?delay={{ delay | default(60) | int }}"
+    method: POST
+    authentication: basic
+    username: !secret pc_agent_user
+    password: !secret pc_agent_password
+
+  # Laufendes Herunterfahren abbrechen (200 nur, wenn ein Countdown lief).
+  pc_agent_abort:
+    url: "http://<PC-IP>:8000/abort"
+    method: POST
+    authentication: basic
+    username: !secret pc_agent_user
+    password: !secret pc_agent_password
+
+  # Ruhezustand (echt, sofort).
+  pc_agent_hibernate:
+    url: "http://<PC-IP>:8000/hibernate"
+    method: POST
+    authentication: basic
+    username: !secret pc_agent_user
+    password: !secret pc_agent_password
+
+  # Energieplan: plan = high | balanced | saver; ohne plan gilt balanced.
+  pc_agent_power_plan:
+    url: "http://<PC-IP>:8000/power-plan?name={{ plan | default('balanced') }}"
+    method: POST
+    authentication: basic
+    username: !secret pc_agent_user
+    password: !secret pc_agent_password
+
+  # Routine sofort starten; routine_id aus GET /routines (z. B. r-1a2b3c4d).
+  pc_agent_routine_run:
+    url: "http://<PC-IP>:8000/routines/{{ routine_id }}/run"
+    method: POST
+    authentication: basic
+    username: !secret pc_agent_user
+    password: !secret pc_agent_password
+
+# =============================================================================
+# Beispiel: Lovelace-Karte (Button) - in eine Dashboard-YAML einfuegen,
+# z. B. ueber "Dashboard bearbeiten -> Karte hinzufuegen -> YAML-Editor".
+# Aeltere Home-Assistant-Versionen (< 2024.8) nutzen statt "perform-action"
+# das alte "action: call-service" mit "service:" und "service_data:".
+# =============================================================================
+# type: vertical-stack
+# cards:
+#   - type: entities
+#     title: PC Steuerung
+#     entities:
+#       - binary_sensor.pc_agent_erreichbar
+#       - sensor.pc_energieplan
+#       - sensor.pc_cpu_auslastung
+#       - sensor.pc_ram_auslastung
+#       - binary_sensor.pc_herunterfahren_geplant
+#   - type: horizontal-stack
+#     cards:
+#       - type: button
+#         name: Herunterfahren (60 s)
+#         icon: mdi:power
+#         tap_action:
+#           action: perform-action
+#           perform_action: rest_command.pc_agent_shutdown
+#           data:
+#             delay: 60
+#           confirmation:
+#             text: PC wirklich in 60 Sekunden herunterfahren?
+#       - type: button
+#         name: Abbrechen
+#         icon: mdi:cancel
+#         tap_action:
+#           action: perform-action
+#           perform_action: rest_command.pc_agent_abort
+#       - type: button
+#         name: Ruhezustand
+#         icon: mdi:sleep
+#         tap_action:
+#           action: perform-action
+#           perform_action: rest_command.pc_agent_hibernate
+#           confirmation:
+#             text: PC wirklich in den Ruhezustand versetzen?
