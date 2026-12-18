@@ -18,6 +18,8 @@ const LIVE_TIMEOUT_MS = 8000;
 const SENSORS_MS = 5000;
 const WARNINGS_MS = 30000;
 const WARN_RULES_MAX = 20;
+// Grenze aus `warnings::DURATION_MAX_S` im Agenten (validiert mit 422).
+const WARN_DURATION_MAX_S = 3600;
 // Wake & Auto-Login (ADR-002): der Agent verlangt diese Kopfzeile, weil das
 // Windows-Kennwort im Klartext ueber die Leitung geht. Ohne sie antwortet er 403.
 const AUTOLOGON_ALLOW_HEADER = 'X-Allow-Insecure-Autologon';
@@ -2667,7 +2669,8 @@ function renderWarnings() {
   $('warnEditor').hidden = !canWrite();
   $('warnFormHint').textContent = canWrite()
     ? 'Höchstens ' + WARN_RULES_MAX +
-      ' Regeln. Dauer in Sekunden – mehr als 3600 s lehnt der Agent ab.'
+      ' Regeln. Dauer in Sekunden – mehr als ' + WARN_DURATION_MAX_S +
+      ' s lehnt der Agent ab.'
     : 'Diese Sitzung hat nur Lesezugriff.';
 }
 
@@ -2794,8 +2797,8 @@ async function addWarningRule() {
     showBanner('Die Schwelle muss eine Zahl zwischen 0 und 100 sein (Prozent).', 'warn');
     return;
   }
-  if (!durationRaw || !isFinite(duration) || duration < 0 || duration > 86400) {
-    showBanner('Die Dauer muss zwischen 0 und 86400 Sekunden liegen.', 'warn');
+  if (!durationRaw || !isFinite(duration) || duration < 0 || duration > WARN_DURATION_MAX_S) {
+    showBanner('Die Dauer muss zwischen 0 und ' + WARN_DURATION_MAX_S + ' Sekunden liegen.', 'warn');
     return;
   }
   const rules = ((state.warnings && state.warnings.rules) || []).slice();

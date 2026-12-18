@@ -630,6 +630,56 @@ fn warnings_schreiben_braucht_csrf_kopfzeile() {
     expect_status(&restored, 200, "POST /warnings (zuruecksetzen)");
 }
 
+/// 5b) POST /warnings: Dauer-Grenze des Agenten (3600 s ok, 3601 s -> 422).
+#[test]
+fn warnings_dauer_grenze_am_endpunkt() {
+    let Some(agent) = Agent::start() else { return };
+
+    let before = agent.get("/warnings").json();
+    let original = before["rules"].clone();
+    assert!(
+        original.is_array(),
+        "Regelsatz fehlt vor dem Speichern: {before}"
+    );
+
+    let draft = |duration_s: u64| {
+        json!({
+            "rules": [{
+                "id": "test-dauer",
+                "label": "Testdauer",
+                "metric": "cpu_percent",
+                "op": ">",
+                "threshold": 75.0,
+                "duration_s": duration_s,
+                "enabled": true
+            }]
+        })
+        .to_string()
+    };
+
+    let too_long = agent.post("/warnings", Some(&draft(3601)));
+    expect_status(&too_long, 422, "POST /warnings mit duration_s 3601");
+    let unchanged = agent.get("/warnings").json();
+    assert_eq!(
+        unchanged["rules"], original,
+        "zu lange Dauer darf den Regelsatz nicht aendern: {unchanged}"
+    );
+
+    let at_limit = agent.post("/warnings", Some(&draft(3600)));
+    expect_status(&at_limit, 200, "POST /warnings mit duration_s 3600");
+    let after = agent.get("/warnings").json();
+    assert_eq!(
+        after["rules"][0]["duration_s"],
+        json!(3600),
+        "Grenze 3600 s nicht gespeichert: {after}"
+    );
+
+    // Aufraeumen: den vorherigen Regelsatz zurueckschreiben.
+    let restore = json!({ "rules": original }).to_string();
+    let restored = agent.post("/warnings", Some(&restore));
+    expect_status(&restored, 200, "POST /warnings (zuruecksetzen)");
+}
+
 /// 6) Abgeschalteter Simulations-Endpunkt und ungueltige Shutdown-Parameter
 ///    werden abgewiesen, ohne eine echte Aktion auszuloesen.
 #[test]

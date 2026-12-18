@@ -79,7 +79,10 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 
 ## Offen – technische Kleinigkeiten
 
-- [ ] `warnings.rs`: UI und Backend-Grenze gegentesten; das Backend begrenzt auf 3600 s.
+- [x] `warnings.rs`: UI und Backend-Grenze gegentesten; das Backend begrenzt auf 3600 s.
+      Erledigt 18.12.2026: UI prüft jetzt ebenfalls gegen `WARN_DURATION_MAX_S = 3600`
+      (vorher fälschlich 86400), Unit-Test für 3600/3601 und HTTP-Test
+      `warnings_dauer_grenze_am_endpunkt` (422 bei 3601 s, 200 bei 3600 s).
 - [x] `.pluginRow` in `app.css` ist ungenutzt (aufräumen oder wiederverwenden) –
       am 18.12.2026 geprüft: in `app.css` und im übrigen `PC Agent Rust` nicht
       mehr auffindbar (0 Treffer), nichts zu entfernen.

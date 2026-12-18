@@ -639,6 +639,16 @@ mod tests {
     }
 
     #[test]
+    fn validierung_prueft_dauer_grenze() {
+        let at_limit = rule("x", "ram_percent", ">", 90.0, DURATION_MAX_S);
+        let rules = validate(vec![at_limit]).unwrap();
+        assert_eq!(rules[0].duration_s, DURATION_MAX_S);
+
+        let over_limit = rule("x", "ram_percent", ">", 90.0, DURATION_MAX_S + 1);
+        assert!(validate(vec![over_limit]).is_err());
+    }
+
+    #[test]
     fn validierung_ergaenzt_fehlenden_namen() {
         let mut incomplete = rule("ram", "ram_percent", ">", 90.0, 60);
         incomplete.label = "  ".to_string();
@@ -653,7 +663,6 @@ mod tests {
         assert!(rules.iter().all(|rule| !rule.label.is_empty()));
     }
 }
-
 
 
 
