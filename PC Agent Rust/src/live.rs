@@ -111,6 +111,11 @@ pub fn cors_origins_from_env() -> Vec<String> {
 }
 
 /// Kompletter Stand fuer die Rundruf-Nachricht.
+///
+/// Die Sensorwerte kommen aus derselben Quelle wie `GET /sensors`. Lesen
+/// blockiert (Datentraeger, `nvidia-smi`), laeuft deshalb in `spawn_blocking`.
+/// Scheitert der Blocking-Task, bleibt `"sensors": null`; der uebrige Stand
+/// wird trotzdem gesendet.
 pub async fn state_message(app: &SharedApp) -> LiveMessage {
     let status = crate::routes::status_payload(app).await;
     let metrics = crate::metrics::read(&app.metrics);
@@ -118,11 +123,33 @@ pub async fn state_message(app: &SharedApp) -> LiveMessage {
         let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.events.iter().take(STATE_EVENTS).cloned().collect::<Vec<_>>()
     };
-    LiveMessage::State(serde_json::json!({
+    let worker = std::sync::Arc::clone(app);
+    let sensors = match tokio::task::spawn_blocking(move || {
+        crate::sensors::read(&worker.sensors, worker.as_ref())
+    })
+    .await
+    {
+        Ok(sensors) => serde_json::to_value(&sensors).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    };
+    LiveMessage::State(build_state(status, metrics, events, sensors))
+}
+
+/// Baut das `state`-JSON des SSE-Stroms. `status`, `metrics` und `events`
+/// bleiben unveraendert; `sensors` hat dieselbe Struktur wie `GET /sensors`
+/// (oder `null`, wenn die Sensor-Lesung fehlgeschlagen ist).
+fn build_state(
+    status: Value,
+    metrics: crate::metrics::Metrics,
+    events: Vec<Event>,
+    sensors: Value,
+) -> Value {
+    serde_json::json!({
         "status": status,
         "metrics": metrics,
         "events": events,
-    }))
+        "sensors": sensors,
+    })
 }
 
 /// Hintergrund-Schleife: alle zwei Sekunden ein Rundruf, aber nur solange
@@ -178,6 +205,75 @@ mod tests {
         assert!(!hub.origin_allowed(""));
         assert_eq!(hub.receiver_count(), 0);
     }
-}
 
+    #[test]
+    fn state_vertrag_enthaelt_sensors() {
+        use crate::sensors::{Cpu, Gpu, Network, Ram, Sensors, Unavailable};
+
+        let sensors = Sensors {
+            cpu: Cpu {
+                available: false,
+                percent: None,
+                cores: 8,
+                reason: Some("Test".to_string()),
+            },
+            ram: Ram {
+                available: false,
+                used_mb: None,
+                total_mb: None,
+                percent: None,
+                reason: Some("Test".to_string()),
+            },
+            gpu: Gpu::unavailable("Test"),
+            network: Network::unavailable("Test"),
+            disks: Vec::new(),
+            fans: Unavailable::new("Test"),
+            temperatures: Unavailable::new("Test"),
+        };
+        let sensors_json = serde_json::to_value(&sensors).expect("Sensors serialisierbar");
+        for key in ["cpu", "ram", "gpu", "network", "disks", "fans", "temperatures"] {
+            assert!(
+                sensors_json.get(key).is_some(),
+                "Sensorfeld '{key}' fehlt: {sensors_json}"
+            );
+        }
+
+        let event = Event {
+            time: "2026-12-19 00:00:00".to_string(),
+            action: "test".to_string(),
+            detail: "Test".to_string(),
+            ok: true,
+        };
+        let state = build_state(
+            serde_json::json!({ "ok": true }),
+            crate::metrics::Metrics::default(),
+            vec![event],
+            sensors_json,
+        );
+        for key in ["status", "metrics", "events", "sensors"] {
+            assert!(state.get(key).is_some(), "state-Feld '{key}' fehlt: {state}");
+        }
+        for key in ["cpu", "ram", "gpu", "network", "disks", "fans", "temperatures"] {
+            assert!(
+                state["sensors"].get(key).is_some(),
+                "sensors.{key} fehlt im state: {state}"
+            );
+        }
+
+        // Fehlgeschlagener Blocking-Task: sensors ist null, der Rest bleibt gueltig.
+        let without_sensors = build_state(
+            serde_json::json!({ "ok": true }),
+            crate::metrics::Metrics::default(),
+            Vec::new(),
+            Value::Null,
+        );
+        assert_eq!(without_sensors.get("sensors"), Some(&Value::Null));
+        for key in ["status", "metrics", "events"] {
+            assert!(
+                without_sensors.get(key).is_some(),
+                "state-Feld '{key}' fehlt: {without_sensors}"
+            );
+        }
+    }
+}
 

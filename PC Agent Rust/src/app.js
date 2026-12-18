@@ -2391,9 +2391,10 @@ function renderGameDetail() {
       : 'Diese Sitzung hat nur Lesezugriff.');
 }
 
-/* ---------------- Systemwerte (Phase A2) ----------------
-   Quelle: GET /sensors. Abgefragt wird nur, solange der Tab „Systemwerte“
-   offen ist (Takt 5 s) – im Hintergrund und in fremden Tabs nie (Regel D1).
+/* ---------------- Systemwerte (Phase A2/D1) ----------------
+   Quelle: `sensors` aus dem SSE-Stand (`state`), solange SSE live ist.
+   GET /sensors bleibt Fallback: nur bei offenem Tab „Systemwerte“ im Takt
+   5 s; im Hintergrund und in fremden Tabs wird nie gezeichnet (Regel D1).
    Fehlende Werte bleiben fehlend: kein 0 %, keine Schätzung. */
 
 const SENSOR_UNAVAILABLE = 'Nicht verfügbar';
@@ -2486,9 +2487,11 @@ function diskRow(disk) {
 }
 
 function renderSensors() {
+  // Regel D1: nie im Hintergrund und nie in einem fremden Tab zeichnen.
+  if (document.hidden || state.activeTab !== 'system') return;
   if (!$('sysCpuVal')) return;
   const signature = JSON.stringify(state.sensors) + '#' + state.sensorsAt +
-    '#' + state.sensorsError;
+    '#' + state.sensorsError + '#' + (state.live ? 'live' : 'poll');
   if (signature === state.sensorsSignature) return;
   state.sensorsSignature = signature;
 
@@ -2500,7 +2503,9 @@ function renderSensors() {
     hint.textContent = 'Systemwerte werden geladen …';
   } else {
     hint.textContent = 'Stand: ' + new Date(state.sensorsAt).toLocaleTimeString('de-DE') +
-      ' · Abfrage alle 5 s, nur solange dieser Tab offen ist.';
+      (state.live
+        ? ' · Live über SSE, nur solange dieser Tab offen ist.'
+        : ' · Abfrage alle 5 s, nur solange dieser Tab offen ist.');
   }
 
   // CPU: die erste Antwort des Agenten hat `percent: null`.
@@ -2630,7 +2635,15 @@ let sensorsTimer = null;
 
 function startSensors() {
   if (document.hidden) return;
-  if (!sensorsTimer) sensorsTimer = window.setInterval(refreshSensors, SENSORS_MS);
+  // Bei live stehendem SSE kommt der Stand alle 2 s mit: kein 5-s-Timer.
+  if (state.live) {
+    stopSensors();
+    // Vorhandenen Live-Stand sofort zeigen statt „wird geladen …“.
+    if (state.sensors) renderSensors();
+  } else if (!sensorsTimer) {
+    sensorsTimer = window.setInterval(refreshSensors, SENSORS_MS);
+  }
+  // Einmaliges Nachladen beim Öffnen bleibt (schneller erster Stand, ältere Agenten).
   refreshSensors();
 }
 
@@ -3489,6 +3502,8 @@ function stopLive() {
   state.live = false;
   // Ohne SSE (falls Detail sichtbar) auf den 3-s-Fallback wechseln.
   syncPluginDetailPolling();
+  // Ohne SSE fällt der offene Tab „Systemwerte“ auf den 5-s-Takt zurück.
+  if (!document.hidden && state.activeTab === 'system') startSensors();
 }
 
 function applyState(payload) {
@@ -3503,9 +3518,18 @@ function applyState(payload) {
     state.metrics = payload.metrics;
     recordMetrics(payload.metrics);
   }
+  // Systemwerte reisen im SSE-Stand mit; nur echte Werte übernehmen
+  // (bei fehlgeschlagener Sensor-Lesung liefert der Agent `sensors: null`).
+  if (payload.sensors) {
+    state.sensors = payload.sensors;
+    state.sensorsAt = Date.now();
+    state.sensorsError = '';
+  }
   if (Array.isArray(payload.events)) state.events = payload.events;
   // Nur Verbindungsfehler verschwinden automatisch; Warnungen bleiben stehen.
   if (wasOffline && state.connected) clearBanner();
+  // render() zeichnet auch die Sensoren; renderSensors() achtet selbst auf
+  // Regel D1 (nur sichtbarer Tab „Systemwerte“).
   render();
 }
 
@@ -3536,6 +3560,8 @@ function startLive() {
     lastLiveAt = Date.now();
     state.live = true;
     stopPolling();
+    // SSE liefert die Systemwerte mit: 5-s-Fallback-Timer stoppen, Daten bleiben.
+    stopSensors();
     // SSE ist live: den 3-s-Fallback fuer die Plugin-Ausgabe stoppen.
     syncPluginDetailPolling();
     try {
@@ -3580,6 +3606,8 @@ function startLive() {
     startPolling();
     // Falls die Plugin-Detailansicht offen ist: 3-s-Fallback starten.
     syncPluginDetailPolling();
+    // SSE weg: im sichtbaren Tab „Systemwerte“ wieder alle 5 s abfragen.
+    if (!document.hidden && state.activeTab === 'system') startSensors();
   };
 
   liveWatchdog = window.setInterval(() => {

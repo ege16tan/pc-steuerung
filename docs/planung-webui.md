@@ -73,8 +73,11 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 
 ## Optional – Phase W5: Live statt Polling
 
-- [ ] Sensoren über SSE mitliefern (`state`-Ereignis um `sensors` erweitern) statt
-      5-s-Polling – nur wenn das Polling im Alltag stört
+- [x] Sensoren über SSE mitliefern (`state`-Ereignis um `sensors` erweitern) statt
+      5-s-Polling – erledigt 18.12.2026: `live::state_message` liest die Sensoren
+      in `spawn_blocking` und hängt `sensors` (wie `GET /sensors`, bei Fehler
+      `null`) an den `state`-Rundruf; die UI übernimmt sie live, `GET /sensors`
+      bleibt Fallback im 5-s-Takt nur ohne SSE.
 - [x] Plugin-Ausgabe per SSE statt 3-s-Polling (gleiche Bedingung) –
       erledigt 18.12.2026: `LiveMessage::PluginOutput` → SSE-Event `plugin-output`
       mit `{id, output}`; `push_line` verteilt die Pufferausgabe. Die UI hört darauf,
