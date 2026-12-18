@@ -69,7 +69,8 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 - [ ] `aria`-Attribute für neue Schalter (`role="switch"` geprüft), Fokus-Reihenfolge,
       Kontrast der Statusfarben
 - [ ] Screenshots fürs README (Übersicht, Systemwerte, Warnungen, Plugin-Detail)
-- [ ] Fußzeile der Web-UI aktualisieren, falls sie weiterhin eine alte Phase nennt.
+- [x] Fußzeile der Web-UI aktualisieren, falls sie weiterhin eine alte Phase nennt.
+      Erledigt 18.12.2026: Fußzeile lautet jetzt schlicht „PC Steuerung · Dashboard“.
 
 ## Optional – Phase W5: Live statt Polling
 
