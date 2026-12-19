@@ -38,6 +38,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Debug mit dem Release-Schluessel signieren, damit das Debug-APK
+            // die installierte Release-App aktualisieren kann (gleiche Signatur,
+            // Daten bleiben erhalten). Ohne Keystore bleibt die Debug-Signatur.
+            if (keystoreProperties.containsKey("storeFile")) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             // R8-Minifikation + ungenutzte Ressourcen entfernen: kleinere APK,
             // weniger Speicher. Regeln in proguard-rules.pro.
