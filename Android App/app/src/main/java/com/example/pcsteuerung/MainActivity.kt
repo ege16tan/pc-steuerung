@@ -61,6 +61,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -98,6 +99,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -3132,32 +3134,31 @@ fun MainApp(
                         )
                     }
 
-                    Route.Settings -> ActionPage(
-                        title = stringResource(R.string.settings_title),
-                        subtitle = stringResource(R.string.page_settings_subtitle),
+                    // Einstellungen ohne ActionPage-Rahmen: SettingsOverview bringt
+                    // Zurueck-Pfeil und Titel selbst mit (eine Titelquelle, Morphe-Look).
+                    // Die Insets liefert der aeussere Scaffold in AppRoot.
+                    Route.Settings -> SettingsTab(
+                        profiles = profiles,
+                        active = active,
+                        busy = busy,
+                        settings = settings,
+                        installedModules = installedModules,
+                        onSettingsChange = onSettingsChange,
+                        onModulesChange = { ids ->
+                            // Import uebernimmt die Modul-IDs direkt in den Speicher.
+                            ModuleStore.save(context, ids)
+                            installedModules = ids
+                        },
+                        versionName = versionName,
+                        onSwitch = ::switchProfile,
+                        onAdd = ::addProfile,
+                        onDelete = ::deleteProfile,
+                        onSave = ::saveProfile,
+                        onTestConnection = ::testConnection,
+                        onOpenPlugins = { route = Route.Plugins },
                         onBack = { route = Route.Home },
-                    ) {
-                        SettingsTab(
-                            profiles = profiles,
-                            active = active,
-                            busy = busy,
-                            settings = settings,
-                            installedModules = installedModules,
-                            onSettingsChange = onSettingsChange,
-                            onModulesChange = { ids ->
-                                // Import uebernimmt die Modul-IDs direkt in den Speicher.
-                                ModuleStore.save(context, ids)
-                                installedModules = ids
-                            },
-                            versionName = versionName,
-                            onSwitch = ::switchProfile,
-                            onAdd = ::addProfile,
-                            onDelete = ::deleteProfile,
-                            onSave = ::saveProfile,
-                            onTestConnection = ::testConnection,
-                            onOpenPlugins = { route = Route.Plugins },
-                        )
-                    }
+                    )
+
                 }
             }
 
@@ -5039,6 +5040,7 @@ private fun SettingsTab(
     onSave: (Profile) -> Unit,
     onTestConnection: () -> Unit,
     onOpenPlugins: () -> Unit,
+    onBack: () -> Unit,
 ) {
     var destination by remember { mutableStateOf<SettingsDestination?>(null) }
 
@@ -5162,6 +5164,7 @@ private fun SettingsTab(
                 onTestConnection = onTestConnection,
                 onSettingsChange = onSettingsChange,
                 onModulesChange = onModulesChange,
+                onBack = onBack,
             )
         } else {
             SettingsPageHeader(
@@ -5177,7 +5180,7 @@ private fun SettingsTab(
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         Text(
                             text = "Gespeicherte PCs",
@@ -5386,7 +5389,7 @@ private fun SettingsTab(
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         SettingsDetailCard {
                             Text("Hell / Dunkel", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -5525,7 +5528,7 @@ private fun SettingsTab(
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         SettingsDetailCard {
                             Text(
@@ -5577,7 +5580,7 @@ SettingsDestination.LIVE_CARD -> {
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         SettingsDetailCard {
                             Text("Live-Karte in der Statusleiste", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -5601,7 +5604,7 @@ SettingsDestination.LIVE_CARD -> {
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         SettingsDetailCard {
                             Text("Zurücksetzen", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -5638,7 +5641,7 @@ SettingsDestination.LIVE_CARD -> {
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         SettingsDetailCard {
                             Text(stringResource(R.string.settings_backup), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -5693,7 +5696,7 @@ SettingsDestination.LIVE_CARD -> {
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         SettingsDetailCard {
                             Text(
@@ -5758,14 +5761,18 @@ SettingsDestination.LIVE_CARD -> {
                         }
 
                         val githubUrl = stringResource(R.string.settings_about_github_sub)
-                        SettingsOverviewRow(
-                            icon = Icons.Default.Info,
-                            title = stringResource(R.string.settings_about_github),
-                            subtitle = stringResource(R.string.settings_about_github_sub),
-                            onClick = {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(githubUrl)))
-                            },
-                        )
+                        // Wie in der Uebersicht: auch die einzelne Zeile auf der
+                        // About-Seite bekommt ihre eigene Karte.
+                        SettingsRowCard {
+                            SettingsOverviewRow(
+                                icon = Icons.Default.Info,
+                                title = stringResource(R.string.settings_about_github),
+                                subtitle = stringResource(R.string.settings_about_github_sub),
+                                onClick = {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(githubUrl)))
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -5852,6 +5859,7 @@ private fun SettingsOverview(
     onTestConnection: () -> Unit,
     onSettingsChange: (AppSettings) -> Unit,
     onModulesChange: (Set<String>) -> Unit,
+    onBack: () -> Unit,
 ) {
     // G1: Suchbegriff; gefiltert wird mit der reinen Funktion aus Settings.kt.
     var query by remember { mutableStateOf("") }
@@ -6007,158 +6015,203 @@ private fun SettingsOverview(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 20.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(bottom = 32.dp),
     ) {
-        Text(
-            text = stringResource(R.string.settings_title),
-            fontSize = 30.sp,
-            lineHeight = 36.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Text(
-            text = stringResource(R.string.settings_subtitle),
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        // G1: Suchfeld ueber den Bereichen. Filtert Titel, Untertitel, Bereich.
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(stringResource(R.string.settings_search)) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.settings_search_clear),
-                        )
-                    }
-                }
-            },
-        )
-
-        if (visible.isEmpty()) {
+        // Eine Titelquelle (Morphe-Vorbild): Zurueck-Pfeil + grosser Titel.
+        // Der fruehere ActionPage-Rahmen ist weg; die Insets liefert bereits
+        // der aeussere Scaffold in AppRoot.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                )
+            }
             Text(
-                text = stringResource(R.string.settings_search_empty),
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = stringResource(R.string.settings_title),
+                modifier = Modifier.padding(start = 6.dp),
+                fontSize = 30.sp,
+                lineHeight = 36.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
             )
         }
 
-        visible.forEach { section ->
-            val area = resetTargets[section.title]
-            SettingsSectionLabel(section.title)
-            SettingsGroup {
-                section.entries.forEachIndexed { index, item ->
-                    if (index > 0) SettingsGroupDivider()
-                    when (item.key) {
-                        "profiles" -> SettingsOverviewRow(
-                            icon = Icons.Default.Settings,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            onClick = { onOpenPage(SettingsDestination.PROFILE) },
-                        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // G1: Suchfeld ueber den Bereichen. Filtert Titel, Untertitel, Bereich.
+            // Ruhige Pill mit Platzhalter statt schwebendem Label.
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                placeholder = { Text(stringResource(R.string.settings_search)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.settings_search_clear),
+                            )
+                        }
+                    }
+                },
+                // Feine Umrandung wie die Karten darunter, Akzent nur beim Fokus.
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                ),
+            )
 
-                        "test_connection" -> SettingsOverviewRow(
-                            icon = Icons.Default.Refresh,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            enabled = !busy,
-                            onClick = onTestConnection,
-                            trailing = if (busy) {
-                                {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
+            if (visible.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_search_empty),
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            visible.forEach { section ->
+                val area = resetTargets[section.title]
+                // Gruppen-Header mit kleinem Symbol. Zuordnung ueber den Bereichsnamen
+                // (nicht ueber die Trefferliste, damit die Suche das Symbol nicht aendert).
+                val sectionIcon = when (section.title) {
+                    connectionSection -> Icons.Default.Settings
+                    appearanceSection -> Icons.Default.Star
+                    controlSection -> Icons.Default.Build
+                    pluginsSection -> Icons.Default.ShoppingCart
+                    historySection -> Icons.AutoMirrored.Filled.List
+                    dataSection -> Icons.Default.Refresh
+                    aboutSection -> Icons.Default.Info
+                    else -> Icons.Default.Settings
+                }
+                SettingsSectionLabel(text = section.title, icon = sectionIcon)
+                // Morphe-Look: jede Zeile ist eine eigene abgerundete Karte.
+                // Die fruehere gemeinsame Gruppe mit Trennlinien entfaellt hier;
+                // SettingsGroup bleibt fuer die Plugins-Detailseite bestehen.
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    section.entries.forEach { item ->
+                        SettingsRowCard {
+                            when (item.key) {
+                                "profiles" -> SettingsOverviewRow(
+                                    icon = Icons.Default.Settings,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    onClick = { onOpenPage(SettingsDestination.PROFILE) },
+                                )
+
+                                "test_connection" -> SettingsOverviewRow(
+                                    icon = Icons.Default.Refresh,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    enabled = !busy,
+                                    onClick = onTestConnection,
+                                    trailing = if (busy) {
+                                        {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                )
+
+                                "appearance", "refresh" -> SettingsOverviewRow(
+                                    icon = if (item.key == "appearance") {
+                                        Icons.Default.Star
+                                    } else {
+                                        Icons.Default.Refresh
+                                    },
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    onClick = { onOpenPage(SettingsDestination.APPEARANCE) },
+                                )
+
+                                "online_card" -> SettingsSwitchRow(
+                                    icon = Icons.Default.Build,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    checked = settings.onlineCard,
+                                    enabled = true,
+                                    onCheckedChange = {
+                                        onSettingsChange(settings.copy(onlineCard = it))
+                                    },
+                                )
+
+                                "mini_auto_start" -> SettingsSwitchRow(
+                                    icon = Icons.Default.PlayArrow,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    checked = settings.miniAutoStart,
+                                    enabled = true,
+                                    onCheckedChange = {
+                                        onSettingsChange(settings.copy(miniAutoStart = it))
+                                    },
+                                )
+
+                                "history" -> SettingsOverviewRow(
+                                    icon = Icons.AutoMirrored.Filled.List,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    onClick = { onOpenPage(SettingsDestination.HISTORY) },
+                                )
+
+                                "about" -> SettingsOverviewRow(
+                                    icon = Icons.Default.Info,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    onClick = { onOpenPage(SettingsDestination.ABOUT) },
+                                )
+
+                                // AppUpdaterPanel hat weder Surface noch Padding (nur
+                                // eine Spalte) -> eigene Karte mit 16dp Innenabstand.
+                                "updates" -> Box(modifier = Modifier.padding(16.dp)) {
+                                    AppUpdaterPanel(
+                                        versionName = versionName,
+                                        settings = settings,
+                                        onSettingsChange = onSettingsChange,
                                     )
                                 }
-                            } else {
-                                null
-                            },
-                        )
 
-                        "appearance", "refresh" -> SettingsOverviewRow(
-                            icon = if (item.key == "appearance") {
-                                Icons.Default.Star
-                            } else {
-                                Icons.Default.Refresh
-                            },
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            onClick = { onOpenPage(SettingsDestination.APPEARANCE) },
-                        )
+                                "plugins" -> SettingsOverviewRow(
+                                    icon = Icons.Default.Build,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    onClick = onOpenPlugins,
+                                )
 
-                        "online_card" -> SettingsSwitchRow(
-                            icon = Icons.Default.Build,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            checked = settings.onlineCard,
-                            enabled = true,
-                            onCheckedChange = {
-                                onSettingsChange(settings.copy(onlineCard = it))
-                            },
-                        )
+                                "data_export", "data_import" -> SettingsOverviewRow(
+                                    icon = Icons.Default.Build,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    onClick = { onOpenPage(SettingsDestination.BACKUP) },
+                                )
 
-                        "mini_auto_start" -> SettingsSwitchRow(
-                            icon = Icons.Default.PlayArrow,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            checked = settings.miniAutoStart,
-                            enabled = true,
-                            onCheckedChange = {
-                                onSettingsChange(settings.copy(miniAutoStart = it))
-                            },
-                        )
+                                "data_reset" -> SettingsOverviewRow(
+                                    icon = Icons.Default.Build,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    onClick = { onOpenPage(SettingsDestination.RESET) },
+                                )
 
-                        "history" -> SettingsOverviewRow(
-                            icon = Icons.AutoMirrored.Filled.List,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            onClick = { onOpenPage(SettingsDestination.HISTORY) },
-                        )
-
-                        "about" -> SettingsOverviewRow(
-                            icon = Icons.Default.Info,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            onClick = { onOpenPage(SettingsDestination.ABOUT) },
-                        )
-
-                        "updates" -> AppUpdaterPanel(
-                            versionName = versionName,
-                            settings = settings,
-                            onSettingsChange = onSettingsChange,
-                        )
-
-                        "plugins" -> SettingsOverviewRow(
-                            icon = Icons.Default.Build,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            onClick = onOpenPlugins,
-                        )
-
-                        "data_export", "data_import" -> SettingsOverviewRow(
-                            icon = Icons.Default.Build,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            onClick = { onOpenPage(SettingsDestination.BACKUP) },
-                        )
-
-                        "data_reset" -> SettingsOverviewRow(
-                            icon = Icons.Default.Build,
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            onClick = { onOpenPage(SettingsDestination.RESET) },
-                        )
-
-                        else -> Unit
+                                else -> Unit
+                            }
+                        }
                     }
                 }
             }
@@ -6176,44 +6229,67 @@ private fun SettingsPageHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
+            )
         }
-        Column(modifier = Modifier.padding(start = 8.dp)) {
+        Column(modifier = Modifier.padding(start = 6.dp)) {
             Text(
                 text = title,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 25.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
                 text = subtitle,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
+/** Kleiner Gruppen-Header ueber einer Kartenliste: Symbol + Versalien-Text. */
 @Composable
-private fun SettingsSectionLabel(text: String) {
-    Text(
-        text = text,
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-        fontSize = 12.sp,
-        letterSpacing = 1.1.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun SettingsSectionLabel(text: String, icon: ImageVector) {
+    // top 12dp plus 10dp Abstand der Kartenliste davor ergeben ~22dp zwischen
+    // den Gruppen; das Symbol bleibt dezent in onSurfaceVariant.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, end = 4.dp, top = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            letterSpacing = 1.0.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
 private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     val polygonUi = LocalPolygonUi.current
     // Polygon: etwas groessere Rundung und feine helle Kontur via polygonCard.
-    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 20.dp)
+    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 22.dp)
     Surface(
         modifier = Modifier.fillMaxWidth().polygonCard(shape),
         shape = shape,
@@ -6227,10 +6303,32 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+/**
+ * Eine einzelne Einstellungszeile als eigene abgerundete Karte mit feiner
+ * Umrandung (Morphe-Vorbild). Nur in der Uebersicht verwenden: die Zeilen
+ * selbst (SettingsOverviewRow/SettingsSwitchRow) bleiben nackte Zeilen, damit
+ * sie in Detailseiten weiter in SettingsGroup/SettingsDetailCard passen.
+ */
+@Composable
+private fun SettingsRowCard(content: @Composable () -> Unit) {
+    val polygonUi = LocalPolygonUi.current
+    val shape = RoundedCornerShape(22.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth().polygonCard(shape),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (polygonUi) null else BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+        ),
+        content = content,
+    )
+}
+
 @Composable
 private fun SettingsDetailCard(content: @Composable ColumnScope.() -> Unit) {
     val polygonUi = LocalPolygonUi.current
-    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 20.dp)
+    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 22.dp)
     Surface(
         modifier = Modifier.fillMaxWidth().polygonCard(shape),
         shape = shape,
@@ -6263,12 +6361,12 @@ private fun SettingsOverviewRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(42.dp)
+                .size(44.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
@@ -6293,6 +6391,8 @@ private fun SettingsOverviewRow(
                 text = subtitle,
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -6338,15 +6438,24 @@ private fun SettingsSwitchRow(
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    // Die ganze Zeile schaltet (mind. 72dp hoch) und traegt die Switch-Rolle
+    // fuer TalkBack. Der Switch ist nur noch Optik (onCheckedChange = null),
+    // damit ein Tipp auf den Schalter nicht doppelt umschaltet.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(42.dp)
+                .size(44.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
@@ -6360,20 +6469,30 @@ private fun SettingsSwitchRow(
         }
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = subtitle,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
             )
+            if (subtitle.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Spacer(modifier = Modifier.width(8.dp))
+        // onCheckedChange = null: Der Klick kommt von der Zeile (toggleable).
         Switch(
             checked = checked,
+            onCheckedChange = null,
             enabled = enabled,
-            onCheckedChange = onCheckedChange,
         )
     }
 }
