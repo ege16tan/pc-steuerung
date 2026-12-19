@@ -18,23 +18,30 @@ import androidx.compose.ui.unit.sp
 
 /** Liefert das Farbschema passend zu Palette und Hell/Dunkel. */
 fun themeColorScheme(context: Context, palette: PaletteMode, darkTheme: Boolean): ColorScheme {
-    if (palette == PaletteMode.ONE_UI) {
-        return if (darkTheme) OneUiDarkColors else OneUiLightColors
-    }
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        if (darkTheme) darkColorScheme() else lightColorScheme()
+    return when (palette) {
+        PaletteMode.ONE_UI -> if (darkTheme) OneUiDarkColors else OneUiLightColors
+        PaletteMode.POLYGON -> if (darkTheme) PolygonDarkColors else PolygonLightColors
+        PaletteMode.MATERIAL_YOU -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            if (darkTheme) darkColorScheme() else lightColorScheme()
+        }
     }
 }
 
-/** Typografie je Palette: Material You bleibt beim M3-Standard, One UI etwas kompakter. */
-fun themeTypography(palette: PaletteMode): Typography =
-    if (palette == PaletteMode.ONE_UI) OneUiTypography else Typography()
+/** Typografie je Palette: Material You bleibt beim M3-Standard, One UI etwas kompakter, Polygon runder. */
+fun themeTypography(palette: PaletteMode): Typography = when (palette) {
+    PaletteMode.ONE_UI -> OneUiTypography
+    PaletteMode.POLYGON -> PolygonTypography
+    PaletteMode.MATERIAL_YOU -> Typography()
+}
 
-/** Formen je Palette: One UI mit grosszuegigeren Rundungen. */
-fun themeShapes(palette: PaletteMode): Shapes =
-    if (palette == PaletteMode.ONE_UI) OneUiShapes else Shapes()
+/** Formen je Palette: One UI mit grosszuegigeren Rundungen, Polygon noch weicher. */
+fun themeShapes(palette: PaletteMode): Shapes = when (palette) {
+    PaletteMode.ONE_UI -> OneUiShapes
+    PaletteMode.POLYGON -> PolygonShapes
+    PaletteMode.MATERIAL_YOU -> Shapes()
+}
 
 // ---------------------------------------------------------------------------
 // One UI: Farben
@@ -149,6 +156,123 @@ private val OneUiTypography = Typography().let { base ->
         headlineSmall = baseStyle(base.headlineSmall, 24, FontWeight.SemiBold, 32),
         titleLarge = baseStyle(base.titleLarge, 22, FontWeight.SemiBold, 28),
         titleMedium = baseStyle(base.titleMedium, 16, FontWeight.SemiBold, 22),
+        titleSmall = baseStyle(base.titleSmall, 15, FontWeight.SemiBold, 20),
+        bodyLarge = baseStyle(base.bodyLarge, 16, FontWeight.Normal, 24),
+        bodyMedium = baseStyle(base.bodyMedium, 14, FontWeight.Normal, 20),
+        bodySmall = baseStyle(base.bodySmall, 12, FontWeight.Normal, 16),
+        labelLarge = baseStyle(base.labelLarge, 14, FontWeight.SemiBold, 20),
+        labelMedium = baseStyle(base.labelMedium, 12, FontWeight.Medium, 16),
+        labelSmall = baseStyle(base.labelSmall, 11, FontWeight.Medium, 16),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Polygon: Farben (tiefer Navy-Verlauf, blaue Akzente, feine helle Raender)
+// ---------------------------------------------------------------------------
+
+private val PolygonLightColors = lightColorScheme(
+    primary = Color(0xFF2563EB),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFDCE7FF),
+    onPrimaryContainer = Color(0xFF0B2A6B),
+    inversePrimary = Color(0xFF9EC1FF),
+    secondary = Color(0xFF3B6FE0),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE0E9FF),
+    onSecondaryContainer = Color(0xFF102A66),
+    tertiary = Color(0xFF0E7490),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFCFF5FC),
+    onTertiaryContainer = Color(0xFF083344),
+    background = Color(0xFFEEF3FF),
+    onBackground = Color(0xFF0F172A),
+    surface = Color(0xFFF7FAFF),
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFE2E8F0),
+    onSurfaceVariant = Color(0xFF475569),
+    surfaceTint = Color(0xFF2563EB),
+    inverseSurface = Color(0xFF1E293B),
+    inverseOnSurface = Color(0xFFF1F5F9),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
+    outline = Color(0xFF64748B),
+    outlineVariant = Color(0xFFC7D2E5),
+    scrim = Color(0xFF000000),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceDim = Color(0xFFDCE5F5),
+    // Polygon Light: weisse Karten auf hellem Blau.
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFFFFFFF),
+    surfaceContainerHighest = Color(0xFFEFF4FF),
+    surfaceContainerLow = Color(0xFFF9FBFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+)
+
+private val PolygonDarkColors = darkColorScheme(
+    primary = Color(0xFF3B82F6),
+    // Dunkles Navy statt Weiss: Weiss auf #3B82F6 erreicht nur 3,7:1.
+    onPrimary = Color(0xFF06152E),
+    primaryContainer = Color(0xFF1E3A6E),
+    onPrimaryContainer = Color(0xFFD6E4FF),
+    inversePrimary = Color(0xFF1D4ED8),
+    secondary = Color(0xFF60A5FA),
+    onSecondary = Color(0xFF0A1A33),
+    secondaryContainer = Color(0xFF16294A),
+    onSecondaryContainer = Color(0xFFD6E4FF),
+    tertiary = Color(0xFF38BDF8),
+    onTertiary = Color(0xFF06263A),
+    tertiaryContainer = Color(0xFF0C3A57),
+    onTertiaryContainer = Color(0xFFCDEFFF),
+    background = Color(0xFF070B14),
+    onBackground = Color(0xFFE8EEFB),
+    surface = Color(0xFF070B14),
+    onSurface = Color(0xFFE8EEFB),
+    surfaceVariant = Color(0xFF16233D),
+    onSurfaceVariant = Color(0xFFA9B7D6),
+    surfaceTint = Color(0xFF3B82F6),
+    inverseSurface = Color(0xFFE8EEFB),
+    inverseOnSurface = Color(0xFF0B1222),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF5B1A1A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    outline = Color(0xFF6B7FA8),
+    outlineVariant = Color(0xFF2B3A5B),
+    scrim = Color(0xFF000000),
+    surfaceBright = Color(0xFF182848),
+    surfaceDim = Color(0xFF070B14),
+    // Polygon Dark: Navy-Karten mit abgestuften Toenen.
+    surfaceContainer = Color(0xFF0E1628),
+    surfaceContainerHigh = Color(0xFF121D35),
+    surfaceContainerHighest = Color(0xFF1A294A),
+    surfaceContainerLow = Color(0xFF0A1120),
+    surfaceContainerLowest = Color(0xFF05080F),
+)
+
+// ---------------------------------------------------------------------------
+// Polygon: Formen und Typografie
+// ---------------------------------------------------------------------------
+
+private val PolygonShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(32.dp),
+)
+
+private val PolygonTypography = Typography().let { base ->
+    base.copy(
+        displayLarge = baseStyle(base.displayLarge, 52, FontWeight.Light, 60),
+        displayMedium = baseStyle(base.displayMedium, 44, FontWeight.Light, 52),
+        displaySmall = baseStyle(base.displaySmall, 36, FontWeight.Normal, 44),
+        headlineLarge = baseStyle(base.headlineLarge, 30, FontWeight.Normal, 38),
+        headlineMedium = baseStyle(base.headlineMedium, 26, FontWeight.Normal, 34),
+        headlineSmall = baseStyle(base.headlineSmall, 24, FontWeight.SemiBold, 32),
+        titleLarge = baseStyle(base.titleLarge, 24, FontWeight.SemiBold, 30),
+        titleMedium = baseStyle(base.titleMedium, 17, FontWeight.SemiBold, 24),
         titleSmall = baseStyle(base.titleSmall, 15, FontWeight.SemiBold, 20),
         bodyLarge = baseStyle(base.bodyLarge, 16, FontWeight.Normal, 24),
         bodyMedium = baseStyle(base.bodyMedium, 14, FontWeight.Normal, 20),

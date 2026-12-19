@@ -1,6 +1,8 @@
 package com.example.pcsteuerung
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.lang.reflect.Type
@@ -10,9 +12,11 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /**
  * Theme-Palette ("Design-Stil"), unabhaengig vom Hell/Dunkel-Modus:
  * MATERIAL_YOU = dynamische Systemfarben ab Android 12 (sonst M3-Basis),
- * ONE_UI = festes, ruhiges Farbschema im One-UI-Stil (keine Samsung-Assets).
+ * ONE_UI = festes, ruhiges Farbschema im One-UI-Stil (keine Samsung-Assets),
+ * POLYGON = experimentelle Vorschau mit dunklem Polygon-Verlauf, blauen
+ * Akzenten und fein umrandeten Karten (im Debug-Build einmalig voreingestellt).
  */
-enum class PaletteMode { MATERIAL_YOU, ONE_UI }
+enum class PaletteMode { MATERIAL_YOU, ONE_UI, POLYGON }
 enum class UpdateInstallMethod { SYSTEM, SHIZUKU }
 enum class AccentColor { PRIMARY, SECONDARY, TERTIARY, ERROR, SURFACE }
 /** Akzentfarbe fuer die UI (fester Material-Palette-Katalog). */
@@ -65,6 +69,8 @@ object AppSettingsStore {
     private const val PREFS = "settings"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_PALETTE = "palette_mode"
+    /** Einmal-Marker fuer die Polygon-Vorschau im Debug-Build. */
+    private const val KEY_POLYGON_PREVIEW_DEFAULT = "polygon_preview_default"
     private const val KEY_REFRESH = "refresh_seconds"
     private const val KEY_UPDATE_INSTALL_METHOD = "update_install_method"
     private const val KEY_ONLINE_CARD = "online_card"
@@ -86,13 +92,34 @@ object AppSettingsStore {
     private val mapType: Type = object : TypeToken<Map<String, Boolean>>() {}.type
 
     fun load(context: Context): AppSettings {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val debuggable =
+            (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        return load(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), debuggable)
+    }
+
+    /**
+     * Liest die Einstellungen aus [prefs]. Sichtbar fuer Unit-Tests, die ohne
+     * Android-Rahmen mit einer eigenen SharedPreferences-Arbeitskopie laufen.
+     *
+     * Im Debug-Build wird die Polygon-Vorschau genau einmal voreingestellt:
+     * Fehlt der Marker, wird er gesetzt und POLYGON gespeichert. Danach gilt
+     * wieder der gespeicherte Wert, damit der Nutzer umschalten kann.
+     * Release-Builds (nicht debuggable) bleiben unveraendert.
+     */
+    internal fun load(prefs: SharedPreferences, debuggable: Boolean): AppSettings {
         val theme = prefs.getString(KEY_THEME, null)
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM
-        val palette = prefs.getString(KEY_PALETTE, null)
+        var palette = prefs.getString(KEY_PALETTE, null)
             ?.let { runCatching { PaletteMode.valueOf(it) }.getOrNull() }
-            ?: PaletteMode.MATERIAL_YOU
+        if (debuggable && !prefs.contains(KEY_POLYGON_PREVIEW_DEFAULT)) {
+            palette = PaletteMode.POLYGON
+            prefs.edit()
+                .putBoolean(KEY_POLYGON_PREVIEW_DEFAULT, true)
+                .putString(KEY_PALETTE, PaletteMode.POLYGON.name)
+                .apply()
+        }
+        val paletteSafe = palette ?: PaletteMode.MATERIAL_YOU
         val saved = prefs.getInt(KEY_REFRESH, 5)
         val refresh = if (saved in REFRESH_CHOICES) saved else 5
         val installMethod = prefs.getString(KEY_UPDATE_INSTALL_METHOD, null)
@@ -121,7 +148,7 @@ object AppSettingsStore {
         val tileColumnsSafe = if (tileColumns in listOf(2, 3)) tileColumns else 2
         return AppSettings(
             themeMode = theme,
-            paletteMode = palette,
+            paletteMode = paletteSafe,
             refreshSeconds = refresh,
             updateInstallMethod = installMethod,
             onlineCard = prefs.getBoolean(KEY_ONLINE_CARD, true),
@@ -138,8 +165,12 @@ object AppSettingsStore {
     }
 
     fun save(context: Context, settings: AppSettings) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
+        save(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), settings)
+    }
+
+    /** Sichtbar fuer Unit-Tests (siehe [load] ohne Context). */
+    internal fun save(prefs: SharedPreferences, settings: AppSettings) {
+        prefs.edit()
             .putString(KEY_THEME, settings.themeMode.name)
             .putString(KEY_PALETTE, settings.paletteMode.name)
             .putInt(KEY_REFRESH, settings.refreshSeconds)

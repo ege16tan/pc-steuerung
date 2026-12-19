@@ -1,5 +1,6 @@
 package com.example.pcsteuerung
 
+import android.content.SharedPreferences
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -535,6 +536,144 @@ class SettingsTest {
         )
         assertEquals(PluginSettingsSave.Rejected(null, ""), parsePluginSettingsSave("kaputt"))
     }
+
+    // -----------------------------------------------------------------------
+    // G5 - Polygon-Palette: Speichern/Laden, Debug-Einmal-Default, Export/Import
+    // -----------------------------------------------------------------------
+
+    private val polygonSettings = changedSettings.copy(paletteMode = PaletteMode.POLYGON)
+
+    @Test
+    fun `Speichern und Laden erhaelt Polygon`() {
+        val prefs = InMemoryPrefs()
+        AppSettingsStore.save(prefs, polygonSettings)
+        assertEquals("POLYGON", prefs.getString("palette_mode", null))
+        assertEquals(polygonSettings, AppSettingsStore.load(prefs, debuggable = false))
+        // Auch im Debug-Build gilt nach dem Speichern der gespeicherte Wert.
+        assertEquals(polygonSettings, AppSettingsStore.load(prefs, debuggable = true))
+    }
+
+    @Test
+    fun `Debug-Build setzt Polygon genau einmal als Vorschau`() {
+        val prefs = InMemoryPrefs()
+        // Bestehende Auswahl vor dem Update: One UI.
+        AppSettingsStore.save(prefs, changedSettings)
+        val first = AppSettingsStore.load(prefs, debuggable = true)
+        assertEquals(PaletteMode.POLYGON, first.paletteMode)
+        assertEquals("POLYGON", prefs.getString("palette_mode", null))
+        assertTrue(prefs.getBoolean("polygon_preview_default", false))
+        // Nutzer wechselt zurueck auf One UI: bleibt auch im Debug-Build erhalten.
+        AppSettingsStore.save(prefs, first.copy(paletteMode = PaletteMode.ONE_UI))
+        assertEquals(PaletteMode.ONE_UI, AppSettingsStore.load(prefs, debuggable = true).paletteMode)
+    }
+
+    @Test
+    fun `Release-Build setzt keinen Polygon-Default`() {
+        val prefs = InMemoryPrefs()
+        assertEquals(PaletteMode.MATERIAL_YOU, AppSettingsStore.load(prefs, debuggable = false).paletteMode)
+        assertFalse(prefs.contains("polygon_preview_default"))
+        assertNull(prefs.getString("palette_mode", null))
+        // Gespeichertes One UI bleibt im Release-Build unveraendert.
+        AppSettingsStore.save(prefs, changedSettings)
+        assertEquals(PaletteMode.ONE_UI, AppSettingsStore.load(prefs, debuggable = false).paletteMode)
+    }
+
+    @Test
+    fun `Unbekannter Palettenname faellt beim Laden auf Material You zurueck`() {
+        val prefs = InMemoryPrefs()
+        prefs.edit()
+            .putString("palette_mode", "neon")
+            .putBoolean("polygon_preview_default", true)
+            .apply()
+        // Marker gesetzt: kein erneuter Debug-Default, unbekannter Name -> Standard.
+        assertEquals(PaletteMode.MATERIAL_YOU, AppSettingsStore.load(prefs, debuggable = true).paletteMode)
+        assertEquals(PaletteMode.MATERIAL_YOU, AppSettingsStore.load(prefs, debuggable = false).paletteMode)
+    }
+
+    @Test
+    fun `Export und Import uebernehmen Polygon`() {
+        val json = JSONObject(exportOf(settings = polygonSettings))
+        assertEquals("polygon", json.getJSONObject("settings").getString("palette_mode"))
+        val ok = parseSettingsImport(exportOf(settings = polygonSettings)) as SettingsImportResult.Ok
+        assertEquals(PaletteMode.POLYGON, ok.settings.paletteMode)
+        // Schreibweise egal, unbekannter Name faellt weiter auf Material You.
+        fun importPalette(name: String): PaletteMode =
+            (parseSettingsImport(
+                """{"format":"pc-steuerung-settings","version":1,"settings":{"palette_mode":"$name"}}"""
+            ) as SettingsImportResult.Ok).settings.paletteMode
+        assertEquals(PaletteMode.POLYGON, importPalette("Polygon"))
+        assertEquals(PaletteMode.MATERIAL_YOU, importPalette("neon"))
+    }
 }
 
+/** Kleine In-Memory-Arbeitskopie fuer AppSettingsStore ohne Android-Rahmen. */
+private class InMemoryPrefs : SharedPreferences {
+    private val values = mutableMapOf<String, Any?>()
 
+    override fun getAll(): MutableMap<String, *> = values.toMutableMap()
+    override fun getString(key: String?, defValue: String?): String? = values[key] as? String ?: defValue
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String?, defValues: Set<String>?): Set<String>? =
+        (values[key] as? Set<String>) ?: defValues
+    override fun getInt(key: String?, defValue: Int): Int = values[key] as? Int ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = values[key] as? Long ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = values[key] as? Float ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = values[key] as? Boolean ?: defValue
+    override fun contains(key: String?): Boolean = values.containsKey(key)
+    override fun edit(): SharedPreferences.Editor = InMemoryEditor()
+    override fun registerOnSharedPreferenceChangeListener(
+        listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+    ) = Unit
+    override fun unregisterOnSharedPreferenceChangeListener(
+        listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+    ) = Unit
+
+    private inner class InMemoryEditor : SharedPreferences.Editor {
+        private val updates = mutableMapOf<String, Any?>()
+        private val removals = mutableSetOf<String>()
+        private var clearAll = false
+
+        override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+            if (key != null) updates[key] = value
+        }
+
+        override fun putStringSet(key: String?, values: Set<String>?): SharedPreferences.Editor = apply {
+            if (key != null) updates[key] = values?.toSet()
+        }
+
+        override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply {
+            if (key != null) updates[key] = value
+        }
+
+        override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply {
+            if (key != null) updates[key] = value
+        }
+
+        override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply {
+            if (key != null) updates[key] = value
+        }
+
+        override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply {
+            if (key != null) updates[key] = value
+        }
+
+        override fun remove(key: String?): SharedPreferences.Editor = apply {
+            if (key != null) removals.add(key)
+        }
+
+        override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+
+        override fun commit(): Boolean {
+            apply()
+            return true
+        }
+
+        override fun apply() {
+            if (clearAll) values.clear()
+            removals.forEach { values.remove(it) }
+            updates.forEach { (key, value) ->
+                if (value == null) values.remove(key) else values[key] = value
+            }
+        }
+    }
+}

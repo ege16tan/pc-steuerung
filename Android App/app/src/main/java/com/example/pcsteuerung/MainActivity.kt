@@ -184,39 +184,56 @@ class MainActivity : ComponentActivity() {
             // Sanfter Theme-Wechsel: die Farben des Schemas werden einzeln animiert
             // (echter Crossfade) statt den Inhalt abzublenden oder hart umzuschalten.
             val colorScheme = animatedColorScheme(targetScheme)
+            val polygonUi = settings.paletteMode == PaletteMode.POLYGON
 
             MaterialTheme(
                 colorScheme = colorScheme,
                 typography = themeTypography(settings.paletteMode),
                 shapes = themeShapes(settings.paletteMode),
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    AppRoot(
-                        settings = settings,
-                        onSettingsChange = { updated ->
-                            val cardChanged = updated.onlineCard != settings.onlineCard
-                            AppSettingsStore.save(context, updated)
-                            settings = updated
-                            // Dauerkarte sofort an/aus: an -> Dienst starten,
-                            // aus -> Dienst liest die Einstellung neu und
-                            // beendet sich, wenn nichts anderes laeuft.
-                            if (cardChanged) {
-                                val ready = ProfileStore.active(context)?.isComplete == true
-                                if (updated.onlineCard && ready) {
-                                    LiveStatusService.startSync(context)
-                                } else {
-                                    LiveStatusService.refreshSettings(context)
-                                }
-                            }
-                        },
-                        confirmShutdown = confirmShutdownRequest.value,
-                        onConfirmConsumed = { confirmShutdownRequest.value = false },
-                        startWithWake = wakeRequest.value,
-                        onWakeConsumed = { wakeRequest.value = false },
-                    )
+                CompositionLocalProvider(LocalPolygonUi provides polygonUi) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Polygon: das Low-Poly-Netz liegt hinter dem gesamten Inhalt;
+                        // die Surface darueber bleibt dafuer durchsichtig.
+                        if (polygonUi) {
+                            PolygonBackground(
+                                modifier = Modifier.matchParentSize(),
+                                dark = darkTheme,
+                            )
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.background,
+                            // Bei Transparent wuerde Surface sonst auf den Default
+                            // (schwarz) zurueckfallen; onBackground entspricht dem
+                            // bisherigen contentColorFor(background).
+                            contentColor = MaterialTheme.colorScheme.onBackground,
+                        ) {
+                            AppRoot(
+                                settings = settings,
+                                onSettingsChange = { updated ->
+                                    val cardChanged = updated.onlineCard != settings.onlineCard
+                                    AppSettingsStore.save(context, updated)
+                                    settings = updated
+                                    // Dauerkarte sofort an/aus: an -> Dienst starten,
+                                    // aus -> Dienst liest die Einstellung neu und
+                                    // beendet sich, wenn nichts anderes laeuft.
+                                    if (cardChanged) {
+                                        val ready = ProfileStore.active(context)?.isComplete == true
+                                        if (updated.onlineCard && ready) {
+                                            LiveStatusService.startSync(context)
+                                        } else {
+                                            LiveStatusService.refreshSettings(context)
+                                        }
+                                    }
+                                },
+                                confirmShutdown = confirmShutdownRequest.value,
+                                onConfirmConsumed = { confirmShutdownRequest.value = false },
+                                startWithWake = wakeRequest.value,
+                                onWakeConsumed = { wakeRequest.value = false },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2683,8 +2700,12 @@ fun MainApp(
         }
     }
 
+    val polygonUi = LocalPolygonUi.current
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        // Polygon: das Hintergrundmuster scheint durch; sonst opake Flaeche wie bisher.
+        containerColor = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
     ) { padding ->
         // Die Aktionsseiten bringen ihr eigenes Scaffold mit; die Insets sind hier
@@ -5396,7 +5417,12 @@ private fun SettingsTab(
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Drei Chips passen auf schmalen Screens nicht in eine
+                            // Zeile: FlowRow bricht sauber um statt rechts abzuschneiden.
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 PaletteMode.entries.forEach { palette ->
                                     FilterChip(
                                         selected = settings.paletteMode == palette,
@@ -6185,11 +6211,14 @@ private fun SettingsSectionLabel(text: String) {
 
 @Composable
 private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    val polygonUi = LocalPolygonUi.current
+    // Polygon: etwas groessere Rundung und feine helle Kontur via polygonCard.
+    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 20.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().polygonCard(shape),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
+        border = if (polygonUi) null else BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
         ),
@@ -6200,11 +6229,13 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun SettingsDetailCard(content: @Composable ColumnScope.() -> Unit) {
+    val polygonUi = LocalPolygonUi.current
+    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 20.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().polygonCard(shape),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
+        border = if (polygonUi) null else BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
         ),
@@ -6358,6 +6389,7 @@ private fun themeModeLabel(mode: ThemeMode): String = when (mode) {
 private fun paletteModeLabel(palette: PaletteMode): String = when (palette) {
     PaletteMode.MATERIAL_YOU -> stringResource(R.string.settings_palette_material_you)
     PaletteMode.ONE_UI -> stringResource(R.string.settings_palette_oneui)
+    PaletteMode.POLYGON -> stringResource(R.string.settings_palette_polygon)
 }
 
 @Composable
@@ -6430,8 +6462,11 @@ private fun ActionPage(
     onBack: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val polygonUi = LocalPolygonUi.current
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        // Polygon: das Low-Poly-Muster scheint im Inhalt und oben durch.
+        containerColor = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 title = {
@@ -6455,7 +6490,7 @@ private fun ActionPage(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
@@ -6498,6 +6533,9 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
         animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
         label = "tilePress",
     )
+    val polygonUi = LocalPolygonUi.current
+    // Polygon: etwas groessere Rundung plus feine helle Kontur (polygonCard).
+    val tileShape = RoundedCornerShape(if (polygonUi) 26.dp else 24.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -6508,17 +6546,18 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
                 alpha = appear
                 translationY = (1f - appear) * 8.dp.toPx()
             }
-            .clip(RoundedCornerShape(24.dp))
+            .clip(tileShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .semantics { contentDescription = "${tile.title}: ${tile.status}" },
-        shape = RoundedCornerShape(24.dp),
+            .semantics { contentDescription = "${tile.title}: ${tile.status}" }
+            .polygonCard(tileShape),
+        shape = tileShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
+        border = if (polygonUi) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -6637,6 +6676,9 @@ private fun HomeHeroPanel(
         animationSpec = tween(durationMillis = 380, delayMillis = 40, easing = FastOutSlowInEasing),
         label = "heroAppear",
     )
+    val polygonUi = LocalPolygonUi.current
+    // Polygon: grosses Statuspanel als Morphe-Karte mit blauer Kontur.
+    val heroShape = RoundedCornerShape(if (polygonUi) 28.dp else 24.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -6644,10 +6686,11 @@ private fun HomeHeroPanel(
             .graphicsLayer {
                 alpha = appear
                 translationY = (1f - appear) * 14.dp.toPx()
-            },
-        shape = RoundedCornerShape(24.dp),
+            }
+            .polygonCard(heroShape, highlighted = true),
+        shape = heroShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
+        border = if (polygonUi) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -7014,11 +7057,14 @@ private fun SensorTile(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val polygonUi = LocalPolygonUi.current
+    // Polygon: etwas groessere Rundung und feine helle Kontur via polygonCard.
+    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 20.dp)
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.fillMaxWidth().polygonCard(shape),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
+        border = if (polygonUi) null else BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
         ),
