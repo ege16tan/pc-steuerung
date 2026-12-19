@@ -19,13 +19,13 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 
 | Komponente | Versionswert im Repository | Quelle |
 |---|---:|---|
-| Rust-Agent | 0.17.0 | `PC Agent Rust/Cargo.toml` |
-| Desktop-App | 0.17.0 | `Desktop App/PcSteuerung.App.csproj` |
-| Android-App | 0.17.0, versionCode 30 | `Android App/app/build.gradle.kts` |
-| Installer | 0.20.0 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
-| Release-Notizen | bis v0.20.0 vorhanden | `docs/releases/` |
+| Rust-Agent | 0.21.0 | `PC Agent Rust/Cargo.toml` |
+| Desktop-App | 0.21.0 | `Desktop App/PcSteuerung.App.csproj` |
+| Android-App | 0.21.0, versionCode 32 | `Android App/app/build.gradle.kts` |
+| Installer | 0.21.0 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
+| Release-Notizen | bis v0.21.0 vorhanden | `docs/releases/` |
 
-Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 halten historische Release-Stände fest; sie beweisen nicht, dass die Komponenten im aktuellen Arbeitsbaum dieselbe Version haben.
+Die Versionswerte sind seit 19.12.2026 auf 0.21.0 synchronisiert. Ältere Release-Notizen (bis v0.20.0) halten historische Release-Stände fest.
 
 ## Geprüfte Umgebung (19.12.2026)
 
@@ -41,7 +41,7 @@ Die Versionswerte sind nicht synchron. Die Release-Notizen v0.17.0 und v0.20.0 h
 
 ## Bekannte offene Doku-/Produktarbeit
 
-- Versionsnummern und Android-versionCode zwischen Agent (0.17.0), Desktop/Installer (0.20.0) und App (0.20.0) abstimmen, bevor ein Release gebaut wird.
+- Release v0.21.0 (19.12.2026): Versionsnummern und Android-versionCode (32) sind abgestimmt; Installer und APK liegen als Assets im GitHub-Release.
 - Web-UI: Sichtprüfung auf Handy (390 px), Tablet (768 px) und Desktop (1440 px) sowie Tastaturfokus, `aria`-Schalter und Statusfarben sind am 18./19.12.2026 erfolgt und behoben (B1–B5, Kontraste ≥ 4,5:1 für Text, Schalter ≥ 3:1; Belege unter `reports/ui-review-2026-12-19/` und `reports/ui-final-2026-12-19/`).
 - Screenshots für das README: erstellt am 19.12.2026 (`docs/screenshots/`, in `Readme.md` eingebunden).
 - `docs/planung-webui.md`: alle Punkte erledigt, inklusive SSE für Sensoren und Plugin-Ausgabe (Live-`state` mit `sensors`, Event `plugin-output`), Offline-Katalog-Fallback, Barrierefreiheit und Screenshots.
