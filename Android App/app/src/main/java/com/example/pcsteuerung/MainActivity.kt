@@ -63,6 +63,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -93,6 +94,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -102,6 +104,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -5179,8 +5182,8 @@ private fun SettingsTab(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
                             text = "Gespeicherte PCs",
@@ -5388,8 +5391,8 @@ private fun SettingsTab(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
                             Text("Hell / Dunkel", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -5527,8 +5530,8 @@ private fun SettingsTab(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
                             Text(
@@ -5579,8 +5582,8 @@ SettingsDestination.LIVE_CARD -> {
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
                             Text("Live-Karte in der Statusleiste", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -5603,8 +5606,8 @@ SettingsDestination.LIVE_CARD -> {
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
                             Text("Zurücksetzen", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -5640,8 +5643,8 @@ SettingsDestination.LIVE_CARD -> {
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
                             Text(stringResource(R.string.settings_backup), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -5695,8 +5698,8 @@ SettingsDestination.LIVE_CARD -> {
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
                             Text(
@@ -6015,15 +6018,16 @@ private fun SettingsOverview(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 32.dp),
+            .padding(bottom = 24.dp),
     ) {
         // Eine Titelquelle (Morphe-Vorbild): Zurueck-Pfeil + grosser Titel.
+        // Kompakt: 24sp Titel, schmalere Raender.
         // Der fruehere ActionPage-Rahmen ist weg; die Insets liefert bereits
         // der aeussere Scaffold in AppRoot.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+                .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
@@ -6034,9 +6038,9 @@ private fun SettingsOverview(
             }
             Text(
                 text = stringResource(R.string.settings_title),
-                modifier = Modifier.padding(start = 6.dp),
-                fontSize = 30.sp,
-                lineHeight = 36.sp,
+                modifier = Modifier.padding(start = 4.dp),
+                fontSize = 24.sp,
+                lineHeight = 30.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
             )
@@ -6045,36 +6049,78 @@ private fun SettingsOverview(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(top = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 14.dp)
+                .padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // G1: Suchfeld ueber den Bereichen. Filtert Titel, Untertitel, Bereich.
-            // Ruhige Pill mit Platzhalter statt schwebendem Label.
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                placeholder = { Text(stringResource(R.string.settings_search)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
+            // Kompakte Pill (46dp) mit Platzhalter; im Polygon die feine
+            // polygonCard-Kontur, sonst eine feine Standardumrandung.
+            val searchShape = RoundedCornerShape(16.dp)
+            val polygonUi = LocalPolygonUi.current
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .polygonCard(searchShape),
+                shape = searchShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = if (polygonUi) {
+                    null
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { innerTextField ->
+                            Box {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.settings_search),
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
                     if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
+                        IconButton(
+                            onClick = { query = "" },
+                            modifier = Modifier.size(36.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = stringResource(R.string.settings_search_clear),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
-                },
-                // Feine Umrandung wie die Karten darunter, Akzent nur beim Fokus.
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                ),
-            )
+                }
+            }
 
             if (visible.isEmpty()) {
                 Text(
@@ -6102,7 +6148,7 @@ private fun SettingsOverview(
                 // Morphe-Look: jede Zeile ist eine eigene abgerundete Karte.
                 // Die fruehere gemeinsame Gruppe mit Trennlinien entfaellt hier;
                 // SettingsGroup bleibt fuer die Plugins-Detailseite bestehen.
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     section.entries.forEach { item ->
                         SettingsRowCard {
                             when (item.key) {
@@ -6179,8 +6225,8 @@ private fun SettingsOverview(
                                 )
 
                                 // AppUpdaterPanel hat weder Surface noch Padding (nur
-                                // eine Spalte) -> eigene Karte mit 16dp Innenabstand.
-                                "updates" -> Box(modifier = Modifier.padding(16.dp)) {
+                                // eine Spalte) -> eigene Karte mit 12dp Innenabstand.
+                                "updates" -> Box(modifier = Modifier.padding(12.dp)) {
                                     AppUpdaterPanel(
                                         versionName = versionName,
                                         settings = settings,
@@ -6229,7 +6275,7 @@ private fun SettingsPageHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 8.dp),
+            .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
@@ -6241,15 +6287,15 @@ private fun SettingsPageHeader(
         Column(modifier = Modifier.padding(start = 6.dp)) {
             Text(
                 text = title,
-                fontSize = 25.sp,
-                lineHeight = 30.sp,
+                fontSize = 22.sp,
+                lineHeight = 27.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
                 text = subtitle,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -6259,26 +6305,26 @@ private fun SettingsPageHeader(
 /** Kleiner Gruppen-Header ueber einer Kartenliste: Symbol + Versalien-Text. */
 @Composable
 private fun SettingsSectionLabel(text: String, icon: ImageVector) {
-    // top 12dp plus 10dp Abstand der Kartenliste davor ergeben ~22dp zwischen
-    // den Gruppen; das Symbol bleibt dezent in onSurfaceVariant.
+    // Kompakt: top 8dp plus 6dp Listenabstand ergeben ~14dp zwischen den
+    // Gruppen; das Symbol bleibt dezent in onSurfaceVariant.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 6.dp, end = 4.dp, top = 12.dp),
+            .padding(start = 6.dp, end = 4.dp, top = 8.dp, bottom = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(14.dp),
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = text,
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
-            letterSpacing = 1.0.sp,
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            letterSpacing = 0.8.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -6288,8 +6334,8 @@ private fun SettingsSectionLabel(text: String, icon: ImageVector) {
 @Composable
 private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     val polygonUi = LocalPolygonUi.current
-    // Polygon: etwas groessere Rundung und feine helle Kontur via polygonCard.
-    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 22.dp)
+    // Kompakt: Polygon 20dp, Standard 18dp; im Polygon feine helle Kontur via polygonCard.
+    val shape = RoundedCornerShape(if (polygonUi) 20.dp else 18.dp)
     Surface(
         modifier = Modifier.fillMaxWidth().polygonCard(shape),
         shape = shape,
@@ -6312,7 +6358,7 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun SettingsRowCard(content: @Composable () -> Unit) {
     val polygonUi = LocalPolygonUi.current
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(18.dp)
     Surface(
         modifier = Modifier.fillMaxWidth().polygonCard(shape),
         shape = shape,
@@ -6328,7 +6374,7 @@ private fun SettingsRowCard(content: @Composable () -> Unit) {
 @Composable
 private fun SettingsDetailCard(content: @Composable ColumnScope.() -> Unit) {
     val polygonUi = LocalPolygonUi.current
-    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 22.dp)
+    val shape = RoundedCornerShape(if (polygonUi) 20.dp else 18.dp)
     Surface(
         modifier = Modifier.fillMaxWidth().polygonCard(shape),
         shape = shape,
@@ -6339,8 +6385,8 @@ private fun SettingsDetailCard(content: @Composable ColumnScope.() -> Unit) {
         ),
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             content = content,
         )
     }
@@ -6361,13 +6407,13 @@ private fun SettingsOverviewRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -6375,35 +6421,36 @@ private fun SettingsOverviewRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontSize = 16.sp,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = subtitle,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         if (trailing != null) {
             trailing()
         } else if (showChevron) {
             Text(
                 text = "›",
-                fontSize = 28.sp,
-                lineHeight = 28.sp,
+                fontSize = 24.sp,
+                lineHeight = 24.sp,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
@@ -6438,7 +6485,7 @@ private fun SettingsSwitchRow(
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    // Die ganze Zeile schaltet (mind. 72dp hoch) und traegt die Switch-Rolle
+    // Die ganze Zeile schaltet (kompakt, mind. 48dp hoch) und traegt die Switch-Rolle
     // fuer TalkBack. Der Switch ist nur noch Optik (onCheckedChange = null),
     // damit ein Tipp auf den Schalter nicht doppelt umschaltet.
     Row(
@@ -6450,13 +6497,13 @@ private fun SettingsSwitchRow(
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -6464,30 +6511,31 @@ private fun SettingsSwitchRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontSize = 16.sp,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (subtitle.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = subtitle,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         // onCheckedChange = null: Der Klick kommt von der Zeile (toggleable).
         Switch(
             checked = checked,
