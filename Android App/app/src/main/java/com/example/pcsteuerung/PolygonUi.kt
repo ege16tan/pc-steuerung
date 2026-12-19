@@ -26,6 +26,26 @@ import kotlin.math.roundToInt
 val LocalPolygonUi = compositionLocalOf { false }
 
 /**
+ * Gemeinsame Design-Tokens der UI-Politur: drei Radien und drei Abstaende.
+ * Gilt fuer alle Paletten (Polygon, Material You, One UI), damit Startseite,
+ * Einstellungen und Detailkarten dieselbe ruhige Geometrie teilen.
+ */
+internal object UiTokens {
+    /** Grosse Flaechen: Home-Tiles und Hero-Panel. */
+    val RadiusLarge = 24.dp
+    /** Standardflaechen: Einstellungszeilen, -gruppen, Detailkarten, Such-Pill. */
+    val RadiusStandard = 16.dp
+    /** Kleine Flaechen und Eingaben. */
+    val RadiusSmall = 12.dp
+    /** Zeilenabstand innerhalb einer Gruppe. */
+    val GapCompact = 6.dp
+    /** Kachelraster und kompakte Abstaende. */
+    val GapRegular = 10.dp
+    /** Gruppenabstand und Rand des Kachelrasters. */
+    val GapMedium = 16.dp
+}
+
+/**
  * Statischer Polygon-Hintergrund: tiefer Navy-Verlauf (hell: Blau-Verlauf)
  * mit einem deterministischen Low-Poly-Muster aus dezenten Dreiecken.
  *
@@ -82,6 +102,8 @@ fun PolygonBackground(modifier: Modifier = Modifier, dark: Boolean = true) {
 /**
  * Feine helle Umrandung fuer Polygon-Karten. Ausserhalb der Polygon-Palette
  * unveraendert; im hellen Theme (helle Hintergrundfarbe) dunklere Kontur.
+ * [highlighted] ist dem Hero-Panel vorbehalten: kraeftigere blaue Kontur
+ * (1.5dp, primary 85 %), waehrend normale Karten nur 1dp hell umrandet sind.
  */
 @Composable
 fun Modifier.polygonCard(shape: Shape, highlighted: Boolean = false): Modifier {
@@ -93,7 +115,8 @@ fun Modifier.polygonCard(shape: Shape, highlighted: Boolean = false): Modifier {
         dark -> Color.White.copy(alpha = 0.16f)
         else -> colors.outline.copy(alpha = 0.35f)
     }
-    return border(1.dp, borderColor, shape)
+    val borderWidth = if (highlighted) 1.5.dp else 1.dp
+    return border(borderWidth, borderColor, shape)
 }
 
 private class PolygonLayer(val path: Path, val color: Color)

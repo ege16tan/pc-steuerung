@@ -112,6 +112,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -5215,7 +5216,7 @@ private fun SettingsTab(
                         SettingsDetailCard {
                             Text(
                                 text = "Profil bearbeiten: " + active.name,
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(modifier = Modifier.height(12.dp))
@@ -5395,7 +5396,7 @@ private fun SettingsTab(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
-                            Text("Hell / Dunkel", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Hell / Dunkel", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 "Wähle, ob PC Steuerung dem System folgt oder immer hell bzw. dunkel bleibt.",
                                 fontSize = 13.sp,
@@ -5415,7 +5416,7 @@ private fun SettingsTab(
                         SettingsDetailCard {
                             Text(
                                 stringResource(R.string.settings_palette),
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -5442,7 +5443,7 @@ private fun SettingsTab(
                         SettingsDetailCard {
                             Text(
                                 "Akzentfarbe",
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -5477,7 +5478,7 @@ private fun SettingsTab(
                         SettingsDetailCard {
                             Text(
                                 stringResource(R.string.settings_tile_columns),
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -5499,7 +5500,7 @@ private fun SettingsTab(
                         SettingsDetailCard {
                             Text(
                                 "Status-Aktualisierung",
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -5536,7 +5537,7 @@ private fun SettingsTab(
                         SettingsDetailCard {
                             Text(
                                 stringResource(R.string.settings_history_lines),
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -5564,7 +5565,7 @@ private fun SettingsTab(
                         SettingsDetailCard {
                             Text(
                                 stringResource(R.string.settings_history_rotate_title),
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -5586,16 +5587,16 @@ SettingsDestination.LIVE_CARD -> {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
-                            Text("Live-Karte in der Statusleiste", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Live-Karte in der Statusleiste", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text("Dauerkarte \"PC ist an\" mit Herunterfahren/Ruhezustand-Knöpfen.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Dauerkarte", subtitle = "PC ist an", checked = settings.onlineCard, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(onlineCard = it)) })
+                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Dauerkarte", subtitle = "PC ist an", checked = settings.onlineCard, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(onlineCard = it)) }, horizontalPadding = 0.dp)
                         }
                         SettingsDetailCard {
-                            Text("Live-Benachrichtigungen", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Downloads", subtitle = "", checked = settings.liveDownloads, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveDownloads = it)) })
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Countdown", subtitle = "", checked = settings.liveCountdown, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveCountdown = it)) })
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Warnungen", subtitle = "", checked = settings.liveWarnings, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveWarnings = it)) })
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Startphase", subtitle = "", checked = settings.liveStarting, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveStarting = it)) })
+                            Text("Live-Benachrichtigungen", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Downloads", subtitle = "", checked = settings.liveDownloads, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveDownloads = it)) }, horizontalPadding = 0.dp)
+                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Countdown", subtitle = "", checked = settings.liveCountdown, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveCountdown = it)) }, horizontalPadding = 0.dp)
+                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Warnungen", subtitle = "", checked = settings.liveWarnings, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveWarnings = it)) }, horizontalPadding = 0.dp)
+                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Startphase", subtitle = "", checked = settings.liveStarting, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveStarting = it)) }, horizontalPadding = 0.dp)
                         }
                         Spacer(modifier = Modifier.height(24.dp))
                     }
@@ -5610,7 +5611,7 @@ SettingsDestination.LIVE_CARD -> {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
-                            Text("Zurücksetzen", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Zurücksetzen", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text("Setzt nur die App-Einstellungen zurück, keine Profile.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             listOf(
                                 SettingsArea.APPEARANCE to stringResource(R.string.settings_area_appearance),
@@ -5647,7 +5648,7 @@ SettingsDestination.LIVE_CARD -> {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SettingsDetailCard {
-                            Text(stringResource(R.string.settings_backup), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.settings_backup), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(stringResource(R.string.settings_backup_sub), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Button(
                                 onClick = {
@@ -5704,12 +5705,12 @@ SettingsDestination.LIVE_CARD -> {
                         SettingsDetailCard {
                             Text(
                                 text = stringResource(R.string.settings_about_title),
-                                fontSize = 18.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
                                 text = stringResource(R.string.settings_about_subtitle),
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
@@ -6051,25 +6052,21 @@ private fun SettingsOverview(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
                 .padding(top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            // 6dp zwischen den Kindern: zusammen mit dem 10dp-Oberrand des
+            // Gruppen-Labels ergibt sich zwischen Gruppen 16dp Luft.
+            verticalArrangement = Arrangement.spacedBy(UiTokens.GapCompact),
         ) {
             // G1: Suchfeld ueber den Bereichen. Filtert Titel, Untertitel, Bereich.
-            // Kompakte Pill (46dp) mit Platzhalter; im Polygon die feine
-            // polygonCard-Kontur, sonst eine feine Standardumrandung.
-            val searchShape = RoundedCornerShape(16.dp)
-            val polygonUi = LocalPolygonUi.current
+            // Kompakte Pill (48dp) mit Platzhalter; dezente Standardkontur in
+            // allen Paletten, damit sich das Feld ohne Polygon-Kontur abhebt.
+            val searchShape = RoundedCornerShape(UiTokens.RadiusStandard)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
-                    .polygonCard(searchShape),
+                    .height(48.dp),
                 shape = searchShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (polygonUi) {
-                    null
-                } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
-                },
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
             ) {
                 Row(
                     modifier = Modifier
@@ -6148,7 +6145,7 @@ private fun SettingsOverview(
                 // Morphe-Look: jede Zeile ist eine eigene abgerundete Karte.
                 // Die fruehere gemeinsame Gruppe mit Trennlinien entfaellt hier;
                 // SettingsGroup bleibt fuer die Plugins-Detailseite bestehen.
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiTokens.GapCompact)) {
                     section.entries.forEach { item ->
                         SettingsRowCard {
                             when (item.key) {
@@ -6305,26 +6302,26 @@ private fun SettingsPageHeader(
 /** Kleiner Gruppen-Header ueber einer Kartenliste: Symbol + Versalien-Text. */
 @Composable
 private fun SettingsSectionLabel(text: String, icon: ImageVector) {
-    // Kompakt: top 8dp plus 6dp Listenabstand ergeben ~14dp zwischen den
-    // Gruppen; das Symbol bleibt dezent in onSurfaceVariant.
+    // Abstand zur vorherigen Gruppe: 10dp Oberrand plus 6dp Column-Abstand
+    // (GapCompact) = 16dp. Das Symbol bleibt dezent in onSurfaceVariant.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 6.dp, end = 4.dp, top = 8.dp, bottom = 0.dp),
+            .padding(start = 6.dp, end = 4.dp, top = UiTokens.GapRegular, bottom = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(16.dp),
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = text,
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
-            letterSpacing = 0.8.sp,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            letterSpacing = 0.9.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -6333,60 +6330,46 @@ private fun SettingsSectionLabel(text: String, icon: ImageVector) {
 
 @Composable
 private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    val polygonUi = LocalPolygonUi.current
-    // Kompakt: Polygon 20dp, Standard 18dp; im Polygon feine helle Kontur via polygonCard.
-    val shape = RoundedCornerShape(if (polygonUi) 20.dp else 18.dp)
+    // Flaeche statt Kontur: 16dp-Radius in allen Paletten, kein Rand.
+    val shape = RoundedCornerShape(UiTokens.RadiusStandard)
     Surface(
-        modifier = Modifier.fillMaxWidth().polygonCard(shape),
+        modifier = Modifier.fillMaxWidth(),
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (polygonUi) null else BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-        ),
     ) {
         Column(content = content)
     }
 }
 
 /**
- * Eine einzelne Einstellungszeile als eigene abgerundete Karte mit feiner
- * Umrandung (Morphe-Vorbild). Nur in der Uebersicht verwenden: die Zeilen
- * selbst (SettingsOverviewRow/SettingsSwitchRow) bleiben nackte Zeilen, damit
- * sie in Detailseiten weiter in SettingsGroup/SettingsDetailCard passen.
+ * Eine einzelne Einstellungszeile als eigene abgerundete Flaeche (16dp, ohne
+ * Kontur). Nur in der Uebersicht verwenden: die Zeilen selbst
+ * (SettingsOverviewRow/SettingsSwitchRow) bleiben nackte Zeilen, damit sie in
+ * Detailseiten weiter in SettingsGroup/SettingsDetailCard passen.
  */
 @Composable
 private fun SettingsRowCard(content: @Composable () -> Unit) {
-    val polygonUi = LocalPolygonUi.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(UiTokens.RadiusStandard)
     Surface(
-        modifier = Modifier.fillMaxWidth().polygonCard(shape),
+        modifier = Modifier.fillMaxWidth(),
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (polygonUi) null else BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-        ),
         content = content,
     )
 }
 
 @Composable
 private fun SettingsDetailCard(content: @Composable ColumnScope.() -> Unit) {
-    val polygonUi = LocalPolygonUi.current
-    val shape = RoundedCornerShape(if (polygonUi) 20.dp else 18.dp)
+    // Einheitlich 16dp, nur Hintergrundflaeche ohne Kontur (alle Paletten).
+    val shape = RoundedCornerShape(UiTokens.RadiusStandard)
     Surface(
-        modifier = Modifier.fillMaxWidth().polygonCard(shape),
+        modifier = Modifier.fillMaxWidth(),
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (polygonUi) null else BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-        ),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.GapRegular),
             content = content,
         )
     }
@@ -6406,30 +6389,23 @@ private fun SettingsOverviewRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(24.dp),
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -6443,14 +6419,14 @@ private fun SettingsOverviewRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         if (trailing != null) {
             trailing()
         } else if (showChevron) {
             Text(
                 text = "›",
-                fontSize = 24.sp,
-                lineHeight = 24.sp,
+                fontSize = 22.sp,
+                lineHeight = 22.sp,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
@@ -6484,42 +6460,37 @@ private fun SettingsSwitchRow(
     checked: Boolean,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    /** In Detailkarten 0dp, weil die Karte bereits 14dp Innenabstand mitbringt. */
+    horizontalPadding: Dp = 14.dp,
 ) {
-    // Die ganze Zeile schaltet (kompakt, mind. 48dp hoch) und traegt die Switch-Rolle
+    // Die ganze Zeile schaltet (kompakt, mind. 56dp hoch) und traegt die Switch-Rolle
     // fuer TalkBack. Der Switch ist nur noch Optik (onCheckedChange = null),
     // damit ein Tipp auf den Schalter nicht doppelt umschaltet.
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .toggleable(
                 value = checked,
                 enabled = enabled,
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = horizontalPadding, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(24.dp),
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -6535,7 +6506,7 @@ private fun SettingsSwitchRow(
                 )
             }
         }
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         // onCheckedChange = null: Der Klick kommt von der Zeile (toggleable).
         Switch(
             checked = checked,
@@ -6701,8 +6672,8 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
         label = "tilePress",
     )
     val polygonUi = LocalPolygonUi.current
-    // Polygon: etwas groessere Rundung plus feine helle Kontur (polygonCard).
-    val tileShape = RoundedCornerShape(if (polygonUi) 26.dp else 24.dp)
+    // Einheitlich 24dp in allen Paletten; im Polygon zusaetzlich feine Kontur.
+    val tileShape = RoundedCornerShape(UiTokens.RadiusLarge)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -6727,8 +6698,8 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
         border = if (polygonUi) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().padding(UiTokens.GapMedium),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.GapCompact),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -6736,16 +6707,16 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = tile.icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -6844,8 +6815,8 @@ private fun HomeHeroPanel(
         label = "heroAppear",
     )
     val polygonUi = LocalPolygonUi.current
-    // Polygon: grosses Statuspanel als Morphe-Karte mit blauer Kontur.
-    val heroShape = RoundedCornerShape(if (polygonUi) 28.dp else 24.dp)
+    // Einheitlich 24dp in allen Paletten; im Polygon kraeftige blaue Kontur.
+    val heroShape = RoundedCornerShape(UiTokens.RadiusLarge)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -6860,7 +6831,7 @@ private fun HomeHeroPanel(
         border = if (polygonUi) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            modifier = Modifier.fillMaxWidth().padding(UiTokens.GapMedium),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -7118,9 +7089,9 @@ private fun HomeScreen(
                 .fillMaxHeight()
                 .widthIn(max = 720.dp)
                 .align(Alignment.TopCenter),
-            contentPadding = PaddingValues(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(UiTokens.GapMedium),
+            horizontalArrangement = Arrangement.spacedBy(UiTokens.GapRegular),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.GapRegular),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
@@ -7128,7 +7099,8 @@ private fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.home_title),
-                                fontSize = 30.sp,
+                                fontSize = 28.sp,
+                                lineHeight = 34.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
