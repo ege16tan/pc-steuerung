@@ -33,7 +33,7 @@
 | 📝 **Verlauf** | Dauerhafte Logdatei mit Datum/Uhrzeit – einsehbar in App und Web |
 | 🪟 **Desktop-App** | Fenster und Tray-Symbol in einer EXE; Agent starten/stoppen und Status sehen |
 | 🔐 **Login** | Benutzername/Passwort (Basic Auth) für LAN-Zugriffe |
-| 📦 **Windows-Installer** | Rust-Agent pro Benutzer installieren |
+| 📦 **Windows-Installer** | Agenten und Mini-Agent-Dienst installieren (einmalig UAC) |
 | 📷 **QR-Einrichtung** | PC-Adresse auf dem Bildschirm zeigen und in Android scannen |
 
 ## Screenshots
@@ -93,13 +93,17 @@ Web-UI, den Mini-Agenten und Beenden.
 Das X versteckt nur ins Tray. Der Watchdog startet `pc-agent.exe` automatisch,
 solange die App läuft; die Desktop-App selbst startet **nicht** mit Windows.
 
-**Mini-Agent (immer an) + Service-Autostart:** `pc-mini-agent.exe` läuft dauerhaft
-ab Windows-Anmeldung (HKCU-Run, standardmässig an) und startet `pc-agent.exe` im
-Echtbetrieb. Mit der Checkbox **„Service mit Windows starten (Anmeldung)"**
-(standardmässig an) startet er den Service beim Anmelden einmalig; ein bewusst
-geschlossener Service bleibt aus. Die Checkbox **„Mini-Agent im LAN erreichbar
-(Port 8001)"** öffnet ihn zusätzlich fürs Handy (schreibende Aufrufe brauchen
-eine Admin-Anmeldung aus der Web-UI).
+**Mini-Agent (Windows-Dienst) + Service-Autostart:** Der Installer richtet mit
+einmaliger UAC-Bestätigung den Windows-Dienst `pc-mini-agent` ein (LocalSystem,
+Starttyp automatisch, `pc-mini-agent.exe --service`). Er läuft ab dem Boot und
+damit vor der Windows-Anmeldung; vor dem Login sind `/mini/ping` und `/wake`
+erreichbar, `/mini/start-main` antwortet dann mit HTTP 409. Der Dienst startet
+`pc-agent.exe` in der angemeldeten Benutzersitzung. Mit der Checkbox **„Service
+mit Windows starten (Anmeldung)"** (standardmässig an) startet er den Service
+beim Anmelden einmalig; ein bewusst geschlossener Service bleibt aus. Ohne Dienst
+(Dev/Portable) bleibt der alte HKCU-Run `PCMiniAgent` als Fallback. Die Checkbox
+**„Mini-Agent im LAN erreichbar (Port 8001)"** öffnet ihn zusätzlich fürs Handy
+(schreibende Aufrufe brauchen eine Admin-Anmeldung aus der Web-UI).
 
 **Handy: Service starten/schließen:** Die Android-App fragt den Mini-Agenten nur,
 solange sie sichtbar ist. Auf der Steuerungs-Seite gibt es die Karte
@@ -127,12 +131,17 @@ Android-Vektoren (`assets\PC Steuerung.ico`).
 
 Der Installer wird mit Inno Setup 6.3+ (oder 7) und `installer\build-installer.ps1`
 gebaut (Version aus der Desktop-App, Ergebnis `dist\PC-Steuerung-Setup-<version>.exe`).
-Er installiert pro Benutzer (Desktop-App, `pc-agent.exe`, `pc-mini-agent.exe`),
-legt auf Wunsch Desktop-Symbol und Mini-Agent-Autostart an und ist **updatefähig**:
-Eine neue Setup-Datei einfach über die bestehende Installation laufen lassen –
-laufende App, Service und Mini-Agent werden beendet, der Datenordner mit
-Zugangsdaten, Einstellungen, Routinen und Plugins bleibt erhalten, danach startet
-die App wieder. Einen In-App-Updater der Desktop-App gibt es bewusst nicht.
+Er braucht einmalig Administratorrechte (UAC) und installiert nach
+`%LOCALAPPDATA%\Programs\PC Steuerung` (Desktop-App, `pc-agent.exe`,
+`pc-mini-agent.exe`). Dabei registriert er den Windows-Dienst `pc-mini-agent`
+(LocalSystem, Starttyp automatisch, `pc-mini-agent.exe --service`), richtet
+`HKLM\SOFTWARE\PC Steuerung` ein und entfernt den alten HKCU-Run `PCMiniAgent`;
+das Desktop-Symbol ist optional. Der Installer ist **updatefähig**: Eine neue
+Setup-Datei einfach über die bestehende Installation laufen lassen – laufende
+App, Service und Mini-Agent werden beendet, der Datenordner mit Zugangsdaten,
+Einstellungen, Routinen und Plugins bleibt erhalten, danach startet die App
+wieder. Bei der Deinstallation fragt das Setup, ob der Datenordner gelöscht werden
+soll (Standard: Nein). Einen In-App-Updater der Desktop-App gibt es bewusst nicht.
 
 Danach in Android „QR-Code vom PC scannen“ wählen. Der QR-Code enthält PC-Name,
 IP, Port und – falls im PC-Setup hinterlegt – die WoL-MAC; Zugangsdaten werden

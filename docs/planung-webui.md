@@ -71,11 +71,11 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
 
 - [x] Sichtprüfung Handy (≤ 520 px) / Tablet / Desktop 1440 px, Abstände der neuen
       Kacheln (Systemwerte, Warnungen, Plugin-Detail) – erledigt 18.12.2026:
-      Befunde B1–B5 aus `reports/ui-review-2026-12-16/` behoben (`<main>`-Container,
+      Befunde B1–B5 behoben (`<main>`-Container,
       umbrechende Energieplan-Knöpfe inkl. passender Titelgröße, nicht mehr
       gestreckter Plugin-Chip, Punkt+Text in aktiven Warnzeilen auf dem Handy,
-      einzeilige wischbare Tab-Leiste); neu geprüft in 25 Zuständen, Belege unter
-      `reports/ui-review-2026-12-19/`.
+      einzeilige wischbare Tab-Leiste); neu geprüft in 25 Zuständen, finale
+      Screenshots in `docs/screenshots/`.
 - [x] `aria`-Attribute für neue Schalter (`role="switch"` geprüft), Fokus-Reihenfolge,
       Kontrast der Statusfarben – erledigt 18.12.2026: Warnregel-Schalter mit
       regelbezogenem `aria-label` und Fokus-Wiederherstellung nach dem Neuaufbau;
@@ -87,11 +87,12 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
       `--switch-on`, `--switch-knob`; Track/Knopf und Track/Karte jeweils ≥ 3:1,
       Minimum 3,36:1) und `.checkline`-Checkboxen sind 18 × 18 px mit
       `accent-color: var(--teal)`. Finaler Lauf mit 25 Screenshots, 0 JS-Ausnahmen,
-      Tastatur-/Fokusprüfung und 215 grünen Rust-Tests: `reports/ui-final-2026-12-19/`.
+      Tastatur-/Fokusprüfung und 215 grünen Rust-Tests; finale Screenshots in
+      `docs/screenshots/`.
 - [x] Screenshots fürs README (Übersicht, Systemwerte, Warnungen, Plugin-Detail) –
       erledigt 19.12.2026: acht aktuelle Aufnahmen (Desktop/Tablet/Handy, dunkel/hell)
       liegen unter `docs/screenshots/` und sind in `Readme.md` eingebunden; Vorlage
-      waren die 25 Aufnahmen aus `reports/ui-review-2026-12-19/` nach den B1–B5-Fixes.
+      waren die 25 Aufnahmen der Sichtprüfung nach den B1–B5-Fixes.
 - [x] Fußzeile der Web-UI aktualisieren, falls sie weiterhin eine alte Phase nennt.
       Erledigt 18.12.2026: Fußzeile lautet jetzt schlicht „PC Steuerung · Dashboard“.
 
@@ -116,8 +117,7 @@ Ursprünglicher Stand vor der Filter- und Suchimplementierung.
       (vorher fälschlich 86400), Unit-Test für 3600/3601 und HTTP-Test
       `warnings_dauer_grenze_am_endpunkt` (422 bei 3601 s, 200 bei 3600 s).
 - [x] `.pluginRow` in `app.css` ist ungenutzt (aufräumen oder wiederverwenden) –
-      am 18.12.2026 geprüft: in `app.css` und im übrigen `PC Agent Rust` nicht
-      mehr auffindbar (0 Treffer), nichts zu entfernen.
+      nicht mehr benötigt; die ungenutzten Regeln wurden aus `app.css` entfernt.
 
 ## Nicht geplant (bewusst)
 

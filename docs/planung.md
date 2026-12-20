@@ -38,10 +38,14 @@
 - **Firewall:** Port 8000 nur für `LocalSubnet` erlaubt.
 - **Autostart:** Die alten Aufgaben (`\PC Agent`, `\PC Steuerung Agent`,
   `\PC Steuerung Tray`) bleiben deaktiviert; die Desktop-App startet manuell.
-  Dauerlaeufer ist der Mini-Agent (`pc-mini-agent.exe`, HKCU-Run `PCMiniAgent`):
-  er startet den Service beim Anmelden einmalig (`ServiceAutoStart`) oder auf
-  Anforderung von Desktop/Android (siehe ADR-001-Nachtrag 2026-12-15 und
-  `docs/architecture/mini-agent-android.md`).
+  Dauerlaeufer ist der Mini-Agent (`pc-mini-agent.exe`) als Windows-Dienst
+  `pc-mini-agent` (LocalSystem, Starttyp automatic, `--service`, ab dem Boot/vor
+  der Anmeldung). Der Installer braucht einmalig UAC (`PrivilegesRequired=admin`),
+  registriert den Dienst, richtet `HKLM\SOFTWARE\PC Steuerung` ein und entfernt
+  den alten HKCU-Run `PCMiniAgent` (HKCU nur noch Dev-/Portable-Fallback ohne
+  Dienst). Der Dienst startet den Service beim Anmelden einmalig
+  (`ServiceAutoStart`) oder auf Anforderung von Desktop/Android (siehe
+  ADR-001-Nachtrag 2026-12-15 und `docs/architecture/mini-agent-android.md`).
 - Eingebaute Tools, die aufgerufen werden: `shutdown`, `powercfg`.
 
 ### Android-App
@@ -101,7 +105,7 @@ Heimnetz ab.
 - [ ] MAC-Adresse der Netzwerkkarte ermittelt
 - [ ] Broadcast-Adresse des Heimnetzes festgelegt (z. B. `192.168.1.255`)
 - [ ] WoL mit fertiger App getestet
-- [x] Autostart über Aufgabenplanung: bewusst deaktiviert; stattdessen Mini-Agent per HKCU-Run (startet den Service beim Anmelden, `ServiceAutoStart`)
+- [x] Autostart über Aufgabenplanung: bewusst deaktiviert; stattdessen Mini-Agent als Windows-Dienst `pc-mini-agent` (LocalSystem, automatic, ab dem Boot; Installation mit einmaligem UAC; HKCU-Run nur Dev-/Portable-Fallback; startet den Service beim Anmelden, `ServiceAutoStart`)
 - [ ] Energiepläne auf dem PC geprüft (`powercfg /list`), falls ein Plan fehlt
 - [x] Android-App: Ein/Aus, Status, Energieplan, Bestätigungsdialog
 - [x] Timer und Countdown umgesetzt

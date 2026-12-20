@@ -14,7 +14,8 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
  * MATERIAL_YOU = dynamische Systemfarben ab Android 12 (sonst M3-Basis),
  * ONE_UI = festes, ruhiges Farbschema im One-UI-Stil (keine Samsung-Assets),
  * POLYGON = experimentelle Vorschau mit dunklem Polygon-Verlauf, blauen
- * Akzenten und fein umrandeten Karten (im Debug-Build einmalig voreingestellt).
+ * Akzenten und fein umrandeten Karten (im Debug-Build Standard, solange
+ * nichts gespeichert ist; wird nicht in die Einstellungen geschrieben).
  */
 enum class PaletteMode { MATERIAL_YOU, ONE_UI, POLYGON }
 enum class UpdateInstallMethod { SYSTEM, SHIZUKU }
@@ -69,8 +70,6 @@ object AppSettingsStore {
     private const val PREFS = "settings"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_PALETTE = "palette_mode"
-    /** Einmal-Marker fuer die Polygon-Vorschau im Debug-Build. */
-    private const val KEY_POLYGON_PREVIEW_DEFAULT = "polygon_preview_default"
     private const val KEY_REFRESH = "refresh_seconds"
     private const val KEY_UPDATE_INSTALL_METHOD = "update_install_method"
     private const val KEY_ONLINE_CARD = "online_card"
@@ -101,25 +100,21 @@ object AppSettingsStore {
      * Liest die Einstellungen aus [prefs]. Sichtbar fuer Unit-Tests, die ohne
      * Android-Rahmen mit einer eigenen SharedPreferences-Arbeitskopie laufen.
      *
-     * Im Debug-Build wird die Polygon-Vorschau genau einmal voreingestellt:
-     * Fehlt der Marker, wird er gesetzt und POLYGON gespeichert. Danach gilt
-     * wieder der gespeicherte Wert, damit der Nutzer umschalten kann.
-     * Release-Builds (nicht debuggable) bleiben unveraendert.
+     * Palette: Gespeichert ist der Wert aus [KEY_PALETTE]. Fehlt er, gilt im
+     * Debug-Build POLYGON als reiner Laufzeit-Default (nichts wird geschrieben,
+     * damit Release-Builds und ein spaeterer Release nicht uebernommen werden).
+     * Release-Builds (nicht debuggable) fallen auf MATERIAL_YOU zurueck.
      */
     internal fun load(prefs: SharedPreferences, debuggable: Boolean): AppSettings {
         val theme = prefs.getString(KEY_THEME, null)
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM
-        var palette = prefs.getString(KEY_PALETTE, null)
+        val savedPalette = prefs.getString(KEY_PALETTE, null)
             ?.let { runCatching { PaletteMode.valueOf(it) }.getOrNull() }
-        if (debuggable && !prefs.contains(KEY_POLYGON_PREVIEW_DEFAULT)) {
-            palette = PaletteMode.POLYGON
-            prefs.edit()
-                .putBoolean(KEY_POLYGON_PREVIEW_DEFAULT, true)
-                .putString(KEY_PALETTE, PaletteMode.POLYGON.name)
-                .apply()
+        val paletteSafe = savedPalette ?: when {
+            debuggable && !prefs.contains(KEY_PALETTE) -> PaletteMode.POLYGON
+            else -> PaletteMode.MATERIAL_YOU
         }
-        val paletteSafe = palette ?: PaletteMode.MATERIAL_YOU
         val saved = prefs.getInt(KEY_REFRESH, 5)
         val refresh = if (saved in REFRESH_CHOICES) saved else 5
         val installMethod = prefs.getString(KEY_UPDATE_INSTALL_METHOD, null)

@@ -42,9 +42,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Dienstmodus (`--service`): pc-agent wird in der Benutzersitzung gestartet
 /// statt als Kindprozess des Mini-Agenten.
@@ -183,6 +183,13 @@ const MAX_BODY: usize = 64 * 1024;
 /// Obergrenzen fuer Kopfzeilen (Schutz gegen langsame/riesige Header).
 const MAX_HEADER_LINES: usize = 64;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+/// Obergrenze fuer die Request-Zeile (schon beim Lesen, nicht erst danach).
+const MAX_REQUEST_LINE_BYTES: usize = 8 * 1024;
+/// Gleichzeitige Verbindungen; jede bekommt einen eigenen Thread.
+const MAX_CONNECTIONS: usize = 64;
+/// Remote-Basic-Auth: so viele Fehlversuche je IP, dann kurze Sperre.
+const AUTH_MAX_FAILURES: u32 = 5;
+const AUTH_LOCK: Duration = Duration::from_secs(30);
 const CSRF_HEADER: &str = "x-pc-steuerung";
 
 #[derive(Deserialize, Clone, Default)]
@@ -558,13 +565,49 @@ fn agent_data_override(configured: &Path, user_local_appdata: Option<&str>) -> O
     }
 }
 
+/// Dekodiert `%XX` (und `+` als Leerzeichen) in Query-Werten; ohne externe
+/// Crate, kaputte Sequenzen bleiben unveraendert.
+fn url_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                match (hex_digit(bytes[index + 1]), hex_digit(bytes[index + 2])) {
+                    (Some(hi), Some(lo)) => {
+                        out.push(hi * 16 + lo);
+                        index += 3;
+                    }
+                    _ => {
+                        out.push(bytes[index]);
+                        index += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Wie der Haupt-Agent: gueltige IP oder `localhost`, sonst Standard.
+/// Query-Werte kommen URL-kodiert an (Desktop sendet `bind=%3A%3A1` fuer `::1`).
+/// Ungueltige Werte fallen bewusst auf Loopback zurueck, nie auf `0.0.0.0`.
 fn parse_bind(value: &str) -> String {
-    let trimmed = value.trim();
+    let decoded = url_decode(value);
+    let trimmed = decoded.trim();
     if trimmed.eq_ignore_ascii_case("localhost") || trimmed.parse::<IpAddr>().is_ok() {
         trimmed.to_string()
     } else {
-        "0.0.0.0".to_string()
+        "127.0.0.1".to_string()
     }
 }
 
@@ -953,17 +996,19 @@ fn send_magic_packet(mac: &str, port: u16) -> Result<(), String> {
 
 fn handle_client(mut stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let peer = stream
-        .peer_addr()
-        .map(|a| a.ip().to_string())
-        .unwrap_or_default();
+    let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
+    let peer = peer_ip.map(|ip| ip.to_string()).unwrap_or_default();
     let local = is_local(&peer);
     let Ok(reader_stream) = stream.try_clone() else {
         return;
     };
     let mut reader = BufReader::new(reader_stream);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() {
+    // Schon beim Lesen begrenzen: zu lange Zeilen kosten hoechstens das Limit.
+    let request_line = match read_line_limited(&mut reader, MAX_REQUEST_LINE_BYTES) {
+        Ok(Some(line)) => line,
+        _ => return,
+    };
+    if request_line.is_empty() {
         return;
     }
     let parts: Vec<&str> = request_line.split_whitespace().collect();
@@ -978,16 +1023,19 @@ fn handle_client(mut stream: TcpStream) {
     };
 
     let mut headers = HashMap::new();
-    let mut line = String::new();
     let mut header_lines = 0usize;
     let mut header_bytes = 0usize;
     loop {
-        line.clear();
-        if reader.read_line(&mut line).is_err()
-            || line == "\r\n"
-            || line == "\n"
-            || line.is_empty()
-        {
+        let remaining = MAX_HEADER_BYTES.saturating_sub(header_bytes);
+        if remaining == 0 {
+            return;
+        }
+        let line = match read_line_limited(&mut reader, remaining) {
+            Ok(Some(line)) => line,
+            // Zu lange/ungueltige Kopfzeile oder Lesefehler: ohne Antwort schliessen.
+            _ => return,
+        };
+        if line == "\r\n" || line == "\n" || line.is_empty() {
             break;
         }
         header_lines += 1;
@@ -1020,7 +1068,7 @@ fn handle_client(mut stream: TcpStream) {
         .cloned()
         .unwrap_or_default();
 
-    let (status, body) = route(&method, path, local, &auth_header, csrf_ok, &query);
+    let (status, body) = route(&method, path, local, &auth_header, csrf_ok, &query, peer_ip);
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
@@ -1036,27 +1084,142 @@ fn parse_query(query: &str) -> HashMap<String, String> {
             Some((key, value)) => (key, value),
             None => (pair, ""),
         };
+        let key = url_decode(key);
         if !key.is_empty() {
-            out.insert(key.to_string(), value.to_string());
+            out.insert(key, url_decode(value));
         }
     }
     out
 }
 
+/// Fehlversuche je IP (fuer Remote-Basic-Auth). Lokale Aufrufe sind befreit.
+fn auth_failures() -> &'static Mutex<HashMap<IpAddr, (u32, Instant)>> {
+    static AUTH_FAILURES: OnceLock<Mutex<HashMap<IpAddr, (u32, Instant)>>> = OnceLock::new();
+    AUTH_FAILURES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Ist die IP nach zu vielen Fehlversuchen gerade gesperrt?
+fn auth_blocked(failures: &HashMap<IpAddr, (u32, Instant)>, ip: IpAddr, now: Instant) -> bool {
+    failures.get(&ip).is_some_and(|(count, last)| {
+        *count >= AUTH_MAX_FAILURES && now.saturating_duration_since(*last) < AUTH_LOCK
+    })
+}
+
+/// Zaehlt einen Fehlversuch; nach Ablauf der Sperre beginnt der Zaehler neu.
+fn record_auth_failure(failures: &mut HashMap<IpAddr, (u32, Instant)>, ip: IpAddr, now: Instant) {
+    let entry = failures.entry(ip).or_insert((0, now));
+    if now.saturating_duration_since(entry.1) >= AUTH_LOCK {
+        *entry = (0, now);
+    }
+    entry.0 = entry.0.saturating_add(1);
+    entry.1 = now;
+    // ponytail: einfache Map ohne Ablauf-Job; alte Eintraege fliegen bei
+    // Gelegenheit raus, wenn die Map ungewoehnlich gross wird.
+    if failures.len() > 1024 {
+        failures.retain(|_, (_, last)| now.saturating_duration_since(*last) < AUTH_LOCK);
+    }
+}
+
 /// Schreibende Aufrufe: localhost braucht CSRF, remote eine Admin-Anmeldung.
-fn authorized(local: bool, csrf_ok: bool, auth_header: &str) -> bool {
+/// Remote gilt zusaetzlich ein einfaches Rate-Limit je IP gegen PBKDF2-Bruteforce.
+fn authorized(local: bool, csrf_ok: bool, auth_header: &str, peer: Option<IpAddr>) -> bool {
     if local {
         return csrf_ok;
     }
-    let Some(credentials) = load_credentials() else {
+    let Some(ip) = peer else {
         return false;
     };
-    if !credentials.is_usable() {
-        return false;
+    let now = Instant::now();
+    {
+        let failures = auth_failures().lock().unwrap_or_else(|e| e.into_inner());
+        if auth_blocked(&failures, ip, now) {
+            return false;
+        }
     }
-    check_basic_role(&credentials, auth_header)
+    let ok = load_credentials()
+        .filter(Credentials::is_usable)
+        .and_then(|credentials| check_basic_role(&credentials, auth_header))
         .map(|role| is_admin(&role))
-        .unwrap_or(false)
+        .unwrap_or(false);
+    let mut failures = auth_failures().lock().unwrap_or_else(|e| e.into_inner());
+    if ok {
+        failures.remove(&ip);
+    } else {
+        record_auth_failure(&mut failures, ip, now);
+    }
+    ok
+}
+
+/// Gleichzeitige Verbindungen begrenzen; der Guard gibt den Platz beim Drop frei.
+static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+
+struct ConnectionGuard;
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn acquire_connection() -> Option<ConnectionGuard> {
+    let mut current = ACTIVE_CONNECTIONS.load(Ordering::SeqCst);
+    loop {
+        if current >= MAX_CONNECTIONS {
+            return None;
+        }
+        match ACTIVE_CONNECTIONS.compare_exchange(
+            current,
+            current + 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return Some(ConnectionGuard),
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+fn reject_busy(mut stream: TcpStream) {
+    const BODY: &str = r#"{"detail":"zu viele gleichzeitige Verbindungen"}"#;
+    let response = format!(
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        BODY.len(),
+        BODY
+    );
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    let _ = stream.write_all(response.as_bytes());
+}
+
+/// Startet einen Verbindungs-Thread, sofern das Verbindungslimit es erlaubt.
+fn spawn_client(stream: TcpStream) {
+    let Some(guard) = acquire_connection() else {
+        reject_busy(stream);
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("mini-http".to_string())
+        .spawn(move || {
+            let _guard = guard;
+            handle_client(stream);
+        });
+}
+
+/// Liest eine Zeile bis `\n`, hoechstens `max` Bytes. `Ok(None)` = Zeile zu
+/// lang oder kein gueltiges UTF-8 (Aufrufer schliesst die Verbindung),
+/// `Ok(Some(""))` = EOF.
+fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> std::io::Result<Option<String>> {
+    let mut buffer = Vec::new();
+    {
+        let mut limited = Read::take(&mut *reader, max as u64 + 1);
+        limited.read_until(b'\n', &mut buffer)?;
+    }
+    if buffer.is_empty() {
+        return Ok(Some(String::new()));
+    }
+    if buffer.len() > max {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(buffer).ok())
 }
 
 fn route(
@@ -1066,6 +1229,7 @@ fn route(
     auth_header: &str,
     csrf_ok: bool,
     query: &HashMap<String, String>,
+    peer: Option<IpAddr>,
 ) -> (&'static str, String) {
     match (method, path) {
         ("GET", "/mini/ping") => {
@@ -1082,7 +1246,7 @@ fn route(
             ("200 OK", body)
         }
         ("POST", "/mini/start-main") => {
-            if !authorized(local, csrf_ok, auth_header) {
+            if !authorized(local, csrf_ok, auth_header, peer) {
                 return ("403 Forbidden", r#"{"detail":"nicht erlaubt"}"#.to_string());
             }
             let bind = query.get("bind").map(String::as_str);
@@ -1114,7 +1278,7 @@ fn route(
             }
         }
         ("POST", "/mini/stop-main") => {
-            if !authorized(local, csrf_ok, auth_header) {
+            if !authorized(local, csrf_ok, auth_header, peer) {
                 return ("403 Forbidden", r#"{"detail":"nicht erlaubt"}"#.to_string());
             }
             match stop_main() {
@@ -1135,7 +1299,7 @@ fn route(
             }
         }
         ("POST", "/wake") => {
-            if !authorized(local, csrf_ok, auth_header) {
+            if !authorized(local, csrf_ok, auth_header, peer) {
                 return ("403 Forbidden", r#"{"detail":"nicht erlaubt"}"#.to_string());
             }
             let Some(mac) = query.get("mac") else {
@@ -1355,7 +1519,7 @@ fn run_service_worker() {
                 match bound.accept() {
                     Ok((stream, _)) => {
                         let _ = stream.set_nonblocking(false);
-                        std::thread::spawn(move || handle_client(stream));
+                        spawn_client(stream);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
                     Err(_) => break,
@@ -1418,7 +1582,7 @@ fn run_console() {
         }
     }
     for stream in listener.incoming().flatten() {
-        std::thread::spawn(move || handle_client(stream));
+        spawn_client(stream);
     }
 }
 
@@ -1467,10 +1631,52 @@ mod tests {
     fn bind_query_is_validated() {
         assert_eq!(parse_bind("127.0.0.1"), "127.0.0.1");
         assert_eq!(parse_bind("localhost"), "localhost");
-        assert_eq!(parse_bind("kaputt"), "0.0.0.0");
+        // Desktop sendet IPv6-Loopback URL-kodiert; ungueltig faellt nie auf 0.0.0.0.
+        assert_eq!(parse_bind("%3A%3A1"), "::1");
+        assert_eq!(parse_bind("kaputt"), "127.0.0.1");
+        let query = parse_query("bind=%3A%3A1&webui=0");
+        assert_eq!(query.get("bind").map(String::as_str), Some("::1"));
+        assert_eq!(query.get("webui").map(String::as_str), Some("0"));
         assert_eq!(parse_enabled("false"), Some(false));
         assert_eq!(parse_enabled("1"), Some(true));
         assert_eq!(parse_enabled("vielleicht"), None);
+    }
+
+    #[test]
+    fn lesen_begrenzt_zeilen_auf_das_limit() {
+        // Request-Zeile laenger als das Limit -> None, ohne weiterzulesen.
+        let mut reader = BufReader::new(&b"GET / HTTP/1.1\r\n"[..]);
+        assert_eq!(read_line_limited(&mut reader, 8).unwrap(), None);
+
+        let mut reader = BufReader::new(&b"GET / HTTP/1.1\r\nrest"[..]);
+        let line = read_line_limited(&mut reader, 16).unwrap().unwrap();
+        assert_eq!(line, "GET / HTTP/1.1\r\n");
+
+        // EOF und ungueltiges UTF-8.
+        let mut reader = BufReader::new(&b""[..]);
+        assert_eq!(read_line_limited(&mut reader, 16).unwrap().as_deref(), Some(""));
+        let mut reader = BufReader::new(&b"\xff\xfe\r\n"[..]);
+        assert_eq!(read_line_limited(&mut reader, 16).unwrap(), None);
+    }
+
+    #[test]
+    fn auth_rate_limit_sperrt_nach_fuenf_fehlversuchen_kurz() {
+        let ip: IpAddr = "192.168.1.50".parse().unwrap();
+        let other: IpAddr = "192.168.1.51".parse().unwrap();
+        let start = Instant::now();
+        let mut failures = HashMap::new();
+        for _ in 0..AUTH_MAX_FAILURES {
+            assert!(!auth_blocked(&failures, ip, start));
+            record_auth_failure(&mut failures, ip, start);
+        }
+        assert!(auth_blocked(&failures, ip, start));
+        assert!(!auth_blocked(&failures, other, start));
+        assert!(auth_blocked(&failures, ip, start + Duration::from_secs(29)));
+        assert!(!auth_blocked(&failures, ip, start + Duration::from_secs(30)));
+        // Nach Ablauf beginnt der Zaehler neu: ein Fehlversuch sperrt nicht sofort.
+        record_auth_failure(&mut failures, ip, start + Duration::from_secs(30));
+        assert!(!auth_blocked(&failures, ip, start + Duration::from_secs(30)));
+        assert_eq!(failures.get(&ip).map(|(count, _)| *count), Some(1));
     }
 
     #[test]

@@ -110,9 +110,14 @@ Da es sich um ein privates Entwicklungsprojekt handelt, bitte **keine
   sie abgelehnt). Die Desktop-Checkbox „Mini-Agent im LAN erreichbar“
   (`DesktopSettings.MiniLan`) bzw. `PC_AGENT_MINI_BIND=0.0.0.0` öffnet ihn
   bewusst im LAN; `GET /mini/ping` ist dann ohne Login lesbar (nur Version,
-  `main_running`, Port und Alter/Quelle des letzten Stopps). Der HKCU-Run-Eintrag
-  `PCMiniAgent` (Standard an) startet den Mini-Agenten; bei `ServiceAutoStart`
-  startet er einmalig `pc-agent.exe` im Echtbetrieb.
+  `main_running`, Port und Alter/Quelle des letzten Stopps). Der Mini-Agent läuft
+  als Windows-Dienst `pc-mini-agent` (LocalSystem, Starttyp automatic,
+  `pc-mini-agent.exe --service`) ab dem Boot; der Installer registriert ihn mit
+  einmaliger UAC-Bestätigung. Der alte HKCU-Run `PCMiniAgent` wird entfernt und
+  bleibt nur Fallback für Dev/Portable ohne Dienst. Bei `ServiceAutoStart`
+  startet der Dienst einmalig je Anmeldung `pc-agent.exe` in der angemeldeten
+  Benutzersitzung (nie als SYSTEM); vor dem Login antwortet `/mini/start-main`
+  mit HTTP 409.
   Die Android-App spricht den Mini-Agenten nur im Vordergrund an
   (`STARTED`) – es gibt keine Hintergrundverbindung.
 - **Web-UI-Zustand:** liegt in `<Datenordner>\webui.json`; nur

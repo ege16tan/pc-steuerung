@@ -135,6 +135,7 @@ internal sealed class MainForm : Form
     private DateTime _lastAutoStart = DateTime.MinValue;
     private DateTime _lastMiniStart = DateTime.MinValue;
     private bool _stopRequested;
+    private bool _stopInProgress;
     private bool _polling;
     private bool _exitRequested;
     private bool _trayHintShown;
@@ -494,8 +495,16 @@ internal sealed class MainForm : Form
         if (wasRunning)
         {
             _stopRequested = true;
-            await StopServiceAsync();
-            _processRunning = false;
+            _stopInProgress = true;
+            try
+            {
+                await StopServiceAsync();
+                _processRunning = false;
+            }
+            finally
+            {
+                _stopInProgress = false;
+            }
             _stopRequested = false;
             await StartServiceAsync();
         }
@@ -686,8 +695,18 @@ internal sealed class MainForm : Form
             }
             // Laeuft der Service (wieder), ist ein frueherer Stopp erledigt:
             // Watchdog darf bei einem spaeteren Absturz wieder eingreifen.
-            _stopRequested = false;
-            _externalStopDetected = false;
+            // Waehrend eines laufenden Stopps (und kurz danach, solange der
+            // alte Zustand noch "laeuft/startet" ist) antwortet der alte
+            // Prozess evtl. noch auf GET /status: dann Flag nicht zuruecksetzen,
+            // sonst startet der Watchdog den Dienst waehrend des Stopps wieder.
+            // Erst ein bestaetigter Neustart aus gestopptem Zustand hebt die
+            // Pause auf; der explizite Start tut das ebenfalls (OnStartService).
+            if (!_stopInProgress &&
+                _state is not (ServiceState.Running or ServiceState.Starting))
+            {
+                _stopRequested = false;
+                _externalStopDetected = false;
+            }
             SetState(ServiceState.Running, DotRunning, "Service l\u00e4uft",
                 $"Energieplan: {AgentController.PlanLabel(status.PowerPlan)}" +
                 $" \u00b7 Port {AgentController.Port}");
@@ -789,7 +808,7 @@ internal sealed class MainForm : Form
     /// </summary>
     private async Task WatchdogAsync()
     {
-        if (!_settings.AutoStart || _stopRequested || !_agent.ExeFound ||
+        if (!_settings.AutoStart || _stopRequested || _stopInProgress || !_agent.ExeFound ||
             _state != ServiceState.Stopped)
         {
             return;
@@ -974,14 +993,22 @@ internal sealed class MainForm : Form
         // starten" gedrueckt wird. Der Mini-Agent laeuft weiter.
         _stopRequested = true;
         _externalStopDetected = false;
-        (bool ok, string message) = await StopServiceAsync();
-        if (!ok)
+        _stopInProgress = true;
+        try
         {
-            Warn(message);
-        }
+            (bool ok, string message) = await StopServiceAsync();
+            if (!ok)
+            {
+                Warn(message);
+            }
 
-        _processRunning = false;
-        _startingSince = default;
+            _processRunning = false;
+            _startingSince = default;
+        }
+        finally
+        {
+            _stopInProgress = false;
+        }
         await PollAsync();
     }
 

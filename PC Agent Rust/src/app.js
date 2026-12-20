@@ -2635,16 +2635,19 @@ let sensorsTimer = null;
 
 function startSensors() {
   if (document.hidden) return;
-  // Bei live stehendem SSE kommt der Stand alle 2 s mit: kein 5-s-Timer.
+  // Bei live stehendem SSE kommt der Stand alle 2 s mit: kein 5-s-Timer und
+  // kein GET /sensors (nur Fallback ohne SSE).
   if (state.live) {
     stopSensors();
     // Vorhandenen Live-Stand sofort zeigen statt „wird geladen …“.
-    if (state.sensors) renderSensors();
-  } else if (!sensorsTimer) {
-    sensorsTimer = window.setInterval(refreshSensors, SENSORS_MS);
+    if (state.sensors || state.sensorsError) renderSensors();
+  } else {
+    if (!sensorsTimer) {
+      sensorsTimer = window.setInterval(refreshSensors, SENSORS_MS);
+    }
+    // Einmaliges Nachladen beim Öffnen (schneller erster Stand, ältere Agenten).
+    refreshSensors();
   }
-  // Einmaliges Nachladen beim Öffnen bleibt (schneller erster Stand, ältere Agenten).
-  refreshSensors();
 }
 
 function stopSensors() {
@@ -3547,10 +3550,19 @@ function applyState(payload) {
   }
   // Systemwerte reisen im SSE-Stand mit; nur echte Werte übernehmen
   // (bei fehlgeschlagener Sensor-Lesung liefert der Agent `sensors: null`).
-  if (payload.sensors) {
-    state.sensors = payload.sensors;
-    state.sensorsAt = Date.now();
-    state.sensorsError = '';
+  if ('sensors' in payload) {
+    if (payload.sensors) {
+      state.sensors = payload.sensors;
+      state.sensorsAt = Date.now();
+      state.sensorsError = '';
+    } else if (payload.sensors === null) {
+      // Fehlgeschlagene Sensor-Lesung im Agenten: alte Werte nicht weiter
+      // als „Live“ anzeigen.
+      state.sensors = null;
+      state.sensorsAt = Date.now();
+      state.sensorsError = 'Systemwerte konnten nicht gelesen werden (Agent meldet keine Sensorwerte).';
+      renderSensors();
+    }
   }
   if (Array.isArray(payload.events)) state.events = payload.events;
   // Nur Verbindungsfehler verschwinden automatisch; Warnungen bleiben stehen.

@@ -74,7 +74,8 @@ private val OneUiLightColors = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFE7E4),
     onErrorContainer = Color(0xFF410002),
-    outline = Color(0xFF7C818A),
+    // Tertiaere Schrift (11-13sp): mind. 4,5:1 auf #F4F5F7, Karten/Weiss und surfaceVariant.
+    outline = Color(0xFF5A6170),
     outlineVariant = Color(0xFFD5D8DE),
     scrim = Color(0xFF000000),
     surfaceBright = Color(0xFFFFFFFF),
@@ -197,7 +198,8 @@ private val PolygonLightColors = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
-    outline = Color(0xFF64748B),
+    // Tertiaere Schrift: mind. 4,5:1 auf Verlauf (#E4EEFF) und weissen Karten.
+    outline = Color(0xFF52627A),
     outlineVariant = Color(0xFFC7D2E5),
     scrim = Color(0xFF000000),
     surfaceBright = Color(0xFFFFFFFF),
@@ -238,7 +240,8 @@ private val PolygonDarkColors = darkColorScheme(
     onError = Color(0xFF450A0A),
     errorContainer = Color(0xFF5B1A1A),
     onErrorContainer = Color(0xFFFFDAD6),
-    outline = Color(0xFF6B7FA8),
+    // Tertiaere Schrift: mind. 4,5:1 auf Navy-Karten (#121D35) und surfaceContainerHighest.
+    outline = Color(0xFF8FA3C8),
     outlineVariant = Color(0xFF2B3A5B),
     scrim = Color(0xFF000000),
     surfaceBright = Color(0xFF182848),

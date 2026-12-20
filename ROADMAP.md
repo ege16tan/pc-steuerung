@@ -85,7 +85,7 @@
 - [x] Plugin-Katalog per GitHub Raw-Inhalten befuellt (Pakete liegen unter `plugin-catalog/`)
 - [x] Web-UI: Plugins als Kachelraster mit Detailansichten fuer alle Plugins
 
-- [x] Finales Design (Restpolitur) (19.12.2026: Schalter-/Checkbox-Kontraste, finale Sichtprüfung mit 25 Screenshots unter `reports/ui-final-2026-12-19/`)
+- [x] Finales Design (Restpolitur) (19.12.2026: Schalter-/Checkbox-Kontraste, finale Sichtprüfung mit 25 Screenshots; README-Screenshots in `docs/screenshots/`)
 - [x] Automatisierte Tests für den Rust-Agenten (HTTP-Endpunkte,
       `tests/http_endpoints.rs` existiert)
 - [x] CI über GitHub Actions (`.github/workflows/checks.yml`)

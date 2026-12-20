@@ -23,6 +23,8 @@ Thumbs.db
 .vscode/
 *.log
 dist/
+# Automatisch erzeugter PowerShell-Analysecache (gehoert nicht ins Repo)
+Microsoft/Windows/PowerShell/ModuleAnalysisCache
 
 # Lokal gebauter Launcher (Quelle liegt in Desktop App/)
 PC Steuerung.exe

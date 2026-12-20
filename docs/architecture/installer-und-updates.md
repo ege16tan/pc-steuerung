@@ -39,9 +39,11 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 - **Migration:** Der alte HKCU-Run-Eintrag `PCMiniAgent` wird entfernt (in
   `ssPostInstall` und bei der Deinstallation); der Task `miniAutostart` entfaellt.
 - Nach der Installation startet die Desktop-App (im stillen Modus nicht).
-- **Daten bleiben aussen vor**: `%LOCALAPPDATA%\PC Steuerung` (Zugangsdaten,
-  Einstellungen, `webui.json`, `desktop-settings.json`, Routinen, Warnungen,
-  Plugins, Logs) wird weder beim Update noch bei der Deinstallation angefasst.
+- **Daten bleiben beim Update erhalten**: `%LOCALAPPDATA%\PC Steuerung`
+  (Zugangsdaten, Einstellungen, `webui.json`, `desktop-settings.json`, Routinen,
+  Warnungen, Plugins, Logs) wird beim Update nie angefasst. Bei der Deinstallation
+  fragt das Setup nach und loescht den Datenordner nur nach ausdruecklicher
+  Bestaetigung (Default Nein; siehe Deinstallation).
 
 ## Update-Ablauf
 

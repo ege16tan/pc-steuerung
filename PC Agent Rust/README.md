@@ -124,12 +124,15 @@ Build-Ordner an. Das ist nur fuer `x86_64-pc-windows-gnu` aktiv.
 
 ## Installer und Handy-Setup
 
-Der Inno-Setup-Installer wird pro Benutzer installiert und braucht keine
-Administratorrechte. Er installiert `pc-agent.exe` **und** `pc-mini-agent.exe`;
-der Agent wird über die Desktop-App oder den Mini-Agenten gestartet. Die
-Desktop-App selbst hat keinen Autostart-Eintrag. Den Mini-Agenten traegt die
-Desktop-App per HKCU-Run ein (Standard an); der Installer selbst legt keinen
-Autostart an.
+Der Inno-Setup-Installer braucht einmalig Administratorrechte (UAC,
+`PrivilegesRequired=admin`) und installiert nach
+`%LOCALAPPDATA%\Programs\PC Steuerung` `pc-agent.exe` **und** `pc-mini-agent.exe`.
+Er registriert den Windows-Dienst `pc-mini-agent` (LocalSystem, Starttyp
+automatic, `pc-mini-agent.exe --service`, ab dem Boot/vor der Anmeldung),
+richtet `HKLM\SOFTWARE\PC Steuerung` mit `DataDir`, `User` und `InstallDir` ein
+und entfernt den alten HKCU-Run `PCMiniAgent`. Der Agent wird über die
+Desktop-App oder den Mini-Agenten gestartet. Die Desktop-App selbst hat keinen
+Autostart-Eintrag.
 
 Mit Inno Setup 6/7:
 
@@ -155,15 +158,22 @@ oeffnen. Gruen = laeuft, grau = gestoppt, orange = Port belegt.
 Die Desktop-App startet **nicht** automatisch mit Windows; die frühere Aufgabe
 `\\PC Steuerung Tray` bleibt deaktiviert.
 
-Der schlanke **Mini-Agent** laeuft dagegen dauerhaft ab der Windows-Anmeldung
-(HKCU-Run `PCMiniAgent`, Checkbox „Mini-Agent mit Windows starten", Standard an;
-kein Admin noetig). Er lauscht standardmaessig nur auf `127.0.0.1:8001` (im LAN
-per Checkbox „Mini-Agent im LAN erreichbar") und startet `pc-agent.exe`:
+Der schlanke **Mini-Agent** laeuft dagegen dauerhaft als Windows-Dienst
+`pc-mini-agent` (LocalSystem, Starttyp automatic, `pc-mini-agent.exe --service`)
+ab dem Boot und damit vor der Windows-Anmeldung. Der Installer registriert ihn
+mit einmaliger UAC-Bestaetigung; der alte HKCU-Run `PCMiniAgent` wird entfernt
+und bleibt nur Fallback fuer Dev/Portable ohne Dienst. Er lauscht
+standardmaessig nur auf `127.0.0.1:8001` (im LAN per Checkbox „Mini-Agent im LAN
+erreichbar") und startet `pc-agent.exe` in der angemeldeten Benutzersitzung
+(nie als SYSTEM):
 
-- einmalig beim eigenen Start, wenn `ServiceAutoStart` in
+- einmalig je neuer Anmeldung, wenn `ServiceAutoStart` in
   `desktop-settings.json` gesetzt ist (Checkbox „Service mit Windows starten",
   Standard an), oder
-- auf Anforderung von Desktop-App/Android (`POST /mini/start-main`).
+- auf Anforderung von Desktop-App/Android (`POST /mini/start-main`; vor dem
+  Login HTTP 409).
+
+Vor dem Login sind `/mini/ping` und `/wake` erreichbar.
 
 Ein bewusst gestoppter Service bleibt aus, bis er manuell oder beim naechsten
 Anmelden wieder startet. Die Web-UI hat ihren eigenen Zustand in `webui.json`;

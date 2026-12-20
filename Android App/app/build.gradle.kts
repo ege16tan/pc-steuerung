@@ -13,6 +13,11 @@ val keystorePropertiesFile = file("keystore.properties")
 if (keystorePropertiesFile.exists()) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
+// Opt-in fuer Debug-Builds mit dem Release-Schluessel (z. B. Preview-APK als
+// Update ueber die Release-App installieren): -PdebugWithReleaseKey=true.
+// Ohne die Property bleibt der Standard-Debug-Schluessel aktiv.
+val debugWithReleaseKey =
+    (project.findProperty("debugWithReleaseKey") as String?)?.toBoolean() == true
 
 android {
     namespace = "com.example.pcsteuerung"
@@ -39,10 +44,9 @@ android {
 
     buildTypes {
         debug {
-            // Debug mit dem Release-Schluessel signieren, damit das Debug-APK
-            // die installierte Release-App aktualisieren kann (gleiche Signatur,
-            // Daten bleiben erhalten). Ohne Keystore bleibt die Debug-Signatur.
-            if (keystoreProperties.containsKey("storeFile")) {
+            // Nur mit -PdebugWithReleaseKey=true mit dem Release-Schluessel signieren
+            // (Preview-APK als Update ueber die Release-App). Standard bleibt Debug-Key.
+            if (debugWithReleaseKey && keystoreProperties.containsKey("storeFile")) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }

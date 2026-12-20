@@ -6084,7 +6084,10 @@ private fun SettingsOverview(
                     BasicTextField(
                         value = query,
                         onValueChange = { query = it },
-                        modifier = Modifier.weight(1f),
+                        // Ganze 48dp-Pille antippen: Textfeld fuellt die Hoehe der Zeile.
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         singleLine = true,
                         textStyle = TextStyle(
                             fontSize = 14.sp,
@@ -6092,7 +6095,10 @@ private fun SettingsOverview(
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         decorationBox = { innerTextField ->
-                            Box {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
                                 if (query.isEmpty()) {
                                     Text(
                                         text = stringResource(R.string.settings_search),
@@ -6174,8 +6180,8 @@ private fun SettingsOverview(
                                     },
                                 )
 
-                                "appearance", "refresh" -> SettingsOverviewRow(
-                                    icon = if (item.key == "appearance") {
+                                "appearance", "palette", "refresh" -> SettingsOverviewRow(
+                                    icon = if (item.key == "appearance" || item.key == "palette") {
                                         Icons.Default.Star
                                     } else {
                                         Icons.Default.Refresh
@@ -6205,6 +6211,13 @@ private fun SettingsOverview(
                                     onCheckedChange = {
                                         onSettingsChange(settings.copy(miniAutoStart = it))
                                     },
+                                )
+
+                                "live_card" -> SettingsOverviewRow(
+                                    icon = Icons.Default.PlayArrow,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    onClick = { onOpenPage(SettingsDestination.LIVE_CARD) },
                                 )
 
                                 "history" -> SettingsOverviewRow(

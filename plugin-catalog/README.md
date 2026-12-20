@@ -144,8 +144,11 @@ neu berechnet werden:
 
 1. `GET /plugin-catalog` liest `CATALOG_URL` (Konstante in `jsplugins.rs`,
    `https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/plugins.json`).
-2. Der Download laeuft ueber `curl.exe` (Windows-Bordmittel, `--max-time 20`); 
-   schlaegt er fehl, bleibt der eingebaute Ersatz-Katalog leer.
+2. Der Download laeuft ueber `curl.exe` (Windows-Bordmittel, `--max-time 20`);
+   schlaegt er fehl, nutzt der Agent den eingebauten Offline-Fallback. Das ist
+   dieselbe Datei `plugin-catalog/plugins.json` (4 Eintraege), per `include_str!`
+   eingebettet; der Marktplatz zeigt diese Eintraege dann ohne Netz. Die
+   Installation eines Pakets braucht weiterhin Internet.
 3. `POST /plugins/<id>/install` laedt `<id>.json`, prueft `id`, `entry` und die
    Dateinamen (`..`, Pfadtrenner und `:` sind verboten), prueft HTTPS und den
    SHA-256-Hash aus dem Katalog und schreibt den Ordner in den Datenordner.

@@ -1126,7 +1126,13 @@ pub async fn plugin_delete(
     Path(id): Path<String>,
     _auth: WriteAuth,
 ) -> Response {
-    match crate::jsplugins::uninstall(&app, &id) {
+    let worker = Arc::clone(&app);
+    let wanted = id.clone();
+    // `uninstall` stoppt ein laufendes Plugin (bis 3 s Wartezeit) -> nicht im Async-Worker.
+    let result = tokio::task::spawn_blocking(move || crate::jsplugins::uninstall(&worker, &wanted))
+        .await
+        .unwrap_or_else(|error| Err(format!("Abbruch: {error}")));
+    match result {
         Ok(()) => {
             let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
             log_event(&app, &mut guard, "plugin", &format!("{id} entfernt"), true);
@@ -1902,11 +1908,21 @@ pub async fn auto_logon_set(
             ),
         );
     }
-    let result = if body.enabled {
-        crate::winlogon::apply_now(&app, &body.user, &body.password)
-    } else {
-        crate::winlogon::cancel(&app)
-    };
+    // `apply_now`/`cancel` warten bis zu 8 s auf Registry/Task (reg.exe,
+    // schtasks.exe) -> in den Blocking-Pool auslagern, nicht im Async-Worker.
+    let worker = Arc::clone(&app);
+    let enabled = body.enabled;
+    let user = body.user;
+    let password = body.password;
+    let result = tokio::task::spawn_blocking(move || {
+        if enabled {
+            crate::winlogon::apply_now(&worker, &user, &password)
+        } else {
+            crate::winlogon::cancel(&worker)
+        }
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("Abbruch: {error}")));
     let (ok, detail) = match &result {
         Ok(status) => (
             true,

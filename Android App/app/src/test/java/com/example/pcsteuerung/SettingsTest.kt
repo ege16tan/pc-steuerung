@@ -538,7 +538,7 @@ class SettingsTest {
     }
 
     // -----------------------------------------------------------------------
-    // G5 - Polygon-Palette: Speichern/Laden, Debug-Einmal-Default, Export/Import
+    // G5 - Polygon-Palette: Speichern/Laden, Debug-Laufzeit-Default, Export/Import
     // -----------------------------------------------------------------------
 
     private val polygonSettings = changedSettings.copy(paletteMode = PaletteMode.POLYGON)
@@ -554,25 +554,46 @@ class SettingsTest {
     }
 
     @Test
-    fun `Debug-Build setzt Polygon genau einmal als Vorschau`() {
+    fun `Debug-Build nutzt Polygon ohne gespeicherte Palette nur zur Laufzeit`() {
         val prefs = InMemoryPrefs()
-        // Bestehende Auswahl vor dem Update: One UI.
-        AppSettingsStore.save(prefs, changedSettings)
         val first = AppSettingsStore.load(prefs, debuggable = true)
         assertEquals(PaletteMode.POLYGON, first.paletteMode)
-        assertEquals("POLYGON", prefs.getString("palette_mode", null))
-        assertTrue(prefs.getBoolean("polygon_preview_default", false))
-        // Nutzer wechselt zurueck auf One UI: bleibt auch im Debug-Build erhalten.
+        // Der Default wird nicht gespeichert: kein Schreiben in die Release-Prefs.
+        assertFalse(prefs.contains("palette_mode"))
+        assertFalse(prefs.contains("polygon_preview_default"))
+        assertTrue(prefs.all.isEmpty())
+        // Auch beim zweiten Laden bleibt es beim Laufzeit-Default, ohne zu schreiben.
+        assertEquals(PaletteMode.POLYGON, AppSettingsStore.load(prefs, debuggable = true).paletteMode)
+        assertFalse(prefs.contains("palette_mode"))
+    }
+
+    @Test
+    fun `Debug-Build respektiert gespeicherte Palette`() {
+        val oneUi = InMemoryPrefs()
+        // Bestehende Auswahl vor dem Update: One UI gewinnt auch im Debug-Build.
+        AppSettingsStore.save(oneUi, changedSettings)
+        assertEquals(PaletteMode.ONE_UI, AppSettingsStore.load(oneUi, debuggable = true).paletteMode)
+        assertEquals("ONE_UI", oneUi.getString("palette_mode", null))
+
+        val materialYou = InMemoryPrefs()
+        materialYou.edit().putString("palette_mode", PaletteMode.MATERIAL_YOU.name).apply()
+        assertEquals(PaletteMode.MATERIAL_YOU, AppSettingsStore.load(materialYou, debuggable = true).paletteMode)
+        assertEquals("MATERIAL_YOU", materialYou.getString("palette_mode", null))
+
+        // Nutzer wechselt im Debug-Build auf One UI: bleibt gespeichert erhalten.
+        val prefs = InMemoryPrefs()
+        val first = AppSettingsStore.load(prefs, debuggable = true)
         AppSettingsStore.save(prefs, first.copy(paletteMode = PaletteMode.ONE_UI))
         assertEquals(PaletteMode.ONE_UI, AppSettingsStore.load(prefs, debuggable = true).paletteMode)
     }
 
     @Test
-    fun `Release-Build setzt keinen Polygon-Default`() {
+    fun `Release-Build nutzt ohne gespeicherte Palette Material You`() {
         val prefs = InMemoryPrefs()
         assertEquals(PaletteMode.MATERIAL_YOU, AppSettingsStore.load(prefs, debuggable = false).paletteMode)
         assertFalse(prefs.contains("polygon_preview_default"))
         assertNull(prefs.getString("palette_mode", null))
+        assertTrue(prefs.all.isEmpty())
         // Gespeichertes One UI bleibt im Release-Build unveraendert.
         AppSettingsStore.save(prefs, changedSettings)
         assertEquals(PaletteMode.ONE_UI, AppSettingsStore.load(prefs, debuggable = false).paletteMode)
@@ -581,13 +602,12 @@ class SettingsTest {
     @Test
     fun `Unbekannter Palettenname faellt beim Laden auf Material You zurueck`() {
         val prefs = InMemoryPrefs()
-        prefs.edit()
-            .putString("palette_mode", "neon")
-            .putBoolean("polygon_preview_default", true)
-            .apply()
-        // Marker gesetzt: kein erneuter Debug-Default, unbekannter Name -> Standard.
+        prefs.edit().putString("palette_mode", "neon").apply()
+        // Ein gespeicherter (auch ungueltiger) Wert vorhanden: kein Debug-Default,
+        // unbekannter Name -> Standard in Debug und Release.
         assertEquals(PaletteMode.MATERIAL_YOU, AppSettingsStore.load(prefs, debuggable = true).paletteMode)
         assertEquals(PaletteMode.MATERIAL_YOU, AppSettingsStore.load(prefs, debuggable = false).paletteMode)
+        assertEquals("neon", prefs.getString("palette_mode", null))
     }
 
     @Test

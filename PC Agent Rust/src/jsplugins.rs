@@ -1585,7 +1585,15 @@ pub fn stop(app: &Arc<App>, id: &str) -> Result<String, String> {
     // und ein zweiter Start ist gesperrt, bis der Thread wirklich endet.
     if finished {
         let mut state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
-        state.runs.remove(id);
+        // Nur den eigenen Lauf entfernen: zwischen Thread-Ende und Entfernen
+        // koennte bereits ein neuer Lauf unter derselben ID gestartet sein.
+        let same_run = state
+            .runs
+            .get(id)
+            .is_some_and(|run| Arc::ptr_eq(&run.done, &done));
+        if same_run {
+            state.runs.remove(id);
+        }
     }
     let detail = if finished { "beendet" } else { "beendet sich nicht" }.to_string();
     let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -2278,6 +2286,31 @@ mod tests {
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         serde_json::from_str(&text).expect("Paket ist kein gueltiges Plugin-JSON")
+    }
+
+    #[test]
+    fn katalog_hashes_stimmen_mit_lokalen_paketen_ueberein() {
+        let entries = parse_catalog(DEFAULT_CATALOG);
+        assert!(!entries.is_empty(), "Katalog ist leer");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("plugin-catalog");
+        for entry in &entries {
+            let expected = entry
+                .sha256
+                .as_deref()
+                .unwrap_or_else(|| panic!("sha256 fehlt bei {}", entry.id));
+            let path = dir.join(format!("{}.json", entry.id));
+            let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let mut hasher = Sha256::new();
+            hasher.update(&bytes);
+            let actual = format!("{:x}", hasher.finalize());
+            assert!(
+                actual.eq_ignore_ascii_case(expected),
+                "SHA-256 fuer {} weicht ab: Katalog {expected}, Datei {actual}",
+                entry.id
+            );
+        }
     }
 
     #[test]
