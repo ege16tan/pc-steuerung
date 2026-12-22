@@ -269,6 +269,46 @@ class GamesTest {
         assertEquals(listOf("Discord.exe"), withKillEntry(list, "discord.exe", present = true))
     }
 
+    // ---------------- Spiel-Einstellungen (nur fuer ein Spiel) ----------------
+
+    @Test
+    fun `withGameProfile setzt nur das gewaehlte Spiel`() {
+        val profile = GameProfile(
+            powerPlan = "balanced",
+            closeApps = false,
+            cleanMemory = true,
+            boostGame = false,
+        )
+        val next = withGameProfile(GameConfig(), cyberpunk, profile)
+        assertEquals(profile, profileForGame(next, cyberpunk))
+        assertEquals(GameProfile(), profileForGame(next, GameEntry(name = "Anderes", exe = "D:\\Games\\Anderes.exe")))
+        // Pfad-Vergleich ignoriert Schreibweise und Schraegstriche.
+        assertEquals(profile, profileForGame(next, cyberpunk.copy(exe = "d:/games/CYBERPUNK.exe")))
+    }
+
+    @Test
+    fun `Spiel-Profile ueberstehen gameConfigJson und parseGameConfig`() {
+        val profile = GameProfile(powerPlan = "saver", closeApps = false, cleanMemory = false, boostGame = true)
+        val config = withGameProfile(GameConfig(killList = listOf("Discord.exe")), cyberpunk, profile)
+        val json = gameConfigJson(config)
+        assertTrue(json.contains("\"game_profiles\""))
+        assertTrue(json.contains("\"power_plan\":\"saver\""))
+        val back = parseGameConfig(json)
+        assertEquals(profile, back?.let { profileForGame(it, cyberpunk) })
+        assertEquals(listOf("Discord.exe"), back?.killList)
+    }
+
+    @Test
+    fun `Spiel-Profile sind optional und ungueltige Plaene fallen auf Standard zurueck`() {
+        val old = parseGameConfig("""{"kill_list":[]}""")
+        assertTrue(old?.gameProfiles?.isEmpty() == true)
+        assertEquals(GameProfile(), old?.let { profileForGame(it, cyberpunk) })
+        val sanitized = withGameProfile(GameConfig(), cyberpunk, GameProfile(powerPlan = "turbo"))
+        assertEquals("high", profileForGame(sanitized, cyberpunk).powerPlan)
+        val parsed = parseGameConfig("""{"game_profiles":{"d:\\games\\cyberpunk.exe":{"power_plan":"turbo"}}}""")
+        assertEquals("high", parsed?.let { profileForGame(it, cyberpunk) }?.powerPlan)
+    }
+
     // ---------------- RAM-Bereinigung ----------------
 
     @Test

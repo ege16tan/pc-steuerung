@@ -354,7 +354,7 @@ fn game_optimizer_bundle() -> Bundle {
         description:
             "Optimiert den PC fuer ein Spiel: Energieplan, Hintergrund-Apps, Arbeitsspeicher."
                 .to_string(),
-        version: "1".to_string(),
+        version: "3".to_string(),
         entry: DEFAULT_ENTRY.to_string(),
         permissions: vec![
             "log".to_string(),
@@ -396,31 +396,114 @@ fn system_monitor_bundle() -> Bundle {
 }
 
 const GAME_OPTIMIZER_JS: &str = r#"
-// Game Optimization: Energieplan hoch, Hintergrund-Apps schliessen, RAM
-// bereinigen, Spiel-Prioritaet anheben. Beim Stop wird der vorherige
-// Energieplan wiederhergestellt.
+// Game Optimization: Energieplan setzen, Hintergrund-Apps schliessen, RAM
+// bereinigen, Spiel priorisieren. Welche Schritte laufen, steuert das Profil
+// des beim Start uebergebenen Spiels (`game_profiles` in game-config.json);
+// ohne Profil gelten die Standardwerte (alles an, Hoechstleistung).
+// Beim Stop wird der vorherige Energieplan wiederhergestellt.
 var previousPlan = null;
+var activeGame = "";
+var activeName = "";
+var ramFreedText = "";
+
+function normalizePath(value) {
+  return String(value || "").trim().replace(/\//g, "\\").toLowerCase();
+}
+
+function formatMb(mb) {
+  var value = Number(mb) || 0;
+  if (value >= 1024) {
+    return (Math.round(value / 102.4) / 10).toString().replace(".", ",") + " GB";
+  }
+  return Math.round(value) + " MB";
+}
+
+function loadProfile() {
+  var profile = {
+    power_plan: "high",
+    close_apps: true,
+    clean_memory: true,
+    boost_game: true
+  };
+  var config = null;
+  try {
+    config = pc.gameConfig();
+  } catch (error) {
+    pc.log("Spiel-Konfiguration nicht lesbar: " + error);
+    return profile;
+  }
+  var profiles = (config && config.game_profiles) || {};
+  var saved = profiles[normalizePath(activeGame)];
+  if (!saved) return profile;
+  if (saved.power_plan === "high" || saved.power_plan === "balanced" || saved.power_plan === "saver") {
+    profile.power_plan = saved.power_plan;
+  }
+  if (saved.close_apps !== undefined) profile.close_apps = saved.close_apps !== false;
+  if (saved.clean_memory !== undefined) profile.clean_memory = saved.clean_memory !== false;
+  if (saved.boost_game !== undefined) profile.boost_game = saved.boost_game !== false;
+  return profile;
+}
 
 function activate() {
-  pc.log("Game Optimization startet");
+  activeGame = normalizePath(pc.game());
+  activeName = activeGame ? activeGame.split("\\").pop() : "";
+  var profile = loadProfile();
   var config = pc.gameConfig();
+  ramFreedText = "";
+  pc.log("Game Optimization startet" + (activeGame ? " fuer " + activeGame : ""));
+  pc.log("Profil: Energieplan " + profile.power_plan
+    + ", Apps schliessen " + (profile.close_apps ? "an" : "aus")
+    + ", RAM bereinigen " + (profile.clean_memory ? "an" : "aus")
+    + ", Spiel priorisieren " + (profile.boost_game ? "an" : "aus"));
   previousPlan = pc.powerPlan();
   pc.log("Energieplan vorher: " + previousPlan);
-  pc.setPowerPlan("high");
-  pc.log("Energieplan -> Hoechstleistung");
+  pc.setPowerPlan(profile.power_plan);
+  pc.log("Energieplan -> " + profile.power_plan);
 
-  var killed = pc.killProcesses(config.kill_list || []);
-  if (killed.length > 0) {
-    pc.log("Hintergrund-Apps geschlossen: " + killed.join(", "));
+  if (profile.close_apps) {
+    var killList = config.kill_list || [];
+    if (killList.length === 0) {
+      pc.log("Keine Hintergrund-Apps geschlossen (Kill-Liste ist leer).");
+    } else {
+      var killResult = pc.killProcesses(killList);
+      var killed = (killResult && killResult.killed) ? killResult.killed : [];
+      if (killed.length > 0) {
+        pc.log("Hintergrund-Apps geschlossen: " + killed.join(", "));
+      } else {
+        pc.log("Keine App aus der Kill-Liste lief gerade: " + killList.join(", "));
+      }
+    }
+  } else {
+    pc.log("Hintergrund-Apps bleiben offen (Spiel-Einstellung).");
   }
 
-  var memory = pc.cleanMemory();
-  pc.log("RAM: " + memory.used_mb + " MB belegt, " + memory.free_mb + " MB frei ("
-    + memory.trimmed + " Prozesse bereinigt)");
-  if (!memory.admin) {
-    pc.log("Hinweis: ohne Administratorrechte bleibt die Standby-Liste unveraendert.");
+  if (profile.clean_memory) {
+    var memory = pc.cleanMemory();
+    var freed = Math.max(0, (Number(memory.before_used_mb) || 0) - (Number(memory.used_mb) || 0));
+    ramFreedText = formatMb(freed);
+    pc.log("RAM bereinigt: " + ramFreedText + " freigegeben ("
+      + formatMb(memory.before_used_mb) + " -> " + formatMb(memory.used_mb) + " belegt, "
+      + memory.trimmed + " Prozesse bereinigt)");
+    if (!memory.admin) {
+      pc.log("Hinweis: ohne Administratorrechte bleibt die Standby-Liste unveraendert.");
+    }
+    pc.log("> RAM bereinigt: " + ramFreedText + " freigegeben");
+  } else {
+    pc.log("RAM wird nicht bereinigt (Spiel-Einstellung).");
   }
-  pc.setStatus("optimiert");
+
+  if (activeGame && profile.boost_game) {
+    var boosted = pc.boost(activeGame);
+    if (boosted.ok) {
+      pc.log("Spiel priorisiert: " + boosted.process + " (PID " + boosted.pid + ")");
+    } else {
+      pc.log("Spiel laeuft noch nicht - Prioritaet nicht gesetzt.");
+    }
+  }
+
+  var status = activeName ? ("optimiert: " + activeName) : "optimiert";
+  if (ramFreedText) status += " · RAM " + ramFreedText + " freigegeben";
+  pc.setStatus(status);
   pc.log("> Optimierung aktiv");
 }
 
@@ -1791,6 +1874,7 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
         app: Arc::clone(app),
         plugin_id: manifest.id.clone(),
         permissions: manifest.permissions.iter().cloned().collect(),
+        game: game.clone(),
     });
     let started_at = now_epoch();
     // Reservierung unter derselben Sperre wie die Pruefung: zwei parallele
@@ -1982,6 +2066,8 @@ pub(crate) struct HostCtx {
     app: Arc<App>,
     plugin_id: String,
     permissions: HashSet<String>,
+    /// Beim Start uebergebenes Spiel (EXE-Pfad), z. B. fuer `game-optimizer`.
+    game: Option<String>,
 }
 
 /// Baut die JavaScript-Bruecke: `__pc_host(name, json)`.
@@ -2045,6 +2131,7 @@ const PRELUDE: &str = r#"
     games: function () { return call("games", []); },
     scanGames: function () { return call("scanGames", []); },
     gameConfig: function () { return call("gameConfig", []); },
+    game: function () { return call("game", []); },
     steam: function () { return call("steam", []); },
     // Steam Control (benoetigt Berechtigung "steam_control")
     steamControl: {
@@ -2164,7 +2251,7 @@ while {
 fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> {
     let permission = match name {
         "log" => Some("log"),
-        "status" | "events" | "gameConfig" => Some("status"),
+        "status" | "events" | "gameConfig" | "game" => Some("status"),
         "metrics" => Some("metrics"),
         "powerPlan" | "setPowerPlan" | "shutdown" | "abort" | "hibernate" => Some("power"),
         "games" | "scanGames" => Some("games"),
@@ -2207,6 +2294,7 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
             Ok(Value::Null)
         }
         "now" => Ok(json!(now_epoch() * 1000.0)),
+        "game" => Ok(json!(host.game)),
         "status" => {
             let (pending_seconds, events) = {
                 let guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -2456,6 +2544,7 @@ mod tests {
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
+            game: None,
         };
         let error = host_call(&host, "gibtesnicht", &Value::Null).unwrap_err();
         assert!(error.contains("Unbekannte Host-Funktion"));
@@ -2487,12 +2576,37 @@ mod tests {
     }
 
     #[test]
+    fn host_liefert_das_spiel_nur_mit_status_recht() {
+        let (app, dir) = test_app("host-game");
+        let host = HostCtx {
+            app: Arc::clone(&app),
+            plugin_id: "game-optimizer".to_string(),
+            permissions: HashSet::from(["status".to_string()]),
+            game: Some(r"D:\Spiele\Test\Test.exe".to_string()),
+        };
+        assert_eq!(
+            host_call(&host, "game", &Value::Null).unwrap(),
+            json!(r"D:\Spiele\Test\Test.exe")
+        );
+        let denied = HostCtx {
+            app: Arc::clone(&app),
+            plugin_id: "x".to_string(),
+            permissions: HashSet::new(),
+            game: None,
+        };
+        let error = host_call(&denied, "game", &Value::Null).unwrap_err();
+        assert!(error.contains("Berechtigung 'status' fehlt"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn fehlende_berechtigung_wird_abgelehnt() {
         let (app, dir) = test_app("host-permission");
         let host = HostCtx {
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
+            game: None,
         };
         let error = host_call(&host, "shutdown", &json!([0])).unwrap_err();
         assert!(error.contains("Berechtigung 'power' fehlt"));
@@ -2721,6 +2835,7 @@ mod tests {
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
+            game: None,
         };
         let error = host_call(&host, "steam", &Value::Null).unwrap_err();
         assert!(error.contains("Berechtigung 'steam' fehlt"));
@@ -2736,6 +2851,7 @@ mod tests {
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions,
+            game: None,
         };
         let value = host_call(&host, "steam", &Value::Null).unwrap();
         // Auch ohne Steam-Installation kommt ein vollstaendiges JSON zurueck.
@@ -3106,6 +3222,7 @@ mod tests {
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
+            game: None,
         };
         // Ohne Freigabe kein Fehler, sondern ein leeres Objekt.
         let value = host_call(&host, "settings", &Value::Null).unwrap();
@@ -3121,6 +3238,7 @@ mod tests {
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::from(["settings".to_string()]),
+            game: None,
         };
         let value = host_call(&host, "settings", &Value::Null).unwrap();
         assert_eq!(value["refresh_s"], json!(5));
@@ -3213,6 +3331,7 @@ mod tests {
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
+            game: None,
         };
         let error = host_call(&denied, "dataSet", &json!([{"a": 1}])).unwrap_err();
         assert!(error.contains("Berechtigung 'data' fehlt"), "unerwartet: {error}");
@@ -3225,6 +3344,7 @@ mod tests {
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::from(["data".to_string()]),
+            game: None,
         };
         host_call(&allowed, "dataSet", &json!([{"a": 1}])).unwrap();
         let value = host_call(&allowed, "data", &json!([])).unwrap();
@@ -3593,4 +3713,3 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-

@@ -365,6 +365,43 @@
     <string name="games_kill_empty">Keine Prozesse eingetragen.</string>
     <string name="games_config_unavailable">Konfiguration nicht verfügbar – der Agent kennt /game-config nicht.</string>
     <string name="games_count">%1$d Spiele</string>
+    <string name="games_hidden_badge">Ausgeblendet</string>
+    <string name="games_meta_loading">Metadaten werden geladen …</string>
+    <string name="games_meta_unavailable">Keine öffentlichen Metadaten gefunden.</string>
+    <string name="games_detail_close">Schließen</string>
+    <string name="games_detail_developer">Entwickler</string>
+    <string name="games_detail_publisher">Publisher</string>
+    <string name="games_detail_release">Erscheinungsdatum</string>
+    <string name="games_detail_metacritic">Metacritic</string>
+    <string name="games_detail_meta_hint">Bild &amp; Infos: Steam Store (öffentlich)</string>
+    <string name="games_detail_steam">Auf Steam öffnen</string>
+    <string name="games_detail_source">Quelle</string>
+    <string name="games_detail_path">Pfad</string>
+    <string name="games_detail_optimize">Optimieren</string>
+    <string name="games_detail_info">Info</string>
+    <string name="games_detail_settings">Einstellungen</string>
+    <string name="games_optimize_running">Optimierung läuft für dieses Spiel</string>
+    <string name="games_optimize_running_for">Optimierung läuft gerade für: %1$s</string>
+    <string name="games_optimize_stop">Beenden</string>
+    <string name="games_optimize_started_message">Optimierung gestartet: %1$s</string>
+    <string name="games_optimize_stopped">Optimierung beendet</string>
+    <string name="games_profile_title">Einstellungen für dieses Spiel</string>
+    <string name="games_profile_hint">Gilt nur für %1$s – nicht global.</string>
+    <string name="games_profile_power">Energieplan</string>
+    <string name="games_profile_close_apps">Hintergrund-Apps schließen</string>
+    <string name="games_profile_close_apps_hint">Prozesse aus der Kill-Liste beenden</string>
+    <string name="games_profile_kill_empty">Kill-Liste ist leer – es wird keine App geschlossen.</string>
+    <string name="games_profile_kill_list">Wird geschlossen: %1$s</string>
+    <string name="games_profile_kill_hint">Nur diese Prozesse aus der Kill-Liste – nicht alle Apps. Bearbeiten unter „Prozesse schließen“ auf der Spiele-Seite.</string>
+    <string name="games_profile_clean_memory">RAM bereinigen</string>
+    <string name="games_profile_clean_memory_hint">Arbeitsspeicher vor dem Spiel freigeben</string>
+    <string name="games_profile_boost">Spiel priorisieren</string>
+    <string name="games_profile_boost_hint">Prozesspriorität des Spiels anheben</string>
+    <string name="games_profile_applies">Wird beim nächsten Start der Optimierung für dieses Spiel angewendet.</string>
+    <string name="games_profile_saved">Einstellungen für %1$s gespeichert</string>
+    <string name="games_banner_open">Bild vergrößern</string>
+    <string name="games_banner_source">Bild: Steam Store</string>
+    <string name="games_banner_image_desc">Spielbild: %1$s</string>
 
     <!-- Routinen Phase E: Formular, Vorlagen und Verlauf (GET/POST /routines) -->
     <string name="routines_new">Neue Routine</string>
@@ -609,4 +646,3 @@
     <string name="market_routines_label">Routinen</string>
     <string name="market_cache_note">Die App zeigt nur einen Zwischenspeicher. Installierte Plugins und Routinen laufen auf dem PC weiter, auch wenn das Handy offline ist.</string>
 </resources>
-

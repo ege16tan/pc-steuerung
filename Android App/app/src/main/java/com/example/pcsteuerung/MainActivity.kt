@@ -93,11 +93,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -116,6 +119,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1627,6 +1632,48 @@ fun MainApp(
     fun stopPlugin(plugin: PluginInfo) =
         pluginAction("/plugins/${plugin.id}/stop", "POST", "${plugin.name} beendet")
 
+    /**
+     * "Optimieren" auf der Spiel-Detailseite: startet `game-optimizer` fuer
+     * genau dieses Spiel (EXE-Pfad als `game`-Parameter). Laeuft der Optimierer
+     * schon (anderes Spiel), wird er zuerst beendet und neu gestartet.
+     */
+    fun optimizeGame(game: GameEntry) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                val target = game.exe.ifBlank { game.name }
+                val encoded = Uri.encode(target)
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        val startPath = "/plugins/game-optimizer/start?game=$encoded"
+                        var answer = httpCall(active.base, startPath, active.authHeader(), "POST")
+                        if (answer.startsWith("HTTP ") && answer.contains("laeuft bereits")) {
+                            httpCall(active.base, "/plugins/game-optimizer/stop", active.authHeader(), "POST")
+                            answer = httpCall(active.base, startPath, active.authHeader(), "POST")
+                        }
+                        answer
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Spiel-Optimierung fehlgeschlagen", e)
+                        "Nicht erreichbar: ${e.message ?: "Fehler"}"
+                    }
+                }
+                val failed = result.startsWith("HTTP ") || result.startsWith("Nicht")
+                message = if (failed) {
+                    result
+                } else {
+                    context.getString(R.string.games_optimize_started_message, game.name)
+                }
+                pluginRefresh++
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun stopOptimizer() =
+        pluginAction("/plugins/game-optimizer/stop", "POST", context.getString(R.string.games_optimize_stopped))
+
     // Nach dem Entfernen existiert die Detailseite nicht mehr - zurueck zur Liste.
     fun removePlugin(plugin: PluginInfo) =
         pluginAction("/plugins/${plugin.id}", "DELETE", "${plugin.name} entfernt") {
@@ -2444,7 +2491,10 @@ fun MainApp(
                 loadPluginUpdateAvailable(current.id)
             }
 
-            Route.GameOptimization -> loadGames()
+            Route.GameOptimization -> {
+                loadGames()
+                loadPlugins()
+            }
             Route.Steam -> loadSteam()
             Route.Warnings -> loadWarnings()
             Route.Routines -> {
@@ -3070,9 +3120,22 @@ fun MainApp(
                             config = gameConfig,
                             loading = gamesLoading,
                             busy = busy,
+                            optimizerRunning = plugins.firstOrNull { it.id == "game-optimizer" }?.running == true,
+                            optimizerGame = plugins.firstOrNull { it.id == "game-optimizer" }?.game.orEmpty(),
                             onRefresh = { gamesRefresh++ },
                             onScan = { gameAction("/games/scan", "POST", null, context.getString(R.string.games_scanned)) },
-                            onCleanMemory = { gameAction("/clean-memory", "POST", null, context.getString(R.string.memory_cleaned)) },
+                            onCleanMemory = { cleanMemoryNow() },
+                            onOptimize = { game -> optimizeGame(game) },
+                            onStopOptimize = { stopOptimizer() },
+                            onProfileChange = { game, profile ->
+                                val config = gameConfig
+                                if (config != null) {
+                                    saveGameConfig(
+                                        withGameProfile(config, game, profile),
+                                        context.getString(R.string.games_profile_saved, game.name),
+                                    )
+                                }
+                            },
                             onToggleHidden = { game ->
                                 val config = gameConfig
                                 if (config != null) {
@@ -8530,12 +8593,17 @@ private fun SteamDetails(steam: SteamStatus) {
 // ---------------------------------------------------------------------------
 // Aktionsseite Spiele-Optimierung (`GET /games`, `GET/POST /game-config`)
 //
-// Ausblenden wirkt ueber die Liste `hidden` der Konfiguration: das Spiel bleibt
-// in der Suche, steht aber nur noch im Abschnitt "Ausgeblendet" und laesst sich
-// dort wieder einblenden. Manuell hinzugefuegte Spiele liegen in `custom` und
-// koennen zusaetzlich geloescht werden. Jede Aenderung ist ein kompletter
-// Zustand: GET /game-config -> Feld aendern -> POST /game-config.
+// Cover-Raster statt Textliste: jedes Spiel zeigt sein Cover (Steam Store,
+// sonst ein Platzhalter). Tippen oeffnet die Info mit oeffentlichen Metadaten
+// (siehe GameMetadata.kt) sowie Ausblenden/Loeschen. Ausblenden wirkt ueber
+// die Liste `hidden` der Konfiguration; ausgeblendete Spiele bleiben in der
+// Suche und lassen sich in der Info wieder einblenden. Manuell hinzugefuegte
+// Spiele liegen in `custom` und koennen zusaetzlich geloescht werden.
 // ---------------------------------------------------------------------------
+
+/** Eindeutiger Schluessel eines Spiels fuer Auswahl und Raster. */
+private fun gameUiKey(game: GameEntry): String =
+    gamePathKey(game.exe).ifEmpty { "name:" + gameNameKey(game.name) }
 
 @Composable
 private fun GameOptimizationPage(
@@ -8543,214 +8611,273 @@ private fun GameOptimizationPage(
     config: GameConfig?,
     loading: Boolean,
     busy: Boolean,
+    optimizerRunning: Boolean,
+    optimizerGame: String,
     onRefresh: () -> Unit,
     onScan: () -> Unit,
     onCleanMemory: () -> Unit,
+    onOptimize: (GameEntry) -> Unit,
+    onStopOptimize: () -> Unit,
+    onProfileChange: (GameEntry, GameProfile) -> Unit,
     onToggleHidden: (GameEntry) -> Unit,
     onAddManual: (String, String) -> Unit,
     onDeleteManual: (GameEntry) -> Unit,
     onKillChange: (String, Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     var showAdd by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var newExe by remember { mutableStateOf("") }
     var newKill by remember { mutableStateOf("") }
+    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val hiddenEntries = config?.hidden.orEmpty()
     val visible = games.filterNot { isHiddenGame(it, hiddenEntries) }
     val hidden = games.filter { isHiddenGame(it, hiddenEntries) }
+    val selected = selectedKey?.let { key -> games.firstOrNull { gameUiKey(it) == key } }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    // Oeffentliche Metadaten einmal je Spiel laden. Fehlender Schluessel =
+    // noch unterwegs, Wert `null` = kein Treffer oder kein Netz. Steam-Spiele
+    // mit App-ID aus dem Scan brauchen keine Namenssuche.
+    var metas by remember {
+        mutableStateOf<Map<String, GameMeta?>>(
+            // Nur echte Cache-Treffer eintragen: fehlende Schluessel sollen im
+            // LaunchedEffect unten nachgeladen werden (nicht als "nichts da" gelten).
+            games.mapNotNull { game ->
+                val key = gameMetaCacheKey(game.name, game.appId)
+                if (key.isEmpty()) return@mapNotNull null
+                GameMetadataRepository.cached(context, game.name, game.appId)?.let { key to it }
+            }.toMap()
+        )
+    }
+    LaunchedEffect(games) {
+        games.distinctBy { gameMetaCacheKey(it.name, it.appId) }
+            .filter {
+                val key = gameMetaCacheKey(it.name, it.appId)
+                key.isNotEmpty() && key !in metas
+            }
+            .forEach { game ->
+                val key = gameMetaCacheKey(game.name, game.appId)
+                launch(Dispatchers.IO) {
+                    val meta = GameMetadataRepository.lookup(context, game.name, game.appId)
+                    withContext(Dispatchers.Main) { metas = metas + (key to meta) }
+                }
+            }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 104.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(UiTokens.GapMedium),
+        horizontalArrangement = Arrangement.spacedBy(UiTokens.GapRegular),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.games_section_found),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                        Text(
+                            text = stringResource(R.string.games_count, games.size),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                    IconButton(onClick = onRefresh, enabled = !busy) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = stringResource(R.string.games_refresh),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        enabled = !busy,
+                        onClick = onScan,
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.games_scan), maxLines = 1, fontSize = 14.sp)
+                    }
+                    Button(
+                        enabled = !busy,
+                        onClick = onCleanMemory,
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("RAM bereinigen", maxLines = 1, fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+
+        if (loading && games.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    text = stringResource(R.string.games_section_found),
+                    text = stringResource(R.string.games_loading),
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+        } else if (games.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = stringResource(R.string.games_empty),
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+        }
+
+        itemsIndexed(visible, key = { index, game -> "v:$index:" + gameUiKey(game) }) { _, game ->
+            GameCoverCard(
+                game = game,
+                meta = metas[gameMetaCacheKey(game.name, game.appId)],
+                hidden = false,
+                onClick = { selectedKey = gameUiKey(game) },
+            )
+        }
+
+        if (hidden.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.games_section_hidden),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                    // Wichtig fuer die Bedienung: ausgeblendet heisst nicht geloescht.
+                    Text(
+                        text = stringResource(R.string.games_hidden_hint),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+            itemsIndexed(hidden, key = { index, game -> "h:$index:" + gameUiKey(game) }) { _, game ->
+                GameCoverCard(
+                    game = game,
+                    meta = metas[gameMetaCacheKey(game.name, game.appId)],
+                    hidden = true,
+                    onClick = { selectedKey = gameUiKey(game) },
+                )
+            }
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.games_section_manual),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.outline,
                 )
                 Text(
-                    text = stringResource(R.string.games_count, games.size),
+                    text = stringResource(R.string.games_manual_hint),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.outline,
                 )
-            }
-            IconButton(onClick = onRefresh, enabled = !busy) {
-                Icon(
-                    Icons.Default.Refresh,
-                    contentDescription = stringResource(R.string.games_refresh),
-                )
-            }
-        }
-
-        Button(
-            enabled = !busy,
-            onClick = onScan,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            Icon(Icons.Default.Search, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.games_scan))
-        }
-
-        Button(
-            enabled = !busy,
-            onClick = onCleanMemory,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-        ) {
-            Icon(Icons.Default.Delete, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("RAM bereinigen")
-        }
-
-        if (loading && games.isEmpty()) {
-            Text(
-                text = stringResource(R.string.games_loading),
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
-        if (games.isEmpty()) {
-            Text(
-                text = stringResource(R.string.games_empty),
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
-        visible.forEach { game ->
-            GameRow(
-                game = game,
-                hidden = false,
-                busy = busy,
-                configurable = config != null,
-                onToggleHidden = { onToggleHidden(game) },
-                onDelete = if (game.isManual) ({ onDeleteManual(game) }) else null,
-            )
-        }
-
-        if (hidden.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.games_section_hidden),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.outline,
-            )
-            // Wichtig fuer die Bedienung: ausgeblendet heisst nicht geloescht.
-            Text(
-                text = stringResource(R.string.games_hidden_hint),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-            hidden.forEach { game ->
-                GameRow(
-                    game = game,
-                    hidden = true,
-                    busy = busy,
-                    configurable = config != null,
-                    onToggleHidden = { onToggleHidden(game) },
-                    onDelete = if (game.isManual) ({ onDeleteManual(game) }) else null,
-                )
-            }
-        }
-
-        Text(
-            text = stringResource(R.string.games_section_manual),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        Text(
-            text = stringResource(R.string.games_manual_hint),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        OutlinedButton(
-            enabled = !busy,
-            onClick = {
-                newName = ""
-                newExe = ""
-                showAdd = true
-            },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.games_manual_add))
-        }
-
-        Text(
-            text = stringResource(R.string.games_section_kill),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        Text(
-            text = stringResource(R.string.games_kill_hint),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        if (config == null) {
-            Text(
-                text = stringResource(R.string.games_config_unavailable),
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.error,
-            )
-        } else {
-            if (config.killList.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.games_kill_empty),
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                )
-            }
-            config.killList.forEach { name ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = {
+                        newName = ""
+                        newExe = ""
+                        showAdd = true
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
                 ) {
-                    Text(
-                        text = name,
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(enabled = !busy, onClick = { onKillChange(name, false) }) {
-                        Text(stringResource(R.string.games_kill_remove))
-                    }
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.games_manual_add))
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = newKill,
-                    onValueChange = { newKill = it },
-                    label = { Text(stringResource(R.string.games_kill_name)) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.games_section_kill),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.outline,
                 )
-                TextButton(
-                    enabled = !busy && newKill.isNotBlank(),
-                    onClick = {
-                        onKillChange(newKill, true)
-                        newKill = ""
-                    },
-                ) { Text(stringResource(R.string.games_kill_add)) }
+                Text(
+                    text = stringResource(R.string.games_kill_hint),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                if (config == null) {
+                    Text(
+                        text = stringResource(R.string.games_config_unavailable),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else {
+                    if (config.killList.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.games_kill_empty),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                    config.killList.forEach { name ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = name,
+                                fontSize = 14.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(enabled = !busy, onClick = { onKillChange(name, false) }) {
+                                Text(stringResource(R.string.games_kill_remove))
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = newKill,
+                            onValueChange = { newKill = it },
+                            label = { Text(stringResource(R.string.games_kill_name)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = !busy && newKill.isNotBlank(),
+                            onClick = {
+                                onKillChange(newKill, true)
+                                newKill = ""
+                            },
+                        ) { Text(stringResource(R.string.games_kill_add)) }
+                    }
+                }
             }
         }
     }
@@ -8793,80 +8920,725 @@ private fun GameOptimizationPage(
             },
         )
     }
+
+    if (selected != null) {
+        val metaKey = gameMetaCacheKey(selected.name, selected.appId)
+        GameDetailDialog(
+            game = selected,
+            meta = metas[metaKey],
+            metaLoaded = metas.containsKey(metaKey),
+            config = config,
+            hidden = isHiddenGame(selected, hiddenEntries),
+            busy = busy,
+            configurable = config != null,
+            optimizerRunning = optimizerRunning,
+            optimizerGame = optimizerGame,
+            onOptimize = { onOptimize(selected) },
+            onStopOptimize = onStopOptimize,
+            onProfileChange = { profile -> onProfileChange(selected, profile) },
+            onDismiss = { selectedKey = null },
+            onToggleHidden = { onToggleHidden(selected) },
+            onDelete = if (selected.isManual) ({
+                selectedKey = null
+                onDeleteManual(selected)
+            }) else null,
+        )
+    }
 }
 
-/** Ein Spiel als Karte: Name, Quelle/Pfad, Laufstatus, Ausblenden und Loeschen. */
+/** Ein Spiel als Cover-Kachel: Bild (oder Platzhalter), Name, Laufstatus. */
 @Composable
-private fun GameRow(
+private fun GameCoverCard(
     game: GameEntry,
+    meta: GameMeta?,
+    hidden: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(UiTokens.RadiusStandard)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = game.name +
+                    (if (game.running) ", läuft" else "") +
+                    (if (hidden) ", ausgeblendet" else "")
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            val urls = remember(meta) { meta?.let { listOf(it.coverUrl, it.headerUrl) }.orEmpty() }
+            GameCoverImage(
+                urls = urls,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                placeholder = { GameCoverPlaceholder(game.name, Modifier.fillMaxSize()) },
+            )
+            if (game.running) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.games_running),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (hidden) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.games_hidden_badge),
+                        fontSize = 9.sp,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            text = game.name,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 17.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+        )
+    }
+}
+
+/** Farbiger Verlauf mit Initiale, solange kein Cover da ist. */
+@Composable
+private fun GameCoverPlaceholder(name: String, modifier: Modifier = Modifier) {
+    val (base, dark) = remember(name) {
+        val hue = ((name.hashCode() % 360) + 360) % 360
+        Color.hsv(hue.toFloat(), 0.42f, 0.58f) to Color.hsv(((hue + 35) % 360).toFloat(), 0.62f, 0.28f)
+    }
+    Box(
+        modifier = modifier.background(Brush.linearGradient(listOf(base, dark))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = name.trim().take(1).uppercase(Locale.ROOT).ifEmpty { "?" },
+            fontSize = 34.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White.copy(alpha = 0.9f),
+        )
+    }
+}
+
+/** Auswahl unterhalb des Spiel-Banners: Info oder Einstellungen. */
+private enum class GameDetailTab { INFO, SETTINGS }
+
+/** Laeuft der Optimierer gerade fuer dieses Spiel? */
+private fun optimizerMatchesGame(optimizerGame: String, game: GameEntry): Boolean {
+    if (optimizerGame.isBlank()) return false
+    val target = game.exe.ifBlank { game.name }
+    return gamePathKey(optimizerGame) == gamePathKey(target)
+}
+
+/** Dateiname aus einem Windows-Pfad fuer kompakte Anzeigen. */
+private fun exeDisplayName(path: String): String =
+    path.trim().trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/').ifBlank { path.trim() }
+
+/** Kompakter Knopf unter dem Banner (Optimieren, Info, Einstellungen). */
+@Composable
+private fun GameDetailButton(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val background = when {
+        primary -> MaterialTheme.colorScheme.primary
+        selected -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val foreground = when {
+        primary -> MaterialTheme.colorScheme.onPrimary
+        selected -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = shape,
+        color = background,
+        contentColor = foreground,
+        modifier = modifier
+            .height(58.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Detailansicht eines Spiels: Banner oben, darunter Optimieren / Info / Einstellungen. */
+@Composable
+private fun GameDetailDialog(
+    game: GameEntry,
+    meta: GameMeta?,
+    metaLoaded: Boolean,
+    config: GameConfig?,
+    hidden: Boolean,
+    busy: Boolean,
+    configurable: Boolean,
+    optimizerRunning: Boolean,
+    optimizerGame: String,
+    onOptimize: () -> Unit,
+    onStopOptimize: () -> Unit,
+    onProfileChange: (GameProfile) -> Unit,
+    onDismiss: () -> Unit,
+    onToggleHidden: () -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var tab by rememberSaveable(game.name, game.exe) { mutableStateOf(GameDetailTab.INFO) }
+    var showFullImage by rememberSaveable(game.name, game.exe) { mutableStateOf(false) }
+    val profile = profileForGame(config ?: GameConfig(), game)
+    val forThisGame = optimizerMatchesGame(optimizerGame, game)
+    val bannerOpenLabel = stringResource(R.string.games_banner_open)
+    val bannerUrls = remember(meta) { meta?.let { listOf(it.headerUrl, it.coverUrl) }.orEmpty() }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 18.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().fillMaxHeight(0.94f),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Kompakter Banner (ca. 118 dp): bleibt oben stehen und
+                    // oeffnet per Tipp die Vollbildansicht des ganzen Bildes.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(118.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .clickable(enabled = meta != null) { showFullImage = true }
+                            .semantics {
+                                if (meta != null) contentDescription = bannerOpenLabel
+                            },
+                    ) {
+                        GameCoverImage(
+                            urls = bannerUrls,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                            placeholder = { GameCoverPlaceholder(game.name, Modifier.fillMaxSize()) },
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        ) {
+                            IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.games_detail_close),
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                        if (meta != null) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.Black.copy(alpha = 0.55f),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                            ) {
+                                Text(
+                                    text = bannerOpenLabel,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                    // Drei Knoepfe direkt unter dem Banner.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GameDetailButton(
+                            label = stringResource(R.string.games_detail_optimize),
+                            icon = Icons.Default.PlayArrow,
+                            onClick = onOptimize,
+                            modifier = Modifier.weight(1f),
+                            primary = true,
+                            enabled = !busy,
+                        )
+                        GameDetailButton(
+                            label = stringResource(R.string.games_detail_info),
+                            icon = Icons.Default.Info,
+                            onClick = { tab = GameDetailTab.INFO },
+                            modifier = Modifier.weight(1f),
+                            selected = tab == GameDetailTab.INFO,
+                        )
+                        GameDetailButton(
+                            label = stringResource(R.string.games_detail_settings),
+                            icon = Icons.Default.Settings,
+                            onClick = { tab = GameDetailTab.SETTINGS },
+                            modifier = Modifier.weight(1f),
+                            selected = tab == GameDetailTab.SETTINGS,
+                        )
+                    }
+                    if (optimizerRunning) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (forThisGame) {
+                                        stringResource(R.string.games_optimize_running)
+                                    } else {
+                                        stringResource(
+                                            R.string.games_optimize_running_for,
+                                            exeDisplayName(optimizerGame).ifBlank { "?" },
+                                        )
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(enabled = !busy, onClick = onStopOptimize) {
+                                    Text(stringResource(R.string.games_optimize_stop))
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    // Inhalt des gewaehlten Knopfes; scrollt bei Platzmangel.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (tab == GameDetailTab.INFO) {
+                            GameInfoTab(
+                                game = game,
+                                meta = meta,
+                                metaLoaded = metaLoaded,
+                                hidden = hidden,
+                                busy = busy,
+                                configurable = configurable,
+                                onToggleHidden = onToggleHidden,
+                                onDelete = onDelete,
+                            )
+                        } else {
+                            GameSettingsTab(
+                                game = game,
+                                profile = profile,
+                                killList = config?.killList.orEmpty(),
+                                configurable = configurable,
+                                busy = busy,
+                                onProfileChange = onProfileChange,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Vollbildansicht: das ganze Bild (nicht beschnitten), Tippen schliesst.
+    if (showFullImage && meta != null) {
+        Dialog(
+            onDismissRequest = { showFullImage = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .clickable { showFullImage = false },
+                contentAlignment = Alignment.Center,
+            ) {
+                GameCoverImage(
+                    urls = bannerUrls,
+                    contentDescription = stringResource(R.string.games_banner_image_desc, meta.name),
+                    modifier = Modifier.fillMaxWidth(),
+                    contentScale = ContentScale.Fit,
+                    placeholder = {
+                        GameCoverPlaceholder(
+                            game.name,
+                            Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                        )
+                    },
+                )
+                IconButton(
+                    onClick = { showFullImage = false },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.games_detail_close),
+                        tint = Color.White,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.games_banner_source),
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Info-Reiter: alles, was frueher unter dem Banner stand (Metadaten, Pfad, Aktionen). */
+@Composable
+private fun GameInfoTab(
+    game: GameEntry,
+    meta: GameMeta?,
+    metaLoaded: Boolean,
     hidden: Boolean,
     busy: Boolean,
     configurable: Boolean,
     onToggleHidden: () -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    val context = LocalContext.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = meta?.name ?: game.name,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        if (game.running) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Text(
+                    text = stringResource(R.string.games_running),
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+
+    if (meta != null && meta.genres.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = game.name,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (game.running) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.games_running),
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-            if (game.source.isNotBlank()) {
-                Text(
-                    text = game.source,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.outline,
-                )
-            }
-            if (game.exe.isNotBlank()) {
-                Text(
-                    text = game.exe,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.outline,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(enabled = !busy && configurable, onClick = onToggleHidden) {
+            meta.genres.forEach { genre ->
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
                     Text(
-                        stringResource(if (hidden) R.string.games_show else R.string.games_hide)
+                        text = genre,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
-                }
-                if (onDelete != null) {
-                    TextButton(enabled = !busy && configurable, onClick = onDelete) {
-                        Text(stringResource(R.string.games_delete))
-                    }
                 }
             }
         }
+    }
+
+    if (meta != null && meta.shortDescription.isNotBlank()) {
+        Text(
+            text = meta.shortDescription,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (meta != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (meta.developers.isNotEmpty()) {
+                GameInfoRow(
+                    label = stringResource(R.string.games_detail_developer),
+                    value = meta.developers.joinToString(", "),
+                )
+            }
+            if (meta.publishers.isNotEmpty()) {
+                GameInfoRow(
+                    label = stringResource(R.string.games_detail_publisher),
+                    value = meta.publishers.joinToString(", "),
+                )
+            }
+            if (meta.releaseDate.isNotBlank()) {
+                GameInfoRow(
+                    label = stringResource(R.string.games_detail_release),
+                    value = meta.releaseDate,
+                )
+            }
+            meta.metacritic?.let { score ->
+                GameInfoRow(
+                    label = stringResource(R.string.games_detail_metacritic),
+                    value = "$score / 100",
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.games_detail_meta_hint),
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.outline,
+        )
+        TextButton(
+            onClick = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(meta.storeUrl)))
+                }.onFailure { Log.w(TAG, "Steam-Seite konnte nicht geoeffnet werden", it) }
+            },
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+        ) {
+            Text(stringResource(R.string.games_detail_steam))
+        }
+    } else if (!metaLoaded) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(
+                text = stringResource(R.string.games_meta_loading),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.outline,
+            )
+        }
+    } else {
+        Text(
+            text = stringResource(R.string.games_meta_unavailable),
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.outline,
+        )
+    }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    GameInfoRow(
+        label = stringResource(R.string.games_detail_source),
+        value = game.source.ifBlank { "—" },
+    )
+    if (game.exe.isNotBlank()) {
+        GameInfoRow(
+            label = stringResource(R.string.games_detail_path),
+            value = game.exe,
+            monospace = true,
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedButton(
+            enabled = !busy && configurable,
+            onClick = onToggleHidden,
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Text(stringResource(if (hidden) R.string.games_show else R.string.games_hide))
+        }
+        if (onDelete != null) {
+            TextButton(enabled = !busy && configurable, onClick = onDelete) {
+                Text(
+                    text = stringResource(R.string.games_delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+/** Einstellungen nur fuer dieses Spiel (gelten beim naechsten Optimieren). */
+@Composable
+private fun GameSettingsTab(
+    game: GameEntry,
+    profile: GameProfile,
+    killList: List<String>,
+    configurable: Boolean,
+    busy: Boolean,
+    onProfileChange: (GameProfile) -> Unit,
+) {
+    val enabled = !busy && configurable
+    Text(
+        text = stringResource(R.string.games_profile_title),
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+        text = stringResource(R.string.games_profile_hint, game.name),
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        color = MaterialTheme.colorScheme.outline,
+    )
+    if (!configurable) {
+        Text(
+            text = stringResource(R.string.games_config_unavailable),
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    Text(
+        text = stringResource(R.string.games_profile_power),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        GAME_PROFILE_PLANS.forEach { plan ->
+            FilterChip(
+                selected = profile.powerPlan == plan,
+                onClick = { onProfileChange(profile.copy(powerPlan = plan)) },
+                enabled = enabled,
+                label = { Text(planLabel(plan), fontSize = 12.sp, maxLines = 1) },
+            )
+        }
+    }
+    SettingsSwitchRow(
+        icon = Icons.Default.Build,
+        title = stringResource(R.string.games_profile_close_apps),
+        subtitle = stringResource(R.string.games_profile_close_apps_hint),
+        checked = profile.closeApps,
+        enabled = enabled,
+        onCheckedChange = { onProfileChange(profile.copy(closeApps = it)) },
+        horizontalPadding = 0.dp,
+    )
+    if (profile.closeApps) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(start = 36.dp).padding(bottom = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = if (killList.isEmpty()) {
+                    stringResource(R.string.games_profile_kill_empty)
+                } else {
+                    stringResource(R.string.games_profile_kill_list, killList.joinToString(", "))
+                },
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.games_profile_kill_hint),
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.outline,
+            )
+        }
+    }
+    SettingsSwitchRow(
+        icon = Icons.Default.Delete,
+        title = stringResource(R.string.games_profile_clean_memory),
+        subtitle = stringResource(R.string.games_profile_clean_memory_hint),
+        checked = profile.cleanMemory,
+        enabled = enabled,
+        onCheckedChange = { onProfileChange(profile.copy(cleanMemory = it)) },
+        horizontalPadding = 0.dp,
+    )
+    SettingsSwitchRow(
+        icon = Icons.Default.Star,
+        title = stringResource(R.string.games_profile_boost),
+        subtitle = stringResource(R.string.games_profile_boost_hint),
+        checked = profile.boostGame,
+        enabled = enabled,
+        onCheckedChange = { onProfileChange(profile.copy(boostGame = it)) },
+        horizontalPadding = 0.dp,
+    )
+    Text(
+        text = stringResource(R.string.games_profile_applies),
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        color = MaterialTheme.colorScheme.outline,
+    )
+}
+
+/** Eine Zeile "Bezeichnung: Wert" in der Spiel-Info. */
+@Composable
+private fun GameInfoRow(
+    label: String,
+    value: String,
+    monospace: Boolean = false,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.widthIn(min = 86.dp),
+        )
+        Text(
+            text = value,
+            fontSize = if (monospace) 11.sp else 13.sp,
+            lineHeight = if (monospace) 15.sp else 18.sp,
+            fontFamily = if (monospace) FontFamily.Monospace else null,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

@@ -2136,12 +2136,17 @@ function normalizeGameConfig(raw) {
         source: (typeof entry.source === 'string' && entry.source) ? entry.source : 'manuell',
       }))
     : [];
+  // Spiel-Profile (nur aus der Android-App) unveraendert mittragen, damit
+  // Aenderungen hier sie beim POST /game-config nicht ueberschreiben.
+  const gameProfiles = (raw.game_profiles && typeof raw.game_profiles === 'object'
+    && !Array.isArray(raw.game_profiles)) ? raw.game_profiles : {};
   return {
     kill_list: strings(raw.kill_list),
     scan_paths: strings(raw.scan_paths),
     auto: raw.auto === true,
     hidden: strings(raw.hidden),
     custom,
+    game_profiles: gameProfiles,
   };
 }
 
@@ -2161,7 +2166,7 @@ async function refreshGameDetail() {
 
 function gameConfigOrEmpty() {
   return state.gameConfig || {
-    kill_list: [], scan_paths: [], auto: false, hidden: [], custom: [],
+    kill_list: [], scan_paths: [], auto: false, hidden: [], custom: [], game_profiles: {},
   };
 }
 
@@ -3594,7 +3599,6 @@ function notifyRamCleaned(message) {
 }
 
 /* ---------------- Daten holen ---------------- */
-
 
 /// CPU-/RAM-Verlauf fortschreiben (Polling und SSE-Rundruf nutzen dieselbe Liste).
 function recordMetrics(data) {

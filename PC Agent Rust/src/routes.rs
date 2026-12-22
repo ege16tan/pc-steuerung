@@ -1564,6 +1564,7 @@ pub async fn games_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
                 "name": game.name,
                 "exe": game.exe,
                 "source": game.source,
+                "appid": game.appid.unwrap_or(0),
                 "running": is_running,
                 "hidden": entry.hidden,
             })
@@ -1610,7 +1611,6 @@ pub async fn apps_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
 /// POST /games/scan — Spiele suchen (Steam, Epic, GOG, eigene Ordner).
 pub async fn games_scan_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
     let worker = Arc::clone(&app);
-
     let result = tokio::task::spawn_blocking(move || crate::games::scan_and_store(&worker)).await;
     match result {
         Ok(games) => {

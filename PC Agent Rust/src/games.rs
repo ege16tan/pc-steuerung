@@ -4,7 +4,7 @@
 //! (`LauncherInstalled.dat`), GOG (Registry) und in eigenen Ordnern aus
 //! `game-config.json`. Nur Lesen – es wird nichts installiert oder geaendert.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,39 @@ pub struct Game {
     pub exe: String,
     #[serde(default)]
     pub source: String,
+    /// Steam-App-ID, wenn der Scan sie aus dem App-Manifest kennt (fuer die
+    /// Cover/Metadaten in der Android-App; fehlt bei Epic/GOG/manuell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appid: Option<u32>,
+}
+
+/// Einstellungen, die nur fuer ein einzelnes Spiel gelten.
+///
+/// Gespeichert in `game-config.json` unter `game_profiles`, Schluessel ist
+/// [`path_key`] des EXE-Pfads. Fehlt ein Eintrag, gelten die Standardwerte
+/// (Hoechstleistung, Apps schliessen, RAM bereinigen, Spiel priorisieren).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct GameProfile {
+    /// Energieplan waehrend des Spiels: `high`, `balanced` oder `saver`.
+    pub power_plan: String,
+    /// Hintergrund-Apps aus `kill_list` schliessen.
+    pub close_apps: bool,
+    /// Arbeitsspeicher bereinigen.
+    pub clean_memory: bool,
+    /// Prozessprioritaet des Spiels anheben.
+    pub boost_game: bool,
+}
+
+impl Default for GameProfile {
+    fn default() -> Self {
+        Self {
+            power_plan: "high".to_string(),
+            close_apps: true,
+            clean_memory: true,
+            boost_game: true,
+        }
+    }
 }
 
 /// Einstellungen der Spiel-Optimierung (`game-config.json`).
@@ -44,6 +77,9 @@ pub struct GameConfig {
     /// Manuell hinzugefuegte Spiele (nicht vom Scan gefunden).
     #[serde(default)]
     pub custom: Vec<Game>,
+    /// Spiel-Einstellungen je EXE-Pfad ([`path_key`]); leer = ueberall Standard.
+    #[serde(default)]
+    pub game_profiles: HashMap<String, GameProfile>,
 }
 
 impl Default for GameConfig {
@@ -58,6 +94,7 @@ impl Default for GameConfig {
             auto: false,
             hidden: Vec::new(),
             custom: Vec::new(),
+            game_profiles: HashMap::new(),
         }
     }
 }
@@ -119,25 +156,13 @@ pub fn file_name(exe: &str) -> Option<String> {
         .map(|name| name.to_string_lossy().to_string())
 }
 
-/// Namen aller laufenden Prozesse (klein geschrieben) ueber `tasklist`.
+/// Namen aller laufenden Prozesse (klein geschrieben), nativ ueber Toolhelp.
+/// Kein `tasklist.exe` mehr: der externe Befehl kann waehrend eines Spiels
+/// haengen und wuerde `GET /games` blockieren.
 pub fn running_exes() -> Vec<String> {
-    let (code, out) = run(&["tasklist", "/fo", "csv", "/nh"]);
-    if code != 0 {
-        return Vec::new();
-    }
-    out.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            if !line.starts_with('"') {
-                return None;
-            }
-            let name = line.trim_start_matches('"').split('"').next()?;
-            if name.is_empty() {
-                None
-            } else {
-                Some(name.to_ascii_lowercase())
-            }
-        })
+    crate::optimize::task_list()
+        .into_iter()
+        .map(|(name, _)| name.to_ascii_lowercase())
         .collect()
 }
 
@@ -343,21 +368,63 @@ fn steam_games() -> Vec<Game> {
 
     let mut out = Vec::new();
     for library in libraries {
-        let common = library.join("steamapps").join("common");
+        let steamapps = library.join("steamapps");
+        let common = steamapps.join("common");
         let Ok(entries) = std::fs::read_dir(&common) else {
             continue;
         };
+        let app_ids = steam_app_ids(&steamapps);
         for entry in entries.flatten() {
             if !entry.path().is_dir() {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
+            let appid = app_ids
+                .iter()
+                .find(|(folder, _)| folder.eq_ignore_ascii_case(&name))
+                .map(|(_, id)| *id);
             if let Some(exe) = pick_best_exe(&entry.path()) {
                 out.push(Game {
                     name,
                     exe: exe.display().to_string(),
                     source: "Steam".to_string(),
+                    appid,
                 });
+            }
+        }
+    }
+    out
+}
+
+/// Liest `steamapps/appmanifest_*.acf` und liefert je Eintrag den
+/// Installationsordner (`installdir`) mit seiner Steam-App-ID.
+fn steam_app_ids(steamapps: &Path) -> Vec<(String, u32)> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(steamapps) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !file_name.starts_with("appmanifest_") || !file_name.ends_with(".acf") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let mut appid: Option<u32> = None;
+        let mut install_dir: Option<String> = None;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if appid.is_none() && lower.starts_with("\"appid\"") {
+                appid = quoted_value(trimmed).and_then(|value| value.trim().parse::<u32>().ok());
+            } else if install_dir.is_none() && lower.starts_with("\"installdir\"") {
+                install_dir = quoted_value(trimmed);
+            }
+        }
+        if let (Some(appid), Some(dir)) = (appid, install_dir) {
+            if appid > 0 && !dir.is_empty() {
+                out.push((dir, appid));
             }
         }
     }
@@ -459,6 +526,7 @@ fn epic_games() -> Vec<Game> {
             name,
             exe: exe.display().to_string(),
             source: "Epic".to_string(),
+            appid: None,
         });
     }
     out
@@ -509,6 +577,7 @@ fn flush_gog(out: &mut Vec<Game>, name: &mut Option<String>, path: &mut Option<S
                 name: label,
                 exe: exe.display().to_string(),
                 source: "GOG".to_string(),
+                appid: None,
             });
         }
     }
@@ -534,6 +603,7 @@ fn folder_games(root: &Path) -> Vec<Game> {
                 name,
                 exe: exe.display().to_string(),
                 source: "Ordner".to_string(),
+                appid: None,
             });
         }
     }
@@ -689,6 +759,20 @@ mod tests {
     }
 
     #[test]
+    fn steam_app_ids_liest_appmanifest() {
+        let dir = std::env::temp_dir().join(format!("pcagent-acf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("appmanifest_108710.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"108710\"\n\t\"name\"\t\t\"Alan Wake\"\n\t\"installdir\"\t\t\"Alan Wake\"\n}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("appmanifest_kaputt.acf"), "kein vdf").unwrap();
+        assert_eq!(steam_app_ids(&dir), vec![("Alan Wake".to_string(), 108710)]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn reg_wert_wird_gelesen() {
         let lines = vec![
             "".to_string(),
@@ -758,6 +842,7 @@ mod tests {
             name: "Gibt es nicht".to_string(),
             exe: r"C:\Nirgendwo\gibtesnichtspiel.exe".to_string(),
             source: "Test".to_string(),
+            appid: None,
         }];
         assert!(find_running(&games).is_none());
     }
@@ -769,6 +854,7 @@ mod tests {
             name: name.to_string(),
             exe: exe.to_string(),
             source: "Steam".to_string(),
+            appid: None,
         }
     }
 
@@ -777,6 +863,7 @@ mod tests {
             name: name.to_string(),
             exe: exe.to_string(),
             source: SOURCE_MANUAL.to_string(),
+            appid: None,
         }
     }
 
@@ -860,6 +947,7 @@ mod tests {
         assert!(config.auto);
         assert!(config.hidden.is_empty(), "fehlendes hidden -> leer");
         assert!(config.custom.is_empty(), "fehlendes custom -> leer");
+        assert!(config.game_profiles.is_empty(), "fehlendes game_profiles -> leer");
     }
 
     #[test]
@@ -892,10 +980,36 @@ mod tests {
     }
 
     #[test]
+    fn spiel_profile_werden_gespeichert_und_gelesen() {
+        let exe = r"C:\Spiele\Alpha\alpha.exe";
+        let profile = GameProfile {
+            power_plan: "balanced".to_string(),
+            close_apps: false,
+            clean_memory: true,
+            boost_game: false,
+        };
+        let mut config = GameConfig::default();
+        config.game_profiles.insert(path_key(exe), profile.clone());
+        let json = serde_json::to_string(&config).expect("Serialisieren");
+        assert!(json.contains("game_profiles"));
+        let back: GameConfig = serde_json::from_str(&json).expect("Deserialisieren");
+        assert_eq!(back.game_profiles.get(&path_key(exe)), Some(&profile));
+        // Schreibweise und Schraegstriche sind egal; fehlende Eintraege = Standard.
+        assert_eq!(back.game_profiles.get(&path_key("c:/spiele/alpha/ALPHA.EXE")), Some(&profile));
+        assert_eq!(
+            back.game_profiles
+                .get(&path_key(r"C:\Spiele\Beta\beta.exe"))
+                .cloned()
+                .unwrap_or_default(),
+            GameProfile::default()
+        );
+    }
+
+    #[test]
     fn fehlende_quelle_wird_zu_manuell() {
         let mut config = GameConfig {
             custom: vec![
-                Game { name: "Ohne Quelle".to_string(), exe: r"C:\x\y.exe".to_string(), source: String::new() },
+                Game { name: "Ohne Quelle".to_string(), exe: r"C:\x\y.exe".to_string(), source: String::new(), appid: None },
                 manual("Mit Quelle", r"C:\x\z.exe"),
             ],
             ..Default::default()

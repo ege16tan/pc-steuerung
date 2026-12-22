@@ -20,6 +20,9 @@ data class PluginInfo(
     val installed: Boolean,
     val running: Boolean,
     val uptime: Int,
+    /** Spiel, fuer das das Plugin gestartet wurde (z. B. game-optimizer). */
+    val game: String = "",
+    val auto: Boolean = false,
     val status: String,
     val tail: List<String>,
 )
@@ -76,6 +79,8 @@ fun parsePlugins(body: String): List<PluginInfo> {
                 installed = item.optBoolean("available", false),
                 running = item.optBoolean("running", false),
                 uptime = item.optInt("uptime", 0),
+                game = item.string("game"),
+                auto = item.optBoolean("auto", false),
                 status = item.string("status"),
                 tail = item.toStrings("tail"),
             )
@@ -135,7 +140,6 @@ fun pluginSizeText(bytes: Long): String = when {
 /** Alles, was der Markt+ fuer Plugins braucht, in einer Antwort. */
 data class PluginSnapshot(
     val plugins: List<PluginInfo>,
-
     val catalog: List<PluginCatalogEntry>,
 )
 
