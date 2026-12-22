@@ -49,30 +49,42 @@ pub fn active_plan_name() -> Option<String> {
     Some("anderer".to_string())
 }
 
-/// Laufende Prozesse als (Name, PID) ueber `tasklist`.
+/// Laufende Prozesse als (Name, PID) ueber die native Toolhelp-API.
+///
+/// Bewusst ohne `tasklist.exe`: Der externe Befehl kann auf belasteten
+/// Systemen (z. B. waehrend eines laufenden Spiels) minutenlang haengen und
+/// blockiert dann `/games`, die Routinen-Pruefung und das RAM-Bereinigen.
+#[cfg(windows)]
 pub fn task_list() -> Vec<(String, u32)> {
-    let (code, out) = run(&["tasklist", "/fo", "csv", "/nh"]);
-    if code != 0 {
+    let snapshot = unsafe { win::CreateToolhelp32Snapshot(win::TH32CS_SNAPPROCESS, 0) };
+    if snapshot.is_null() || snapshot as isize == -1 {
         return Vec::new();
     }
-    out.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            if !line.starts_with('"') {
-                return None;
-            }
-            let mut parts = line.split('"');
-            parts.next()?;
-            let name = parts.next()?.to_string();
-            parts.next()?;
-            let pid: u32 = parts.next()?.trim().parse().ok()?;
-            if name.is_empty() {
-                None
-            } else {
-                Some((name, pid))
-            }
-        })
-        .collect()
+    let mut out = Vec::new();
+    let mut entry: win::ProcessEntry32W = unsafe { std::mem::zeroed() };
+    entry.dw_size = std::mem::size_of::<win::ProcessEntry32W>() as u32;
+    let mut ok = unsafe { win::Process32FirstW(snapshot, &mut entry) };
+    while ok != 0 {
+        let len = entry
+            .sz_exe_file
+            .iter()
+            .position(|&ch| ch == 0)
+            .unwrap_or(entry.sz_exe_file.len());
+        let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]);
+        if !name.is_empty() {
+            out.push((name, entry.th32_process_id));
+        }
+        ok = unsafe { win::Process32NextW(snapshot, &mut entry) };
+    }
+    unsafe {
+        win::CloseHandle(snapshot);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn task_list() -> Vec<(String, u32)> {
+    Vec::new()
 }
 
 /// Findet den Prozess zu einer EXE (ueber den Dateinamen).
@@ -83,13 +95,46 @@ pub fn find_process(exe: &str) -> Option<(String, u32)> {
         .find(|(name, _)| name.to_lowercase() == wanted)
 }
 
-/// Beendet alle Prozesse mit diesem Namen (`taskkill /F`).
+/// Beendet alle Prozesse mit diesem Namen nativ ueber `TerminateProcess`.
+/// Der Name darf mit oder ohne `.exe` angegeben werden.
+#[cfg(windows)]
 pub fn kill_by_name(name: &str) -> bool {
-    let name = name.trim();
-    if name.is_empty() {
+    let wanted = name.trim();
+    if wanted.is_empty() {
         return false;
     }
-    run(&["taskkill", "/IM", name, "/F"]).0 == 0
+    let wanted_lower = wanted.to_ascii_lowercase();
+    let wanted_stem = wanted_lower
+        .strip_suffix(".exe")
+        .unwrap_or(wanted_lower.as_str());
+    let mut killed = false;
+    for (process, pid) in task_list() {
+        if pid <= 4 {
+            continue;
+        }
+        let lower = process.to_ascii_lowercase();
+        let stem = lower.strip_suffix(".exe").unwrap_or(lower.as_str());
+        if stem != wanted_stem {
+            continue;
+        }
+        let handle = unsafe { win::OpenProcess(win::PROCESS_TERMINATE, 0, pid) };
+        if handle.is_null() {
+            continue;
+        }
+        let ok = unsafe { win::TerminateProcess(handle, 1) } != 0;
+        unsafe {
+            win::CloseHandle(handle);
+        }
+        if ok {
+            killed = true;
+        }
+    }
+    killed
+}
+
+#[cfg(not(windows))]
+pub fn kill_by_name(_name: &str) -> bool {
+    false
 }
 
 /// Blockliste: kritische Systemprozesse dürfen niemals über die Kill-Liste
@@ -135,11 +180,32 @@ mod win {
 
     pub type Handle = *mut c_void;
 
+    #[repr(C)]
+    pub struct ProcessEntry32W {
+        pub dw_size: u32,
+        pub cnt_usage: u32,
+        pub th32_process_id: u32,
+        pub th32_default_heap_id: usize,
+        pub th32_module_id: u32,
+        pub cnt_threads: u32,
+        pub th32_parent_process_id: u32,
+        pub pc_pri_class_base: i32,
+        pub dw_flags: u32,
+        pub sz_exe_file: [u16; 260],
+    }
+
+    pub const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    pub const PROCESS_TERMINATE: u32 = 0x0001;
+
     #[link(name = "kernel32")]
     extern "system" {
         pub fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> Handle;
         pub fn CloseHandle(handle: Handle) -> i32;
         pub fn SetPriorityClass(process: Handle, priority_class: u32) -> i32;
+        pub fn TerminateProcess(process: Handle, exit_code: u32) -> i32;
+        pub fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> Handle;
+        pub fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry32W) -> i32;
+        pub fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry32W) -> i32;
     }
 
     #[link(name = "psapi")]
@@ -445,6 +511,18 @@ mod tests {
     #[test]
     fn unbekannte_exe_hat_keinen_prozess() {
         assert!(find_process(r"C:\Nirgendwo\gibtesnicht.exe").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn task_list_enthaelt_den_eigenen_prozess() {
+        let list = task_list();
+        assert!(!list.is_empty());
+        let own_pid = std::process::id();
+        assert!(
+            list.iter().any(|(name, pid)| *pid == own_pid && !name.is_empty()),
+            "eigener Prozess muss in der nativen Prozessliste stehen"
+        );
     }
 
     #[test]

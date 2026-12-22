@@ -437,13 +437,36 @@
         <p class="mut" style="margin:6px 0 0">Nur beim Start der Optimierung – kein
           Hintergrund-Wächter.</p>
 
-        <div class="lab" style="margin-top:14px">Kill-Liste</div>
-        <div class="mut">Diese Programme werden beim Optimieren geschlossen.</div>
+        <div class="lab" style="margin-top:14px">Kill-Liste (Spiel-Optimierung)</div>
+        <div class="mut">Diese Programme werden beim Optimieren geschlossen. Wähle sie unten
+          aus den laufenden Apps oder dem Autostart aus – manuell eintragen geht weiterhin.</div>
         <div class="devlist" id="killList"></div>
         <div class="row">
-          <input id="killInput" placeholder="z. B. Discord.exe" autocomplete="off"
+          <input id="killInput" placeholder="oder manuell: z. B. Discord.exe" autocomplete="off"
                  aria-label="Prozess für die Kill-Liste">
           <button type="button" class="ghost" id="btnAddKill" style="flex:0 0 auto">Hinzufügen</button>
+        </div>
+
+        <div class="lab" style="margin-top:16px">Apps &amp; Autostart für die Kill-Liste</div>
+        <div class="mut">„Hinzufügen“ übernimmt die App in die Kill-Liste oben – sie wird dann
+          beim Optimieren geschlossen. Der Scan ist Teil der Spiel-Optimierung, kein eigenes Plugin.</div>
+        <div class="row" style="margin-top:8px">
+          <input id="killAppSearch" type="search" placeholder="App oder Autostart suchen"
+                 autocomplete="off" aria-label="Apps und Autostart durchsuchen">
+          <button type="button" class="ghost" id="btnRefreshKillApps" style="flex:0 0 auto">Neu scannen</button>
+          <button type="button" class="go" id="btnOpenAppsPage" style="flex:0 0 auto">Prozess-Übersicht öffnen ↗</button>
+        </div>
+        <div class="row" style="align-items:flex-start;gap:14px;margin-top:10px">
+          <div style="flex:1 1 300px;min-width:0">
+            <div class="lab">Laufende Apps</div>
+            <p class="mut" id="killAppsHint" style="margin:4px 0 0">Apps werden geladen …</p>
+            <div class="devlist" id="killRunningApps" style="max-height:320px;overflow:auto"></div>
+          </div>
+          <div style="flex:1 1 300px;min-width:0">
+            <div class="lab">Autostart</div>
+            <p class="mut" id="killAutostartHint" style="margin:4px 0 0">Autostart wird geladen …</p>
+            <div class="devlist" id="killAutostartList" style="max-height:320px;overflow:auto"></div>
+          </div>
         </div>
 
         <div class="lab" style="margin-top:14px">Eigene Spiele</div>

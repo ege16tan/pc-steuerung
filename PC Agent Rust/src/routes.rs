@@ -36,7 +36,7 @@ use crate::auth::{create_credentials, Auth, WriteAuth};
 use crate::commands::{detect_active_plan, run};
 use crate::journal::{log_event, tail_lines};
 use crate::live::LiveMessage;
-use crate::page::{APP_CSS, APP_JS, PAGE};
+use crate::page::{APPS_PAGE, APP_CSS, APP_JS, PAGE};
 use crate::pairing::{lan_ipv4, login_payload_json, network_adapters, payload_json};
 use crate::wol::{configured_broadcast, parse_mac, send_wol};
 
@@ -203,6 +203,19 @@ pub async fn app_js(State(app): State<SharedApp>) -> Response {
         return webui_disabled();
     }
     static_asset(APP_JS, "application/javascript; charset=utf-8")
+}
+
+/// GET /apps — eigene Prozess-Übersicht der Web-UI (HTML, ohne Login wie `/`).
+pub async fn apps_page(State(app): State<SharedApp>) -> Response {
+    if !webui_enabled(&app) {
+        return webui_disabled();
+    }
+    let mut response = Html(APPS_PAGE).into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
 }
 
 /// POST /webui?enabled=0|1 — schaltet nur die Web-UI, nicht den Service.
@@ -1559,9 +1572,45 @@ pub async fn games_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
     Json(json!({ "scanned_at": scanned_at, "games": list })).into_response()
 }
 
+/// GET /apps/data — lokaler PC-Scan fuer die Web-UI: laufende Apps (inkl.
+/// Risiko-Einstufung und Einzelprozessen) und Autostart-Eintraege.
+/// Braucht nur Leserecht (`Auth`), aendert nichts.
+pub async fn apps_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
+    let worker = Arc::clone(&app);
+    let result = tokio::task::spawn_blocking(move || {
+        let (games, _) = crate::games::cached(&worker);
+        let game_processes: std::collections::HashSet<String> = games
+            .iter()
+            .filter_map(|game| {
+                std::path::Path::new(&game.exe)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_ascii_lowercase())
+            })
+            .collect();
+        (
+            crate::apps::running_apps(&game_processes),
+            crate::apps::autostart_entries(),
+        )
+    })
+    .await;
+    match result {
+        Ok((running, autostart)) => Json(json!({
+            "scanned_at": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            "running": running,
+            "autostart": autostart,
+        }))
+        .into_response(),
+        Err(error) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("App-Scan fehlgeschlagen: {error}"),
+        ),
+    }
+}
+
 /// POST /games/scan — Spiele suchen (Steam, Epic, GOG, eigene Ordner).
 pub async fn games_scan_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
     let worker = Arc::clone(&app);
+
     let result = tokio::task::spawn_blocking(move || crate::games::scan_and_store(&worker)).await;
     match result {
         Ok(games) => {

@@ -30,6 +30,9 @@ const PLUGIN_OUTPUT_MS = 3000;
 // Plugin-Detailansicht sichtbar ist; nur Präsenz, keine Ausgabeanzeige.
 const PLUGIN_HEARTBEAT_MS = 20000;
 const PLUGIN_OUTPUT_LINES = 40;
+// Apps & Autostart fuer die Kill-Liste der Spiel-Optimierung: Takt 5 s,
+// nur solange die Spiel-Optimierung (Detailansicht) offen ist.
+const APPS_MS = 5000;
 // Routinen (Phase E): 1-3 Schritte, Wartezeit vor einem Schritt hoechstens 300 s.
 const ROUTINE_MAX_STEPS = 3;
 const ROUTINE_WAIT_MAX = 300;
@@ -125,6 +128,14 @@ const state = {
   autoLogonSetupMessage: '',
   autoLogonSetupError: false,
   autoLogonSetupBusy: false,
+  // Apps & Autostart fuer die Kill-Liste (nur offene Spiel-Optimierung).
+  appsRunning: [],
+  appsAutostart: [],
+  appsScannedAt: '',
+  appsLoaded: false,
+  appsError: '',
+  gameAppsSignature: '',
+  appsQuery: '',
   // Log/Verlauf (Phase W2): Filter-Chip und Suchtext der Ereignisliste.
   logFilter: 'all',
   logQuery: '',
@@ -778,6 +789,22 @@ function mount() {
   $('btnFileLogCopy').onclick = copyFileLog;
   syncLogFilterChips();
 
+  // Apps & Autostart fuer die Kill-Liste (Teil der Spiel-Optimierung).
+  $('btnRefreshKillApps').onclick = () => refreshGameApps();
+  $('btnOpenAppsPage').onclick = () => window.open(apiUrl('/apps'), '_blank', 'noopener');
+  $('killAppSearch').addEventListener('input', () => {
+    state.appsQuery = $('killAppSearch').value;
+    renderGameApps();
+  });
+  const killPickHandler = (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.dataset.killAdd !== undefined) addKillEntry(button.dataset.killAdd);
+    else if (button.dataset.killRemove !== undefined) removeKillEntry(button.dataset.killRemove);
+  };
+  $('killRunningApps').onclick = killPickHandler;
+  $('killAutostartList').onclick = killPickHandler;
+
   $('dlgOk').onclick = () => {
     const dlg = $('dialog');
     dlg.returnValue = 'ok';
@@ -797,6 +824,7 @@ function mount() {
       stopWarnings();
       stopPluginDetailPolling();
       stopPluginHeartbeat();
+      stopGameApps();
     } else {
       startLive();
       if (!state.live) startPolling();
@@ -1502,7 +1530,15 @@ async function openPluginDetail(kind, id) {
   } else if (kind === 'steam') {
     await refreshSteamDetail();
   } else if (kind === 'game') {
+    state.appsLoaded = false;
+    state.appsError = '';
+    state.appsRunning = [];
+    state.appsAutostart = [];
+    state.appsScannedAt = '';
+    state.gameAppsSignature = '';
+    syncGameAppsPolling();
     await refreshGameDetail();
+    await refreshGameApps();
   }
   renderPluginDetail();
 }
@@ -1517,6 +1553,7 @@ function closePluginDetail() {
   state.scanPathError = false;
   stopPluginDetailPolling();
   stopPluginHeartbeat();
+  stopGameApps();
   state.pluginTileSignature = '';
   applyPluginDetailVisibility();
   renderPluginTiles();
@@ -2166,27 +2203,40 @@ async function hideGame(exe, hide) {
   await saveGameConfig({ hidden });
 }
 
-async function addKillEntry() {
+/// Prozessnamen vergleichen ohne `.exe` und unabhaengig von der Schreibweise.
+function killStem(name) {
+  return String(name || '').trim().toLowerCase().replace(/\.exe$/i, '');
+}
+
+function killContains(list, name) {
+  const stem = killStem(name);
+  return stem !== '' && (list || []).some((entry) => killStem(entry) === stem);
+}
+
+async function addKillEntry(picked) {
   if (!guardWrite()) return;
+  const fromPicker = typeof picked === 'string';
   const input = $('killInput');
-  const name = String(input.value || '').trim();
+  const name = (fromPicker ? picked : String((input && input.value) || '')).trim();
   if (!name) {
     showBanner('Bitte einen Prozessnamen angeben, z. B. Discord.exe', 'warn');
     return;
   }
   const config = gameConfigOrEmpty();
-  if (config.kill_list.some((entry) => entry.toLowerCase() === name.toLowerCase())) {
+  if (killContains(config.kill_list, name)) {
     showBanner('„' + name + '“ steht schon in der Kill-Liste.', 'warn');
     return;
   }
   const saved = await saveGameConfig({ kill_list: config.kill_list.concat([name]) });
-  if (saved) input.value = '';
+  if (saved && !fromPicker && input) input.value = '';
 }
 
 async function removeKillEntry(name) {
   if (!guardWrite()) return;
   const config = gameConfigOrEmpty();
-  await saveGameConfig({ kill_list: config.kill_list.filter((entry) => entry !== name) });
+  await saveGameConfig({
+    kill_list: config.kill_list.filter((entry) => killStem(entry) !== killStem(name)),
+  });
 }
 
 async function addCustomGame() {
@@ -2389,6 +2439,7 @@ function renderGameDetail() {
       ? 'Kill-Liste und eigene Spiele gelten sofort, der Automatik-Schalter beim ' +
         'nächsten Start der Optimierung.'
       : 'Diese Sitzung hat nur Lesezugriff.');
+  renderGameApps();
 }
 
 /* ---------------- Systemwerte (Phase A2/D1) ----------------
@@ -3178,12 +3229,175 @@ async function setupAutoLogonTask() {
   await refreshAutoLogon();
 }
 
+/* ---------------- Apps & Autostart fuer die Kill-Liste (Spiel-Optimierung) ----------------
+   Der Scan laeuft nur, solange die Spiel-Optimierung (Detailansicht im Plugins-Tab)
+   sichtbar ist. Die Listen sind Auswahlhilfen fuer die Kill-Liste: „Hinzufuegen“
+   uebernimmt den Prozess in `game-config.kill_list`. */
+
+let gameAppsTimer = null;
+
+function gameAppsVisible() {
+  return !document.hidden && state.activeTab === 'plugins' &&
+    !!state.pluginDetail && state.pluginDetail.kind === 'game';
+}
+
+function stopGameApps() {
+  if (gameAppsTimer) {
+    window.clearInterval(gameAppsTimer);
+    gameAppsTimer = null;
+  }
+}
+
+function syncGameAppsPolling() {
+  if (!gameAppsVisible()) {
+    stopGameApps();
+    return;
+  }
+  if (!gameAppsTimer) gameAppsTimer = window.setInterval(refreshGameApps, APPS_MS);
+}
+
+async function refreshGameApps() {
+  if (!gameAppsVisible()) return;
+  if (!state.connected) {
+    state.appsRunning = [];
+    state.appsAutostart = [];
+    state.appsScannedAt = '';
+    state.appsError = 'Keine Verbindung zum Agenten – kein App-Scan.';
+    state.appsLoaded = true;
+    renderGameApps();
+    return;
+  }
+  try {
+    const data = await api('/apps/data');
+    state.appsRunning = Array.isArray(data.running) ? data.running : [];
+    state.appsAutostart = Array.isArray(data.autostart) ? data.autostart : [];
+    state.appsScannedAt = data.scanned_at || '';
+    state.appsError = '';
+  } catch (error) {
+    state.appsError = error && error.status === 404
+      ? 'Der Agent kennt den App-Scanner noch nicht (Update nötig).'
+      : 'App-Scan fehlgeschlagen: ' + ((error && error.message) || 'Fehler');
+  }
+  state.appsLoaded = true;
+  renderGameApps();
+}
+
+function appExeName(app) {
+  const name = String((app && app.name) || '').trim();
+  if (!name) return '';
+  return /\.exe$/i.test(name) ? name : name + '.exe';
+}
+
+function renderGameApps() {
+  if (!gameAppsVisible()) return;
+  const hint = $('killAppsHint');
+  const list = $('killRunningApps');
+  const autoHint = $('killAutostartHint');
+  const autoList = $('killAutostartList');
+  if (!hint || !list || !autoHint || !autoList) return;
+  const killList = gameConfigOrEmpty().kill_list;
+  const signature = JSON.stringify([
+    state.appsRunning, state.appsAutostart, state.appsScannedAt,
+    state.appsLoaded, state.appsError, state.appsQuery, killList, canWrite(),
+  ]);
+  if (signature === state.gameAppsSignature) return;
+  state.gameAppsSignature = signature;
+
+  if (state.appsError) {
+    hint.textContent = state.appsError;
+    autoHint.textContent = state.appsError;
+    list.innerHTML = '';
+    autoList.innerHTML = '';
+    return;
+  }
+  if (!state.appsLoaded) {
+    hint.textContent = 'Apps werden geladen …';
+    autoHint.textContent = 'Autostart wird geladen …';
+    return;
+  }
+  const write = canWrite();
+  const query = state.appsQuery.trim().toLowerCase();
+  const pickable = state.appsRunning.filter((app) => app.risk !== 'risky');
+  const visible = pickable.filter((app) => {
+    if (!query) return true;
+    const titles = Array.isArray(app.titles) ? app.titles : [];
+    return String(app.name || '').toLowerCase().indexOf(query) >= 0 ||
+      titles.some((title) => String(title).toLowerCase().indexOf(query) >= 0);
+  });
+  const selectedRunning = pickable.filter(
+    (app) => killContains(killList, appExeName(app))).length;
+  hint.textContent = pickable.length + ' Apps · ' + selectedRunning +
+    ' in der Kill-Liste' +
+    (visible.length !== pickable.length ? ' · ' + visible.length + ' angezeigt' : '') +
+    (state.appsScannedAt ? ' · Stand ' + state.appsScannedAt : '') +
+    ' · riskante Apps in der Prozess-Übersicht · Takt 5 s, solange offen.';
+  if (!visible.length) {
+    list.innerHTML = '<div class="mut">Keine laufende App passt zur Suche.</div>';
+  } else {
+    list.innerHTML = visible.map((app) => {
+      const exe = appExeName(app);
+      const selected = killContains(killList, exe);
+      const titles = Array.isArray(app.titles) ? app.titles : [];
+      const sub = (titles.length ? 'Fenster: ' + esc(titles.join(' | ')) : 'Hintergrund') +
+        ' · ' + esc((Number(app.ram_mb) || 0).toLocaleString('de-DE')) + ' MB';
+      let action = '';
+      if (write) {
+        action = selected
+          ? '<button type="button" data-kill-remove="' + esc(exe) + '">Entfernen</button>'
+          : '<button type="button" data-kill-add="' + esc(exe) + '">Hinzufügen</button>';
+      } else if (selected) {
+        action = '<span class="chip">in Kill-Liste</span>';
+      }
+      return '<div class="devrow">' +
+        '<span class="dot ' + (selected ? 'ok' : '') + '" aria-hidden="true"></span>' +
+        '<div class="grow wrap">' + esc(app.name || 'Unbekannt') +
+        '<div class="sub">' + sub + '</div></div>' + action + '</div>';
+    }).join('');
+  }
+  const visibleAuto = state.appsAutostart.filter((entry) => {
+    if (!query) return true;
+    return String(entry.name || '').toLowerCase().indexOf(query) >= 0 ||
+      String(entry.command || '').toLowerCase().indexOf(query) >= 0;
+  });
+  const active = state.appsAutostart.filter((entry) => entry.enabled !== false).length;
+  autoHint.textContent = state.appsAutostart.length + ' Autostart-Einträge · ' +
+    active + ' aktiv, ' + (state.appsAutostart.length - active) + ' deaktiviert' +
+    (visibleAuto.length !== state.appsAutostart.length ? ' · ' + visibleAuto.length + ' angezeigt' : '');
+  if (!visibleAuto.length) {
+    autoList.innerHTML = '<div class="mut">Kein Autostart-Eintrag passt zur Suche.</div>';
+  } else {
+    autoList.innerHTML = visibleAuto.map((entry) => {
+      const enabled = entry.enabled !== false;
+      const processName = String(entry.process || '').trim();
+      const selected = processName !== '' && killContains(killList, processName);
+      let action = '';
+      if (!processName) {
+        action = '<span class="chip">nur Info</span>';
+      } else if (write) {
+        action = selected
+          ? '<button type="button" data-kill-remove="' + esc(processName) + '">Entfernen</button>'
+          : '<button type="button" data-kill-add="' + esc(processName) + '">Hinzufügen</button>';
+      } else if (selected) {
+        action = '<span class="chip">in Kill-Liste</span>';
+      }
+      return '<div class="devrow">' +
+        '<span class="dot ' + (enabled ? 'ok' : '') + '" aria-hidden="true"></span>' +
+        '<div class="grow wrap">' + esc(entry.name || 'Eintrag') +
+        '<div class="sub">' + esc(entry.location || '') +
+        (enabled ? '' : ' · deaktiviert') +
+        (processName ? ' · Prozess: ' + esc(processName) : '') +
+        '<br>' + esc(entry.command || '') + '</div></div>' + action + '</div>';
+    }).join('');
+  }
+}
+
 /* ---------------- Tab-Wechsel steuert die Tab-Abfragen ---------------- */
 
 /// Startet/stoppt die Abfragen, die nur zum offenen Tab gehören (Regel D1).
 function syncTabPolling() {
   if (state.activeTab === 'system') startSensors();
   else stopSensors();
+  syncGameAppsPolling();
   if (state.activeTab === 'warnings') startWarnings();
   else stopWarnings();
   // Plugins: Ausgabe-Takt nur bei offener Detailansicht (3 s), sonst gar nichts.

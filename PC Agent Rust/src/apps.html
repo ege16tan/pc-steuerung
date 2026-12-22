@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prozesse &amp; Autostart – PC Steuerung</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1020;
+    --card: #131a2e;
+    --card2: #1a2340;
+    --line: #243052;
+    --text: #e8ecf8;
+    --mut: #8b97b8;
+    --teal: #2dd4bf;
+    --grn: #34d399;
+    --amb: #fbbf24;
+    --red: #f87171;
+    --blue: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(900px 500px at 10% -10%, #16254a, var(--bg) 60%) fixed;
+    color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  a { color: var(--teal); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  main { max-width: 1180px; width: 100%; margin: 0 auto; padding: 18px; }
+  .top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto;
+    display: grid; place-items: center; font-size: 21px;
+    background: linear-gradient(135deg, #0f766e, #1e293b);
+  }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -.3px; }
+  .mut { color: var(--mut); font-size: 13px; }
+  .spacer { flex: 1 1 auto; }
+  .pill {
+    padding: 5px 12px; border-radius: 99px; font-size: 12px;
+    border: 1px solid var(--line); background: var(--card); color: var(--mut);
+    white-space: nowrap;
+  }
+  .pill.ok { color: var(--grn); border-color: #34d39955; }
+  .pill.off { color: var(--red); border-color: #f8717155; }
+  .banner {
+    border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; font-size: 14px;
+    border: 1px solid #fbbf2455; background: #2a2412; color: #fde68a;
+  }
+  .banner.ok { border-color: #34d39955; background: #10241c; color: #bbf7d0; }
+  .banner[hidden] { display: none; }
+  .tiles {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px; margin-bottom: 16px;
+  }
+  @media (max-width: 720px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .tile {
+    background: linear-gradient(180deg, var(--card), #10172a);
+    border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px;
+    display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  }
+  .lab { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mut); font-weight: 700; }
+  .big { font-size: 25px; font-weight: 750; line-height: 1.15; }
+  .controls {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    margin: 4px 0 10px;
+  }
+  .searchWrap {
+    display: flex; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 200px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 0 12px;
+  }
+  .searchWrap input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    color: var(--text); font: inherit; padding: 11px 0;
+  }
+  .searchWrap input::placeholder { color: var(--mut); }
+  .tabs { display: flex; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px; }
+  .tabs button {
+    border: 0; background: transparent; color: var(--mut); font: inherit; font-size: 13px;
+    padding: 8px 12px; border-radius: 10px; cursor: pointer;
+  }
+  .tabs button.on { background: var(--teal); color: #04231f; font-weight: 700; }
+  button.ghost, button.go {
+    font: inherit; font-size: 13px; border-radius: 12px; padding: 9px 13px;
+    cursor: pointer; border: 1px solid var(--line); color: var(--text); background: var(--card);
+  }
+  button.ghost:hover { border-color: #3b4c7a; }
+  button:disabled { opacity: .5; cursor: default; }
+  .hint { margin: 0 0 12px; }
+  .riskSection { margin-top: 18px; }
+  .riskHead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .riskHead h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .riskHead .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .risk-recommended .dot, .badge.recommended { background: #34d39922; }
+  .riskHead .dot.recommended { background: var(--grn); }
+  .riskHead .dot.medium { background: var(--amb); }
+  .riskHead .dot.risky { background: var(--red); }
+  .riskHead .count { color: var(--mut); font-size: 12px; }
+  .cards {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px; align-items: start;
+  }
+  .card {
+    background: linear-gradient(180deg, var(--card), #10172a);
+    border: 1px solid var(--line); border-radius: 16px; padding: 12px;
+    min-width: 0; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card.risk-recommended { border-left: 3px solid var(--grn); }
+  .card.risk-medium { border-left: 3px solid var(--amb); }
+  .card.risk-risky { border-left: 3px solid var(--red); }
+  .cardTop { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .icon {
+    width: 40px; height: 40px; border-radius: 12px; flex: 0 0 auto;
+    display: grid; place-items: center; font-size: 21px; font-weight: 750;
+    background: #1e2a4a; color: var(--text);
+  }
+  .icon.letter { font-size: 17px; }
+  .nameWrap { flex: 1; min-width: 0; }
+  .name { font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { color: var(--mut); font-size: 12px; margin-top: 1px; }
+  .badge {
+    flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 99px;
+    border: 1px solid var(--line); color: var(--mut); white-space: nowrap;
+  }
+  .badge.recommended { color: var(--grn); border-color: #34d39955; background: #34d39918; }
+  .badge.medium { color: var(--amb); border-color: #fbbf2455; background: #fbbf2418; }
+  .badge.risky { color: var(--red); border-color: #f8717155; background: #f8717118; }
+  .reason { color: var(--mut); font-size: 12px; line-height: 1.4; }
+  .cardActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+  .cardActions button { font-size: 12px; padding: 6px 10px; border-radius: 10px; }
+  .killBtn { border: 1px solid var(--line); background: var(--card2); color: var(--text); cursor: pointer; font: inherit; }
+  .killBtn.on { border-color: #34d39966; color: var(--grn); background: #34d39914; }
+  .expandBtn {
+    margin-left: auto; border: 1px solid var(--line); background: transparent; color: var(--blue);
+    cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .expandBtn .arrow { display: inline-block; transition: transform .15s ease; }
+  .expandBtn[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+  .procList {
+    display: flex; flex-direction: column; gap: 5px;
+    border-top: 1px dashed var(--line); padding-top: 8px;
+  }
+  .procRow {
+    background: var(--card2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 7px 9px; font-size: 12px; min-width: 0;
+  }
+  .procMain { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .procPid { color: var(--mut); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .procRam { color: var(--teal); font-weight: 700; font-size: 11px; }
+  .procTitle { color: var(--text); overflow-wrap: anywhere; }
+  .procExe {
+    color: var(--mut); font-size: 10px; margin-top: 2px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .autoRow {
+    display: flex; align-items: center; gap: 10px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px;
+    margin-bottom: 8px; flex-wrap: wrap;
+  }
+  .autoRow .icon { width: 34px; height: 34px; font-size: 17px; border-radius: 10px; }
+  .autoMain { flex: 1 1 260px; min-width: 0; }
+  .autoCmd { color: var(--mut); font-size: 11px; overflow-wrap: anywhere; margin-top: 2px; }
+  .empty { color: var(--mut); font-size: 13px; padding: 12px 2px; }
+  .foot { color: var(--mut); font-size: 12px; text-align: center; margin: 26px 0 8px; }
+  @media (prefers-reduced-motion: reduce) { .expandBtn .arrow { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <a class="pill" href="/">← PC Steuerung</a>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">▦</div>
+      <div>
+        <h1>Prozesse &amp; Autostart</h1>
+        <div class="mut">Auswählen, was die Spiel-Optimierung schließen soll – sortiert nach Risiko.</div>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <span id="connPill" class="pill">…</span>
+  </header>
+
+  <div id="banner" class="banner" role="status" hidden></div>
+
+  <section class="tiles" aria-label="Übersicht">
+    <div class="tile"><div class="lab">Kill-Liste</div><div id="killCount" class="big">…</div><div class="mut">Wird beim Optimieren geschlossen.</div></div>
+    <div class="tile"><div class="lab" style="color:var(--grn)">Empfohlen</div><div id="countRecommended" class="big">–</div><div class="mut">Sicher schließbar.</div></div>
+    <div class="tile"><div class="lab" style="color:var(--amb)">Mittel</div><div id="countMedium" class="big">–</div><div class="mut">Erst prüfen.</div></div>
+    <div class="tile"><div class="lab" style="color:var(--red)">Riskant</div><div id="countRisky" class="big">–</div><div class="mut">Besser offen lassen.</div></div>
+  </section>
+
+  <div class="controls">
+    <div class="searchWrap">
+      <span aria-hidden="true">🔎</span>
+      <input id="search" type="search" placeholder="App oder Prozess suchen …" aria-label="Apps durchsuchen" autocomplete="off">
+    </div>
+    <div class="tabs" id="viewTabs" role="tablist" aria-label="Ansicht">
+      <button type="button" data-view="running" class="on" aria-selected="true">Laufende Apps</button>
+      <button type="button" data-view="autostart" aria-selected="false">Autostart</button>
+    </div>
+    <button type="button" class="ghost" id="refresh">↻ Neu scannen</button>
+  </div>
+  <p class="mut hint" id="hint">Prozesse werden geladen …</p>
+
+  <div id="content" aria-live="polite"></div>
+  <p class="foot">PC Steuerung · Prozess-Übersicht · <a href="/">zurück zum Dashboard</a></p>
+</main>
+
+<script>
+'use strict';
+const CSRF_HEADER = 'X-PC-Steuerung';
+const state = {
+  connected: false,
+  running: [],
+  autostart: [],
+  scannedAt: '',
+  config: null,
+  loading: false,
+  busy: false,
+  view: 'running',
+  query: '',
+  expanded: new Set(),
+  error: '',
+};
+
+const $ = (id) => document.getElementById(id);
+const RISKS = [
+  { key: 'recommended', title: 'Empfohlen', hint: 'Typische Hintergrund-Apps – sicher schließen.' },
+  { key: 'medium', title: 'Mittel', hint: 'Tools, Launcher oder unbekannte Apps – vor dem Schließen prüfen.' },
+  { key: 'risky', title: 'Riskant', hint: 'System, Schutz, Geräte oder laufende Spiele – besser offen lassen.' },
+];
+
+function esc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
+async function api(path, options) {
+  const opts = options || {};
+  const method = opts.method || 'GET';
+  const headers = { Accept: 'application/json' };
+  if (method !== 'GET') headers[CSRF_HEADER] = '1';
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    method,
+    headers,
+    body: opts.body,
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
+  if (!response.ok) {
+    let detail = 'HTTP ' + response.status;
+    try {
+      const data = await response.json();
+      if (data && data.detail) detail = data.detail;
+    } catch (ignored) { /* kein JSON */ }
+    const error = new Error(detail);
+    error.status = response.status;
+    throw error;
+  }
+  const type = response.headers.get('content-type') || '';
+  return type.indexOf('application/json') >= 0 ? response.json() : response.text();
+}
+
+function showBanner(message, kind) {
+  const banner = $('banner');
+  if (!message) { banner.hidden = true; return; }
+  banner.textContent = message;
+  banner.className = 'banner' + (kind === 'ok' ? ' ok' : '');
+  banner.hidden = false;
+}
+
+function killStem(name) {
+  return String(name || '').trim().toLowerCase().replace(/\.exe$/i, '');
+}
+function killContains(list, name) {
+  const stem = killStem(name);
+  return stem !== '' && (list || []).some((entry) => killStem(entry) === stem);
+}
+function appExeName(app) {
+  const name = String((app && app.name) || '').trim();
+  if (!name) return '';
+  return /\.exe$/i.test(name) ? name : name + '.exe';
+}
+
+const ICONS = [
+  [/discord|whatsapp|telegram|slack|teams|skype|zoom|signal|viber|messenger|outlook|thunderbird/, '💬'],
+  [/chrome|firefox|msedge|microsoftedge|opera|brave|vivaldi|chromium|waterfox|librewolf/, '🌐'],
+  [/spotify|itunes|music|tidal|deezer|vlc|foobar/, '🎵'],
+  [/steam|epic|gog|galaxy|eadesktop|origin|battle|ubisoft|uplay|riot|rockstar|minecraft|xbox|launcher/, '🎮'],
+  [/word|excel|powerpnt|onenote|acrobat|reader|office/, '📄'],
+  [/dropbox|onedrive|googledrive|drive|icloud|nextcloud|syncthing/, '☁️'],
+  [/bitwarden|keepass|1password/, '🔐'],
+  [/easyanticheat|battleye|vanguard|vgc|faceit|esea|anticheat|defender|security|msmpeng|avast|avg|eset|norton|kaspersky|malware|bitdefender|mcafee|sophos|crowdstrike|sentinel|antivirus/, '🛡️'],
+  [/realtek|rtkaudio|nahimic|audio|sound|voicemod|audiodg/, '🔊'],
+  [/razer|logitech|lghub|corsair|icue|steelseries|mchose|synapse|armoury|touchpad|trackpad/, '🖱️'],
+  [/nvidia|nvcontainer|nvdisplay|radeon|amd|igfx|intel|rtss|afterburner|rivatuner|gigabyte|aorus|msi|aura|fancontrol|openrgb|signalrgb|wallpaper/, '⚙️'],
+  [/svchost|csrss|lsass|winlogon|wininit|services|dwm|explorer|system|registry|smss|conhost|dllhost|runtimebroker|searchhost|searchindexer|sihost|taskhost|fontdrvhost|spoolsv|sppsvc|wudfhost|wmi|shell|applicationframe|textinput|lockapp|startmenu|shellexperience/, '🪟'],
+];
+function iconFor(app) {
+  const text = ((app && app.name) || '').toLowerCase();
+  for (const [pattern, icon] of ICONS) {
+    if (pattern.test(text)) return { emoji: icon, letter: false };
+  }
+  const name = String((app && app.name) || '?').trim();
+  return { emoji: (name[0] || '?').toUpperCase(), letter: true };
+}
+
+async function refresh() {
+  if (state.loading) return;
+  state.loading = true;
+  try {
+    const [data, config] = await Promise.all([
+      api('/apps/data'),
+      api('/game-config'),
+    ]);
+    state.running = Array.isArray(data.running) ? data.running : [];
+    state.autostart = Array.isArray(data.autostart) ? data.autostart : [];
+    state.scannedAt = data.scanned_at || '';
+    state.config = config && typeof config === 'object' ? config : null;
+    state.connected = true;
+    state.error = '';
+  } catch (error) {
+    state.connected = false;
+    state.error = 'Nicht erreichbar: ' + ((error && error.message) || 'Fehler');
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
+async function saveKillList(next) {
+  if (state.busy) return;
+  if (!state.config) {
+    showBanner('Spiel-Konfiguration ist nicht geladen – Änderungen gesperrt.', 'warn');
+    return;
+  }
+  state.busy = true;
+  render();
+  try {
+    const body = Object.assign({}, state.config, { kill_list: next });
+    await api('/game-config', { method: 'POST', body: JSON.stringify(body) });
+    state.config = Object.assign({}, state.config, { kill_list: next });
+    state.error = '';
+    showBanner('Kill-Liste gespeichert.', 'ok');
+    window.setTimeout(() => { if (!state.error) showBanner(''); }, 2500);
+  } catch (error) {
+    showBanner('Speichern fehlgeschlagen: ' + ((error && error.message) || 'Fehler'), 'warn');
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+function toggleKill(name) {
+  if (!state.config) return;
+  const list = state.config.kill_list || [];
+  if (killContains(list, name)) {
+    saveKillList(list.filter((entry) => killStem(entry) !== killStem(name)));
+  } else {
+    saveKillList(list.concat([name]));
+  }
+}
+
+function matchesQuery(text) {
+  const query = state.query.trim().toLowerCase();
+  return !query || String(text || '').toLowerCase().indexOf(query) >= 0;
+}
+
+function appMatches(app) {
+  if (!state.query.trim()) return true;
+  if (matchesQuery(app.name) || matchesQuery(app.reason)) return true;
+  const titles = Array.isArray(app.titles) ? app.titles : [];
+  if (titles.some((title) => matchesQuery(title))) return true;
+  const processes = Array.isArray(app.processes) ? app.processes : [];
+  return processes.some((process) => matchesQuery(process.title) || matchesQuery(process.exe));
+}
+
+function killButton(name) {
+  const killList = (state.config && state.config.kill_list) || [];
+  const selected = killContains(killList, name);
+  const disabled = state.busy || !state.config ? ' disabled' : '';
+  return '<button type="button" class="killBtn' + (selected ? ' on' : '') + '"' +
+    ' data-kill-toggle="' + esc(name) + '"' + disabled + '>' +
+    (selected ? '✓ In Kill-Liste – entfernen' : '＋ Zur Kill-Liste') + '</button>';
+}
+
+function renderRunning() {
+  const killList = (state.config && state.config.kill_list) || [];
+  let html = '';
+  for (const risk of RISKS) {
+    const apps = state.running
+      .filter((app) => (app.risk || 'medium') === risk.key)
+      .filter(appMatches)
+      .slice()
+      .sort((a, b) => (Number(b.ram_mb) || 0) - (Number(a.ram_mb) || 0) ||
+        String(a.name || '').localeCompare(String(b.name || ''), 'de'));
+    const total = state.running.filter((app) => (app.risk || 'medium') === risk.key).length;
+    html += '<section class="riskSection risk-' + risk.key + '" aria-label="' + esc(risk.title) + '">' +
+      '<div class="riskHead"><h2><span class="dot ' + risk.key + '"></span>' +
+      esc(risk.title) + '</h2><span class="count">' + total + ' Apps</span>' +
+      '<span class="mut">' + esc(risk.hint) + '</span></div>';
+    if (!total) {
+      html += '<div class="empty">Keine Apps in dieser Kategorie.</div>';
+    } else if (!apps.length) {
+      html += '<div class="empty">Keine App passt zur Suche.</div>';
+    } else {
+      html += '<div class="cards">' + apps.map((app) => {
+        const name = String(app.name || 'Unbekannt');
+        const key = name.toLowerCase();
+        const exe = appExeName(app);
+        const selected = killContains(killList, exe);
+        const processes = Array.isArray(app.processes) ? app.processes : [];
+        const titles = Array.isArray(app.titles) ? app.titles : [];
+        const expanded = state.expanded.has(key);
+        const icon = iconFor(app);
+        const sub = (processes.length > 1 ? processes.length + ' Prozesse' : '1 Prozess') +
+          ' · ' + (Number(app.ram_mb) || 0).toLocaleString('de-DE') + ' MB' +
+          (titles.length && processes.length === 1 ? ' · ' + esc(titles[0]) : '');
+        let htmlCard = '<article class="card risk-' + risk.key + '" data-app="' + esc(key) + '">' +
+          '<div class="cardTop">' +
+          '<div class="icon' + (icon.letter ? ' letter' : '') + '" aria-hidden="true">' + esc(icon.emoji) + '</div>' +
+          '<div class="nameWrap"><div class="name" title="' + esc(name) + '">' + esc(name) + '</div>' +
+          '<div class="sub">' + sub + '</div></div>' +
+          '<span class="badge ' + risk.key + '">' + esc(risk.title) + '</span></div>' +
+          '<div class="reason">' + esc(app.reason || risk.hint) + '</div>' +
+          '<div class="cardActions">' + killButton(exe);
+        if (processes.length > 1) {
+          htmlCard += '<button type="button" class="expandBtn" data-expand="' + esc(key) + '"' +
+            ' aria-expanded="' + (expanded ? 'true' : 'false') + '">' +
+            '<span class="arrow" aria-hidden="true">▸</span>' + processes.length + ' Prozesse</button>';
+        }
+        htmlCard += '</div>';
+        if (processes.length > 1 && expanded) {
+          htmlCard += '<div class="procList">' + processes.map((process) => {
+            const title = process.title ? 'Fenster: ' + esc(process.title) : 'Hintergrund';
+            return '<div class="procRow"><div class="procMain">' +
+              '<span class="procPid">PID ' + esc(process.pid) + '</span>' +
+              '<span class="procRam">' + esc((Number(process.ram_mb) || 0).toLocaleString('de-DE')) + ' MB</span>' +
+              '<span class="procTitle">' + title + '</span></div>' +
+              (process.exe ? '<div class="procExe" title="' + esc(process.exe) + '">' + esc(process.exe) + '</div>' : '') +
+              '</div>';
+          }).join('') + '</div>';
+        }
+        htmlCard += '</article>';
+        return htmlCard;
+      }).join('') + '</div>';
+    }
+    html += '</section>';
+  }
+  return html;
+}
+
+function renderAutostart() {
+  const query = state.query.trim().toLowerCase();
+  const entries = state.autostart.filter((entry) => {
+    if (!query) return true;
+    return matchesQuery(entry.name) || matchesQuery(entry.command) ||
+      matchesQuery(entry.location) || matchesQuery(entry.process);
+  }).slice().sort((a, b) => {
+    const aOn = a.enabled !== false ? 0 : 1;
+    const bOn = b.enabled !== false ? 0 : 1;
+    return aOn - bOn || String(a.name || '').localeCompare(String(b.name || ''), 'de');
+  });
+  let html = '<p class="mut">Autostart ist getrennt von den laufenden Apps: „Zur Kill-Liste“ beendet den Prozess beim Optimieren, deaktiviert aber nicht den Autostart-Eintrag.</p>';
+  if (!entries.length) {
+    return html + '<div class="empty">Kein Autostart-Eintrag passt zur Suche.</div>';
+  }
+  html += entries.map((entry) => {
+    const enabled = entry.enabled !== false;
+    const processName = String(entry.process || '').trim();
+    const icon = iconFor({ name: entry.name });
+    return '<div class="autoRow">' +
+      '<div class="icon' + (icon.letter ? ' letter' : '') + '" aria-hidden="true">' + esc(icon.emoji) + '</div>' +
+      '<div class="autoMain"><div class="name">' + esc(entry.name || 'Eintrag') + '</div>' +
+      '<div class="sub">' + esc(entry.location || '') +
+      (enabled ? '' : ' · deaktiviert') +
+      (processName ? ' · Prozess: ' + esc(processName) : '') + '</div>' +
+      '<div class="autoCmd">' + esc(entry.command || '') + '</div></div>' +
+      '<span class="badge ' + (enabled ? 'recommended' : '') + '">' + (enabled ? 'Aktiv' : 'Deaktiviert') + '</span>' +
+      (processName ? killButton(processName) : '<span class="mut">nur Info</span>') +
+      '</div>';
+  }).join('');
+  return html;
+}
+
+function render() {
+  const pill = $('connPill');
+  pill.className = 'pill ' + (state.connected ? 'ok' : 'off');
+  pill.textContent = state.connected ? '● Verbunden' : '○ Keine Verbindung';
+  $('killCount').textContent = state.config ? ((state.config.kill_list || []).length) : '–';
+  $('countRecommended').textContent = state.running.filter((app) => app.risk === 'recommended').length;
+  $('countMedium').textContent = state.running.filter((app) => (app.risk || 'medium') === 'medium').length;
+  $('countRisky').textContent = state.running.filter((app) => app.risk === 'risky').length;
+  $('hint').textContent = state.error
+    ? state.error
+    : (state.view === 'running'
+      ? state.running.length + ' laufende Apps · Stand ' + (state.scannedAt || '–') +
+        ' · aktualisiert alle 5 s, solange diese Seite sichtbar ist.'
+      : state.autostart.length + ' Autostart-Einträge · Stand ' + (state.scannedAt || '–'));
+  $('content').innerHTML = state.error ? '' :
+    (state.view === 'running' ? renderRunning() : renderAutostart());
+  $('content').querySelectorAll('.killBtn').forEach((button) => {
+    const name = button.dataset.killToggle;
+    if (name) button.onclick = () => toggleKill(name);
+  });
+  $('content').querySelectorAll('.expandBtn').forEach((button) => {
+    button.onclick = () => {
+      const key = button.dataset.expand;
+      if (!key) return;
+      if (state.expanded.has(key)) state.expanded.delete(key);
+      else state.expanded.add(key);
+      render();
+    };
+  });
+}
+
+$('search').addEventListener('input', () => {
+  state.query = $('search').value;
+  render();
+});
+$('viewTabs').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-view]');
+  if (!button) return;
+  state.view = button.dataset.view;
+  $('viewTabs').querySelectorAll('button').forEach((el) => {
+    const on = el.dataset.view === state.view;
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  render();
+});
+$('refresh').onclick = () => refresh();
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refresh();
+});
+refresh();
+window.setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+</script>
+</body>
+</html>

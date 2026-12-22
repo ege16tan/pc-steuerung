@@ -21,6 +21,7 @@
 
 mod app;
 mod actions;
+mod apps;
 mod auth;
 mod chat;
 mod commands;
@@ -310,6 +311,9 @@ async fn run_server(shared: SharedApp, port: u16) {
         )
         .route("/games", axum::routing::get(routes::games_ep))
         .route("/games/scan", axum::routing::post(routes::games_scan_ep))
+        // Prozess-Übersicht (HTML) + lokaler App-Scanner (JSON, nur Lesen).
+        .route("/apps", axum::routing::get(routes::apps_page))
+        .route("/apps/data", axum::routing::get(routes::apps_ep))
         .route(
             "/game-config",
             axum::routing::get(routes::game_config_get).post(routes::game_config_set),
