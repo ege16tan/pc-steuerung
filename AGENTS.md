@@ -371,6 +371,22 @@ Status).
   bei offline. Installierte Modul-IDs: SharedPreferences `"settings"`,
   Key `installed_modules` (JSON-Array).
 
+## Graphify (Code-Wissensgraph)
+
+- Globaler Skill `graphify` (`~/.agents/skills/graphify`) + CLI `graphify` 0.9.132
+  (`uv tool install graphifyy`, `~/.local/bin/graphify.exe`).
+- Bei Architektur-, Abhängigkeits- und "wie hängt X mit Y zusammen"-Fragen zuerst
+  den Graphen fragen statt Dateien zu greppen: `graphify query "..."`,
+  `graphify path A B`, `graphify explain "X"`, `graphify def/callers/callees NAME`,
+  `graphify god-nodes`. Für Kleinigkeiten (Symbol/String finden) bleibt `grep`/`read`
+  schneller.
+- Ergebnis liegt in `graphify-out/` (`graph.json`, `GRAPH_REPORT.md`, `graph.html`).
+  Der Graph ist **code-only** (253 Code-Dateien per AST, 0 Tokens); Docs/Bilder sind
+  nicht indexiert. `GRAPHIFY_BACKEND=none` erzwingt rein lokales Laufen ohne LLM.
+- Nach Code-Änderungen: `graphify update .` – die Hooks in `.githooks/`
+  (post-commit, post-checkout, post-merge, post-rewrite) aktualisieren den Graphen
+  automatisch.
+
 ## Gotchas
 
 - Deutsche UI-Strings/Kommentare (teilweise ASCII-Transliteration, z. B. „Pruefung", „fuer").

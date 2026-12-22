@@ -21,6 +21,7 @@ MIT, Lizenztext in `.agents/skills/LICENSE-obsidian-skills.txt`).
 | [trailofbits/skills](https://github.com/trailofbits/skills) | `rust-review` | Security-Review für Rust-Code |
 | [mattpocock/skills](https://github.com/mattpocock/skills) | `code-review`, `diagnosing-bugs` | Review- und Debug-Arbeitsweise |
 | [vercel-labs/skills](https://github.com/vercel-labs/skills) | `find-skills` | Skills im Katalog finden |
+| [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) | `graphify` | Code-Wissensgraph (lokale AST-Extraktion, CLI `graphifyy` via uv) |
 
 ## PC-Agent (Rust)
 
