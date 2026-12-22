@@ -662,5 +662,15 @@
     <string name="timer_custom">Eigene Zeit</string>
     <string name="timer_started">Ausschalten in %1$s geplant</string>
     <string name="timer_duration">Ausschaltzeit</string>
+    <string name="timer_hours">Stunden</string>
+    <string name="timer_minutes">Minuten</string>
+    <string name="timer_seconds">Sekunden</string>
+    <string name="timer_preset_30">30 Minuten</string>
+    <string name="timer_preset_60">1 Stunde</string>
+    <string name="timer_preset_120">2 Stunden</string>
+    <string name="timer_preset_240">4 Stunden</string>
+    <string name="timer_hint_range">Mindestens 10 Sekunden, höchstens 24 Stunden.</string>
+    <string name="timer_hint_min">Mindestens 10 Sekunden.</string>
+    <string name="timer_hint_max">Höchstens 24 Stunden.</string>
     <string name="preview_update_hint">Vorschauversion · Updates über eine neue Preview-APK.</string>
 </resources>

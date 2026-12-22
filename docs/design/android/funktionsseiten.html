@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PC Steuerung · Material 3 Expressive Entwurf</title>
+<style>
+*{box-sizing:border-box} :root{font:15px/1.5 system-ui,sans-serif;--bg:#f4f3ed;--ink:#1a2924;--paper:#fffefa;--muted:#52635d;--line:#dedfd6;--green:#204d3c;--soft:#dfebdd;--red:#a12c3c} body.dark{--bg:#101c18;--ink:#e7efe8;--paper:#1c3028;--muted:#a9bcb0;--line:#3a5146;--green:#a6e2bb;--soft:#244638;--red:#ffacb4} body{margin:0;background:#d8dfd8;color:var(--ink)} .phone{background:var(--bg);width:min(100%,440px);min-height:100dvh;margin:auto;display:flex;flex-direction:column;position:relative} header{display:flex;align-items:center;justify-content:space-between;padding:18px 22px 10px;gap:12px} header b{font-size:15px;letter-spacing:-.3px}.round{border:1px solid var(--line);border-radius:50%;width:44px;height:44px;padding:0;display:grid;place-items:center} button,input,select{font:inherit;color:inherit} button{cursor:pointer;border:none;background:var(--paper);min-height:48px;border-radius:16px;padding:12px 16px;font-weight:600} button:focus-visible{outline:2px solid #548f6c;outline-offset:3px} main{padding:10px 22px 104px;flex:1}h1,h2,h3,p{margin:0}h1{font-size:33px;letter-spacing:-1.6px;line-height:1.13;font-weight:650}h2{font-size:18px;letter-spacing:-.4px;margin-bottom:12px}p{color:var(--muted);margin:7px 0 15px} .hero{margin:23px 0 20px;background:#1c4939;color:#effbed;border-radius:30px;padding:22px;position:relative;overflow:hidden} .hero p{color:#c3dfca}.status{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650}.dot{width:9px;height:9px;border-radius:50%;background:#aaf0be}.hero h1{font-size:34px;margin:17px 0 4px;max-width:85%}.hero .bigicon{position:absolute;right:13px;top:56px;color:#90bfa2;opacity:.34;transform:rotate(-8deg);width:100px;height:100px}.hero .actions{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:22px}.hero .actions button{background:#e8f4e3;color:#193e30}.hero button.secondary{background:#32644e;color:white}.box{background:var(--paper);border:1px solid var(--line);border-radius:24px;padding:18px;margin-bottom:13px}.measure{display:grid;grid-template-columns:1fr 1fr;gap:17px}.metric small{color:var(--muted)}.metric b{font-size:27px;letter-spacing:-1px;display:block;margin:5px 0}.meter{height:6px;border-radius:20px;background:var(--line);overflow:hidden}.meter span{display:block;height:100%;background:#679e7d;border-radius:20px}.sectionhead{display:flex;justify-content:space-between;align-items:center;margin:26px 0 10px}.sectionhead h2{margin:0}.sectionhead button{font-size:13px;background:transparent;color:var(--green);padding:3px;min-height:38px}.list{background:var(--paper);border:1px solid var(--line);border-radius:24px;overflow:hidden}.item{width:100%;display:flex;align-items:center;gap:13px;text-align:left;background:transparent;border-radius:0;padding:14px 15px;min-height:67px}.item+.item{border-top:1px solid var(--line)}.symbol{width:40px;height:40px;display:grid;place-items:center;border-radius:14px;background:var(--soft);color:var(--green);flex:none}.symbol svg,svg.icon{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.item div:nth-child(2){flex:1}.item small{display:block;color:var(--muted);font-weight:400}.item .chev{color:var(--muted);font-size:22px;font-weight:400}.bottom{position:sticky;bottom:0;background:var(--paper);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:9px 5px 13px;z-index:3}.bottom button{display:grid;justify-items:center;gap:4px;background:none;border-radius:20px;font-size:12px;min-width:76px;padding:6px 9px;color:var(--muted)}.bottom button.active{background:var(--soft);color:var(--green)} .primary{background:var(--green);color:var(--bg);width:100%}.danger{color:var(--red)} .row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.row button{flex:1;background:var(--soft);color:var(--green)}input,select{display:block;width:100%;border:1px solid var(--line);border-radius:13px;padding:13px;background:var(--paper);margin:8px 0 13px}label{display:block;color:var(--muted);font-size:14px}.on{outline:2px solid var(--green)}.switch{padding:8px 12px;border-radius:24px;background:var(--soft);color:var(--green)}.note{font-size:11px;color:var(--muted);margin-top:8px}.toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:#19392d;color:white;border-radius:16px;padding:12px 18px;z-index:10;max-width:90vw}.dialog{width:min(90%,375px);border:0;border-radius:25px;padding:24px;background:var(--paper);color:var(--ink)}.dialog::backdrop{background:#10241db0}.count{font-size:36px;font-weight:650;letter-spacing:-1px}.pill{font-size:12px;padding:4px 8px;background:var(--soft);color:var(--green);border-radius:30px}.chart{display:flex;align-items:end;gap:5px;height:74px;padding:8px 0}.chart i{flex:1;background:#7da887;border-radius:4px}.msg{padding:12px 14px;border-radius:17px;background:var(--soft);margin:8px 0}.msg.me{background:var(--line);margin-left:24px}.back{background:none;min-height:42px;padding:5px;font-weight:600}.subpage{display:flex;align-items:center;gap:11px;margin:10px 0 23px}.subpage h1{font-size:28px}.preview{font-size:11px;color:var(--muted);text-align:center;padding:0 12px 8px}@media(min-width:650px){.phone{min-height:900px;margin:22px auto;border-radius:36px;overflow:hidden;box-shadow:0 12px 45px #182e2833}.bottom{border-radius:0 0 36px 36px}} 
+</style><style>
+html,body{height:100%;margin:0}
+.phone{width:min(412px,100%);height:min(892px,100dvh);min-height:0;max-height:892px;margin:0 auto;border-radius:0;overflow:hidden}
+header,.bottom,.preview{flex-shrink:0}
+main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:24px;scrollbar-width:thin}
+.bottom{position:static}
+@media(min-width:650px){body{display:grid;place-items:center;padding:12px}.phone{margin:0;height:min(892px,calc(100dvh - 24px));min-height:0;border-radius:30px}}
+</style><style>
+:root{--bg:#f4f1fb;--paper:#fffbff;--ink:#282438;--muted:#625e72;--line:#e4deed;--green:#6750a4;--soft:#e9ddff;--red:#b3261e}
+body{background:#e5e0ee}body.dark{--bg:#171421;--paper:#242030;--ink:#ece6f5;--muted:#c5bed3;--line:#484255;--green:#d2bcff;--soft:#443368;--red:#ffb4ab}
+header b{font-size:18px}h1{font-size:37px;font-weight:700;letter-spacing:-1.6px}
+.hero{background:#e5d6ff;color:#30204e;border-radius:48px 48px 25px 48px;padding:24px}.hero p{color:#594776}.hero .bigicon{color:#9275d4;opacity:.5;width:106px;height:106px}.hero .dot{background:#386b4a}.hero .actions button{background:#6750a4;color:white;border-radius:26px 26px 16px 16px}.hero button.secondary{background:#cbb6ed;color:#30204e}
+.box{border:0;border-radius:30px;background:var(--paper);padding:20px}.list{border:0;background:transparent;display:grid;gap:4px;overflow:visible}.item{background:var(--paper);border-radius:8px;min-height:74px;padding:12px 16px}.item:first-child{border-radius:24px 24px 8px 8px}.item:last-child{border-radius:8px 8px 24px 24px}.item:first-child:last-child{border-radius:24px}.item+.item{border:0}.symbol{border-radius:50%;width:48px;height:48px}button{border-radius:24px}.bottom{border:0;gap:4px;padding-top:12px}.bottom button{border-radius:24px}.meter{height:10px}.meter span{background:var(--green)}
+.timer-display{text-align:center;background:var(--soft);padding:20px;border-radius:30px;color:var(--ink);margin:12px 0}.timer-display b{display:block;font-size:44px;line-height:1.15;letter-spacing:-2px}.timer-display small{color:var(--muted)}.duration-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:16px 0 8px}.duration-fields label{font-weight:600}.duration-fields input{margin-top:7px;font-size:21px;text-align:center;font-variant-numeric:tabular-nums}.timer-hint{margin:0 2px 12px!important;font-size:13px}.timer-presets{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 16px}.timer-presets button{background:var(--soft);border-radius:18px;font-size:14px;padding:10px 4px;min-height:48px}.timer-presets .chosen{background:var(--green);color:var(--bg)}
+</style><style>
+body{background:#e8e4f0}header{padding:10px 20px 4px}main{padding:10px 18px 24px}.subpage{margin:0 0 16px}.subpage h1{letter-spacing:-1px}.back{font-size:30px;width:44px}.preview{padding:5px;font-size:12px}.bottom{padding:7px 4px}.bottom button{min-width:0;flex:1;padding:6px 2px}
+.feature{background:var(--soft);border-radius:34px 34px 12px 34px;padding:22px;margin-bottom:16px}.feature h1{font-size:32px;margin:6px 0}.feature p{margin:6px 0}.feature small,small{color:var(--muted)}.feature .row{margin-bottom:0}.feature .row button{background:var(--paper)}.feature .row .primary,.row .chosen,.chosen{background:var(--green);color:var(--bg)}
+.row{gap:5px}.row button{padding:9px 10px;font-size:14px}.row button svg{vertical-align:middle;margin-right:5px}.item{margin:0;text-align:left}.item div:nth-child(2){min-width:0}.item small{overflow-wrap:anywhere}.list{margin-bottom:16px}.box{padding:18px;border-radius:26px}.box .item{padding:8px 0}.box .row:last-child{margin-bottom:0}h2{margin:20px 0 10px}.box h2,.feature h2{margin-top:0}.status{color:var(--green)}.status .dot{background:currentColor}.metric b{font-variant-numeric:tabular-nums}.chart{height:100px;gap:4px;align-items:end}.chart i{background:var(--green);opacity:.45;border-radius:9px}.chart i:last-child{opacity:1}.between{display:flex;justify-content:space-between;align-items:center;gap:8px}.pill{display:inline-block;color:var(--green)}.timeline{border-left:2px solid var(--line);margin:14px 0 0 7px;padding-left:21px}.timeline article{position:relative;padding:0 0 22px}.timeline article:before{content:"";position:absolute;left:-29px;top:5px;width:13px;height:13px;background:var(--green);border-radius:50%}.timeline small{display:block}.msg{margin:12px 32px 12px 0;border-radius:18px 18px 18px 4px;background:var(--paper);overflow-wrap:anywhere}.msg.me{margin:12px 0 12px 32px;background:var(--soft);border-radius:18px 18px 4px 18px}.composer{position:sticky;bottom:0;background:var(--bg);display:flex;align-items:center;gap:6px;padding:8px 0}.composer input{margin:0;min-width:0}.composer button{background:var(--green);color:var(--bg)}
+.switch{background:var(--soft);color:var(--green);min-width:62px}.switch[aria-pressed=true]{background:var(--green);color:var(--bg)}.timer-display{margin:0}.timer-display b{font-size:36px}.timer-presets button{line-height:1.15}.timer-presets .chosen{background:var(--green)}summary{cursor:pointer;font-weight:600;padding:8px 0}.dialog{max-height:85dvh}.dialog h2{margin-top:0}.toast{width:max-content;width:min(330px,90%);text-align:center;pointer-events:none}.hero .actions button{padding:10px 4px;font-size:14px}.hero h1{overflow-wrap:anywhere}.hero .bigicon{pointer-events:none}.bottom .icon{margin:0}.bottom button.active{font-weight:700}button:active{transform:scale(.97)}.item:active{background:var(--soft)}.feature .primary{margin-top:10px}.feature .row .primary{margin-top:0}button:disabled{opacity:.5}.box input{min-width:0}.row input{flex:1;min-width:0}.hero .status{color:#30204e}
+.timer-presets{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.timer-presets button{flex:1 1 calc(50% - 8px);background:var(--soft);border-radius:18px;font-size:14px;padding:10px 4px;min-height:48px}.timer-presets .chosen{background:var(--green);color:var(--bg)}.timer-hint.error{color:var(--red);font-weight:600}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}.chips button{flex:1 1 30%;background:var(--soft);color:var(--green);border-radius:20px;padding:9px 10px;font-size:14px;min-height:44px}.chips .chosen{background:var(--green);color:var(--bg)}
+.msg.me + .msg:not(.me){clear:both}
+</style></head>
+<body><div class="phone"><header><b>PC Steuerung</b><button class="round" onclick="toggleTheme()" aria-label="Darstellung wechseln" id="theme"></button></header><main id="main"></main><div class="preview">Interaktive Vorschau · Alle Aktionen simuliert</div><nav class="bottom" id="nav"></nav></div><dialog class="dialog" id="dialog"><h2 id="confirmTitle"></h2><p id="confirmText"></p><div class="row"><button onclick="dialog.close()">Abbrechen</button><button onclick="confirmAction()">Bestätigen</button></div></dialog>
+<script>
+const icons={home:'M3 11 12 3l9 8v10h-6v-7H9v7H3z',power:'M12 2v10 M6 5a9 9 0 1 0 12 0',monitor:'M2 4h20v14H2z M12 18v4 M7 22h10',activity:'M2 12h5l3-7 4 14 3-7h5',clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20 M12 6v6l4 2',bolt:'M14 2 4 14h7l-1 8 10-12h-7z',grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',settings:'M4 6h16M4 12h16M4 18h16 M8 4v4M16 10v4M10 16v4',moon:'M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11z',bell:'M4 18h16l-2-4V9a6 6 0 0 0-12 0v5z M10 22h4',chat:'M3 4h18v13H9l-6 4z',key:'M14 13a5 5 0 1 0-3-3L3 18v3h4v-3h3v-2z',download:'M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4',game:'M7 6h10q4 0 5 10 0 5-6 0H8q-6 5-6 0 1-10 5-10z M6 11h4m-2-2v4 M16 11h.1 M19 13h.1',log:'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h6'};
+const ic=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[k]+'"/></svg>';
+let page='control',online=true,plan='Ausbalanciert',timer=0,selectedDuration=3600,plugin=false,installed=false,routines=['Abends herunterfahren'],messages=['Bereit. Welche Aufgabe soll ich bearbeiten?'],events=['PC verbunden'],prefs={online:true,auto:true,lan:false,web:true,armed:false,browser:false,music:false},pending,device='Studio-PC',address='192.168.1.20',port=8000,load=24,service=true,filter='Alle',session=0,game='Orbit Rally',MIN_DURATION=10,MAX_DURATION=86400;
+const escapeText=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const feature=body=>'<section class="feature">'+body+'</section>';
+const group=body=>'<div class="list">'+body+'</div>';
+const actions=body=>'<div class="row">'+body+'</div>';
+const setting=(key,title)=>toggle(title,Boolean(prefs[key]),'prefs.'+key+'=!prefs.'+key+';draw()');
+function backAction(){return "go('more')"}
+function refreshPreview(){load=load===24?37:24;draw();toast('Beispielwerte aktualisiert')}
+const toggle=(label,on,action)=>'<div class="item"><div style="flex:1">'+label+'</div><button class="switch" aria-pressed="'+on+'" onclick="'+action+'">'+(on?'An':'Aus')+'</button></div>';
+const plans=['Energiesparen','Ausbalanciert','Höchstleistung'];const descriptions=['Weniger Stromverbrauch','Leistung nach Bedarf','Maximale Leistung'];const library=['Orbit Rally','Waldpfade','Lunar Station'];const jobs=[{name:'Feierabend',time:'22:30',action:'Ruhezustand',enabled:true}];const rules=[{metric:'CPU',limit:90,seconds:30,enabled:true}];const chats=[messages,['Systemprüfung abgeschlossen.']];
+const labels={home:'Start',control:'Steuerung',sensors:'Systemwerte',energy:'Energieplan',routines:'Routinen',steam:'Steam',plugins:'Plugins',market:'Marktplatz',game:'Spieloptimierung',warning:'Warnungen',wake:'Wake & Login',history:'Verlauf',chat:'Chat',settings:'Einstellungen',more:'Mehr'};
+const menu=[['sensors','activity','CPU, RAM & weitere Werte'],['energy','bolt',()=>plan],['routines','clock','Automatische Abläufe'],['steam','download','Downloads'],['plugins','grid','Erweiterungen verwalten'],['market','download','Module entdecken'],['game','game','Spiele & Leistung'],['warning','bell','Systemgrenzen'],['wake','key','Start & Anmeldung'],['history','log','Letzte Aktionen'],['chat','chat','Assistent auf dem PC'],['settings','settings','Profile & Verhalten']];
+const row=(k,i,s)=>'<button class="item" onclick="go(\''+k+'\')"><div class="symbol">'+ic(i)+'</div><div>'+labels[k]+'<small>'+ (typeof s==='function'?s():s)+'</small></div><span class="chev">›</span></button>';
+const box=(title,body)=>'<section class="box"><h2>'+title+'</h2>'+body+'</section>';
+const btn=(title,action,cl='')=>'<button class="'+cl+'" onclick="'+action+'">'+title+'</button>';
+const input=(title,id,val='',type='text')=>'<label>'+title+'<input id="'+id+'" type="'+type+'" value="'+val+'"></label>';
+const sw=(key,name)=>'<div class="item"><div style="flex:1">'+name+'</div>'+btn(prefs[key]?'An':'Aus',"prefs."+key+"=!prefs."+key+";draw()",'switch')+'</div>';
+const line=(i,title,sub,action,trail='')=>'<button class="item" onclick="'+action+'"><div class="symbol">'+ic(i)+'</div><div>'+title+'<small>'+sub+'</small></div><span class="chev">'+(trail||'›')+'</span></button>';
+const choose=(options,current,cb)=>'<div class="chips" role="group">'+options.map((o,i)=>'<button class="'+(o===current?'chosen':'')+'" aria-pressed="'+(o===current)+'" onclick="'+cb(i)+'">'+o+'</button>').join('')+'</div>';
+function go(k){page=k;draw();main.scrollTop=0}function toggleTheme(){document.body.classList.toggle('dark')}function toast(t){const e=document.createElement('div');e.className='toast';e.textContent=t;document.body.append(e);setTimeout(()=>e.remove(),2000)}function log(t){events.unshift(t);toast(t);draw()}function ask(t,action){pending=action;confirmTitle.textContent=t;confirmText.textContent='Die Aktion wird nur in der Vorschau ausgeführt.';dialog.showModal()}function confirmAction(){dialog.close();pending();draw()}function power(){ask('PC herunterfahren?',()=>{timer=60;log('Ausschalten geplant')})}function sleep(){ask('Ruhezustand starten?',()=>{online=false;log('Ruhezustand')})}const validDuration=seconds=>seconds>=MIN_DURATION&&seconds<=MAX_DURATION;
+const clampInt=(value,min,max)=>{const n=Math.floor(Number(value));return Number.isFinite(n)?Math.max(min,Math.min(max,n)):min};
+function startTimer(){if(!validDuration(selectedDuration))return;timer=selectedDuration;log('Ausschalten in '+formatDuration(timer)+' geplant')}
+function addJob(){const name=document.getElementById('jobName').value.trim();const time=document.getElementById('jobTime').value||'21:00';const action=document.getElementById('jobAction').value;if(!name){toast('Bitte einen Namen eingeben');return}jobs.push({name,time,action,enabled:true});toast('Routine gespeichert');draw()}
+function addRule(){const metric=document.getElementById('metric').value;const limit=Number(document.getElementById('limit').value);const seconds=Number(document.getElementById('seconds').value);if(!Number.isFinite(limit)||limit<1||limit>100||!Number.isFinite(seconds)||seconds<1||seconds>3600){toast('Grenze 1–100 %, Dauer 1–3600 s');return}rules.push({metric,limit,seconds,enabled:true});toast('Regel hinzugefügt');draw()}
+function editProfile(){const name=document.getElementById('profileName').value.trim();const addr=document.getElementById('address').value.trim();const p=Number(document.getElementById('port').value);if(!name||!addr||!Number.isInteger(p)||p<1||p>65535){toast('Bitte Name, Adresse und Port prüfen');return}device=name;address=addr;port=p;toast('Profil gespeichert');draw()}
+function sendMessage(){const field=document.getElementById('draft');const text=field.value.trim();if(!text)return;chats[session].push(text);draw();const area=document.getElementById('main');if(area)area.scrollTop=area.scrollHeight}function metric(n,v,percent){return '<div class="metric"><small>'+n+'</small><b>'+v+'</b><div class="meter"><span style="width:'+percent+'%"></span></div></div>'}
+const durations=[30,60,120,300,600,900,1200,1800,2700,3600,5400,7200,10800,14400];
+function formatDuration(s){let h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return [h?h+' Std.':'',m?m+' Min.':'',r?r+' Sek.':''].filter(Boolean).join(' ')||'0 Sek.'}
+function formatClock(date){return date.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})}
+function readDurationFields(){
+ const h=clampInt(document.querySelector('#timerHours').value||0,0,24);
+ const m=clampInt(document.querySelector('#timerMinutes').value||0,0,59);
+ const s=clampInt(document.querySelector('#timerSeconds').value||0,0,59);
+ return {h,m,s,total:h*3600+m*60+s};
+}
+function normalizeDurationFields(){
+ const {h,m,s}=readDurationFields();
+ document.querySelector('#timerHours').value=h;
+ document.querySelector('#timerMinutes').value=m;
+ document.querySelector('#timerSeconds').value=s;
+}
+function formatEnd(total){
+ const end=new Date(Date.now()+total*1000),now=new Date();
+ const days=Math.round((new Date(end.getFullYear(),end.getMonth(),end.getDate())-new Date(now.getFullYear(),now.getMonth(),now.getDate()))/86400000);
+ const day=days===0?'Heute':days===1?'Morgen':end.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'});
+ return day+' um '+formatClock(end);
+}
+function updateDuration(){
+ selectedDuration=readDurationFields().total;
+ document.querySelector('#durationText').textContent=formatDuration(selectedDuration);
+ document.querySelector('#timerEnd').textContent=selectedDuration?formatEnd(selectedDuration):'–';
+ document.querySelectorAll('[data-duration]').forEach(button=>{const chosen=Number(button.dataset.duration)===selectedDuration;button.classList.toggle('chosen',chosen);button.setAttribute('aria-pressed',String(chosen))});
+ const valid=validDuration(selectedDuration);
+ document.querySelector('#timerStart').disabled=!valid;
+ const hint=document.querySelector('#timerHint');
+ hint.textContent=selectedDuration>MAX_DURATION?'Höchstens 24 Stunden.':selectedDuration<MIN_DURATION?'Mindestens 10 Sekunden.':'Mindestens 10 Sekunden, höchstens 24 Stunden.';
+ hint.classList.toggle('error',!valid);
+}
+function setDuration(seconds){
+ selectedDuration=seconds;
+ document.querySelector('#timerHours').value=Math.floor(seconds/3600);
+ document.querySelector('#timerMinutes').value=Math.floor(seconds%3600/60);
+ document.querySelector('#timerSeconds').value=seconds%60;
+ updateDuration();
+}
+function timerPicker(){
+ const h=Math.floor(selectedDuration/3600),m=Math.floor(selectedDuration%3600/60),sec=selectedDuration%60;
+ const valid=validDuration(selectedDuration);
+ return '<div class="timer-display"><small>Ausschalten in</small><b id="durationText" aria-live="polite">'+formatDuration(selectedDuration)+'</b><small id="timerEnd">'+(selectedDuration?formatEnd(selectedDuration):'–')+'</small></div><div class="timer-presets">'+[[1800,'30 Minuten'],[3600,'1 Stunde'],[7200,'2 Stunden'],[14400,'4 Stunden']].map(([value,label])=>{const chosen=value===selectedDuration;return '<button data-duration="'+value+'" aria-pressed="'+chosen+'" class="'+(chosen?'chosen':'')+'" onclick="setDuration('+value+')">'+label+'</button>'}).join('')+'</div><div class="duration-fields"><label>Stunden<input id="timerHours" type="number" inputmode="numeric" min="0" max="24" step="1" value="'+h+'" aria-label="Stunden" aria-describedby="timerHint"></label><label>Minuten<input id="timerMinutes" type="number" inputmode="numeric" min="0" max="59" step="1" value="'+m+'" aria-label="Minuten" aria-describedby="timerHint"></label><label>Sekunden<input id="timerSeconds" type="number" inputmode="numeric" min="0" max="59" step="1" value="'+sec+'" aria-label="Sekunden" aria-describedby="timerHint"></label></div><p class="timer-hint'+(valid?'':' error')+'" id="timerHint" aria-live="polite">'+(selectedDuration>MAX_DURATION?'Höchstens 24 Stunden.':selectedDuration<MIN_DURATION?'Mindestens 10 Sekunden.':'Mindestens 10 Sekunden, höchstens 24 Stunden.')+'</p><button id="timerStart" class="primary" style="width:100%" onclick="startTimer()" '+(valid?'':'disabled')+'>Timer starten</button>';
+}
+function draw(){theme.innerHTML=ic('moon');const navItems=[['home','home','Start'],['control','power','Steuern'],['sensors','activity','System'],['more','grid','Mehr']];nav.innerHTML=navItems.map(([k,i,l])=>'<button class="'+(page===k||k==='more'&&!['home','control','sensors'].includes(page)?'active':'')+'" onclick="go(\''+k+'\')">'+ic(i)+l+'</button>').join('');
+let h=page==='home'?'<h1>Dein PC.</h1><p>Alles im Blick, auch unterwegs.</p>':'<div class="subpage">'+btn('‹',backAction(),'back')+'<h1>'+labels[page]+'</h1></div>';
+const status='<div class="status"><i class="dot" style="'+(!online?'background:#e4b7a3':'')+'"></i>'+(online?'Verbunden':'Nicht erreichbar')+'</div>';
+const homeActions=online?btn('Herunterfahren','power()')+btn('Ruhezustand','sleep()','secondary'):btn('PC wecken',"online=true;log('PC gestartet')") +btn('Aktualisieren','refreshPreview()','secondary');
+if(page==='home')h+='<div class="hero">'+status+'<svg class="bigicon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M2 4h20v14H2z M12 18v4 M7 22h10"/></svg><h1>'+escapeText(device)+'</h1><p>'+plan+'</p><div class="actions">'+homeActions+'</div></div>'+box('Systemauslastung','<div class="measure">'+metric('CPU',load+' %',load)+metric('RAM','51 %',51)+'</div>')+(timer?box('Ausschalten in','<div class="count" id="count">'+formatDuration(timer)+'</div>'+btn('Abbrechen',"timer=0;log('Timer abgebrochen')")):'')+'<div class="sectionhead"><h2>Deine Werkzeuge</h2>'+btn('Alle ansehen',"go('more')")+'</div><div class="list">'+menu.slice(1,5).map(x=>row(...x)).join('')+'</div>';
+
+if(page==='more'){
+ h+=input('Werkzeuge suchen','search')+'<div id="results"></div>';
+}
+if(page==='control'){
+ h+=feature('<div class="between">'+status+'<small>'+plan+'</small></div><h1>'+escapeText(device)+'</h1>'+
+ actions(online?btn('Herunterfahren','power()','primary')+btn('Ruhezustand','sleep()'):btn('PC wecken','online=true;service=true;draw()','primary')+btn('Aktualisieren','refreshPreview()')));
+ h+=box('Ausschalt-Timer',timer?'<div class="timer-display"><small>Noch</small><b id="count">'+formatDuration(timer)+'</b></div>'+actions(btn('Timer abbrechen','timer=0;log(\'Timer abgebrochen\');draw()')):online?timerPicker():'<p>Der Timer ist verfügbar, sobald der PC verbunden ist.</p>');
+ h+='<h2>Dienste</h2>'+group(setting('auto','Service automatisch starten')+setting('web','Web-UI')+line('power','PC-Service',service?'Läuft':'Gestoppt',service?"ask('Service schließen?',()=>{service=false;draw()})":"service=true;draw()",service?'Stopp':'Start'));
+}
+if(page==='sensors'){
+ const history=[16,24,18,33,45,38,27,42,58,50,33,28,30,18,26,22,32,load];
+ h+=feature('<div class="between"><b>Auslastung</b>'+btn(ic('activity')+' Aktualisieren','refreshPreview()')+'</div><div class="chart">'+history.map(v=>'<i style="height:'+v+'%"></i>').join('')+'</div><div class="between"><small>Vor 36 Sek.</small><small>CPU · Jetzt</small></div><br><div class="measure">'+metric('CPU',load+' %',load)+metric('RAM','51 %',51)+'</div>');
+ h+=box('Grafikkarte',metric('GPU · 48 °C','18 %',18)+'<p>3,2 GB Grafikspeicher belegt</p>')+box('Speicher',metric('Systemlaufwerk C:','64 %',64)+'<p>360 GB frei von 1 TB</p>')+box('Netzwerk','<div class="measure">'+metric('Empfang','12 MB/s',55)+metric('Senden','1 MB/s',12)+'</div>')+group(line('bell','Temperaturen & Lüfter','CPU 54 °C · GPU 48 °C · 1.200 U/min',"go('warning')"));
+}
+if(page==='energy'){
+ h+=feature('<small>Aktiver Energieplan</small><h1>'+plan+'</h1><p>'+descriptions[plans.indexOf(plan)]+'</p>')+group(plans.map((p,i)=>line('bolt',p,descriptions[i],"plan=plans["+i+"];log(plan);draw()",plan===p?'✓':'')).join(''));
+}
+if(page==='routines'){
+ const next=jobs.filter(j=>j.enabled).sort((a,b)=>a.time.localeCompare(b.time))[0];
+ h+=feature(next?'<small>Nächste tägliche Routine</small><h1>'+next.time+'</h1><b>'+escapeText(next.name)+'</b><p>'+next.action+'</p>':'Keine Routine aktiv');
+ h+=jobs.map((j,i)=>box(escapeText(j.name),toggle(j.time+' · '+j.action,j.enabled,'jobs['+i+'].enabled=!jobs['+i+'].enabled;draw()')+actions(btn('Jetzt starten',"ask('Routine ausführen?',()=>log('Routine gestartet'))")+btn('Entfernen','jobs.splice('+i+',1);draw()')))).join('');
+ h+=box('Neue Routine',input('Name','jobName')+'<label>Täglich um<input type="time" value="21:00" id="jobTime"></label><label>Aktion<select id="jobAction"><option>Ruhezustand</option><option>Herunterfahren</option><option>Energiesparen</option></select></label>'+btn('Routine speichern','addJob()','primary'));
+}
+if(page==='steam'){
+ h+=feature('<div class="status"><i class="dot"></i>Steam läuft</div><h1>Orbit Rally</h1><p>Download läuft</p>')+group(line('download','Downloads','1 Spiel wird heruntergeladen',"toast('Download läuft')")+line('game','Spielebibliothek','3 installierte Spiele',"go('game')"))+btn('Aktualisieren',"toast('Steam aktualisiert')",'primary');
+}
+if(page==='plugins'){
+ h+=feature('<small>Aktive Plugins</small><h1>'+(plugin?1:0)+' von '+(installed?2:1)+'</h1>'+btn('Marktplatz öffnen',"go('market')",'primary'));
+ h+=box('Spieloptimierung',toggle('Optimierung',plugin,'plugin=!plugin;draw()')+line('game',game,'Spiel und Leistung wählen',"go('game')"));
+ if(installed)h+=box('System-Monitor','<p>CPU '+load+' % · RAM 51 %</p>'+btn('Systemwerte ansehen',"go('sensors')"));
+}
+if(page==='market'){
+ h+=feature('<small>Erweiterung für deinen PC</small><h1>System-Monitor</h1><p>CPU und RAM im Blick behalten.</p>'+btn(installed?'Entfernen':'Installieren','installed=!installed;draw()','primary'))+'<h2>Installiert</h2>'+group(line('clock','Ausschalt-Timer','Android-Modul',"go('control')")+line('game','Spieloptimierung','PC-Plugin',"go('game')")+(installed?line('activity','System-Monitor','PC-Plugin',"go('plugins')"):''));
+}
+if(page==='game'){
+ h+=feature('<small>'+(plugin?'Optimierung aktiv':'Ausgewähltes Spiel')+'</small><h1>'+game+'</h1>'+btn(plugin?'Optimierung beenden':'Optimieren','plugin=!plugin;log(plugin?\'Optimierung aktiv\':\'Optimierung beendet\');draw()','primary'));
+ h+='<h2>Bibliothek</h2>'+group(library.map((g,i)=>line('game',g,'Auf diesem PC',plugin?"toast('Zuerst Optimierung beenden')":'game=library['+i+'];draw()',g===game?'✓':'')).join(''))+actions(btn('Spiele scannen',"toast('3 Spiele gefunden')")+btn('RAM bereinigen',"ask('RAM bereinigen?',()=>log('RAM bereinigt'))"));
+ h+=box('Konfiguration','<details><summary>Programme vor dem Spiel schließen</summary>'+setting('browser','Browser')+setting('music','Musikplayer')+'</details>');
+}
+if(page==='warning'){
+ h+=feature('<small>Systemüberwachung</small><h1>Alles im Rahmen</h1><p>'+rules.filter(r=>r.enabled).length+' aktive Regeln</p>');
+ h+=group(rules.map((r,i)=>toggle(r.metric+' über '+r.limit+' %<br><small>Für '+r.seconds+' Sekunden</small>',r.enabled,'rules['+i+'].enabled=!rules['+i+'].enabled;draw()')).join(''));
+ h+=box('Neue Regel','<label>Messwert<select id="metric"><option>CPU</option><option>RAM</option><option>GPU</option></select></label><div class="measure">'+input('Grenze (%)','limit',90,'number')+input('Dauer (s)','seconds',30,'number')+'</div>'+btn('Regel hinzufügen','addRule()','primary'));
+}
+if(page==='wake'){
+ h+=feature('<small>Wake-on-LAN</small><h1>'+escapeText(device)+'</h1><p>'+(online?'PC ist bereits an':'PC ist offline')+'</p>'+btn('Jetzt wecken',"online=true;draw();toast('Wecksignal simuliert')",'primary'));
+ h+=box('Einmalige Anmeldung','<p>'+(prefs.armed?'Für den nächsten Start vorgemerkt.':'Die Anmeldung wird am PC vorbereitet.')+'</p><div class="timeline"><article>Am PC vormerken</article><article>PC herunterfahren</article><article>Mit dem Handy wecken</article></div>'+btn(prefs.armed?'Vormerkung aufheben':'Vormerkung simulieren','prefs.armed=!prefs.armed;draw()','primary'));
+}
+if(page==='history'){
+ h+=choose(['Alle','System','Plugins'],filter,i=>"filter=['Alle','System','Plugins']["+i+"];draw()");
+ const items=events.map(e=>[e,'Gerade eben','System']).concat([['System-Monitor gestoppt','14:20','Plugins'],['Energieplan gewechselt','13:42','System'],['Spieloptimierung gestartet','13:40','Plugins']]);
+ h+=box('Heute','<div class="timeline">'+items.filter(e=>filter==='Alle'||e[2]===filter).map(e=>'<article><small>'+e[1]+' · '+e[2]+'</small><b>'+escapeText(e[0])+'</b></article>').join('')+'</div>');
+}
+if(page==='chat'){
+ h+='<label>Unterhaltung<select onchange="session=Number(this.value);draw()"><option value="0">PC-Assistent</option><option value="1" '+(session?'selected':'')+'>Systemprüfung</option></select></label>'+chats[session].map((m,i)=>'<div class="msg '+(i%2?'me':'')+'">'+escapeText(m)+'</div>').join('')+'<form class="composer" onsubmit="sendMessage();return false"><input id="draft" placeholder="Nachricht" aria-label="Nachricht"><button>Senden</button></form>';
+}
+if(page==='settings'){
+ h+=feature('<small>Aktives Profil</small><h1>'+escapeText(device)+'</h1><p>'+escapeText(address)+' · Port '+port+'</p>')+box('Profil bearbeiten','<details><summary>Name und Verbindung</summary>'+input('Name','profileName',escapeText(device).replaceAll('"','&quot;'))+input('Adresse','address',escapeText(address).replaceAll('"','&quot;'))+input('Port','port',port,'number')+btn('Speichern','editProfile()','primary')+'</details>')+'<h2>Steuerung</h2>'+group(setting('online','Dauerkarte')+setting('auto','Service automatisch starten')+setting('lan','Mini-Agent im LAN'))+'<h2>Darstellung</h2>'+group(toggle('Dunkelmodus',document.body.classList.contains('dark'),'toggleTheme();draw()'));
+}
+main.innerHTML=h;
+if(page==='control'&&!timer){document.querySelectorAll('#timerHours,#timerMinutes,#timerSeconds').forEach(field=>{field.addEventListener('input',updateDuration);field.addEventListener('change',()=>{normalizeDurationFields();updateDuration()})})}
+if(page==='more'){
+ const field=document.querySelector('#search'),results=document.querySelector('#results');
+ field.oninput=()=>{results.innerHTML=group(menu.filter(([k])=>labels[k].toLowerCase().includes(field.value.toLowerCase())).map(x=>row(...x)).join('')||'<p>Kein Treffer</p>')};
+ field.oninput()
+}
+}
+setInterval(()=>{if(timer>0){timer--;const el=document.getElementById('count');if(el)el.textContent=formatDuration(timer);if(!timer){online=false;log('Vorschau: PC ausgeschaltet');draw()}}},1000);
+draw();
+</script></body></html>

@@ -105,7 +105,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -1441,9 +1443,6 @@ fun MainApp(
     var refresh by remember { mutableStateOf(0) }
     var showShutdownConfirm by remember { mutableStateOf(false) }
     var showHibernateConfirm by remember { mutableStateOf(false) }
-    var showTimer by remember { mutableStateOf(false) }
-    var timerHours by remember { mutableStateOf("") }
-    var timerMinutes by remember { mutableStateOf("") }
     var showLog by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -3054,11 +3053,6 @@ fun MainApp(
                             onStartTimer = { seconds ->
                                 runAction("/shutdown?delay=$seconds", context.getString(R.string.timer_started, fmtDuration(seconds)))
                             },
-                            onTimer = {
-                                timerHours = ""
-                                timerMinutes = ""
-                                showTimer = true
-                            },
                             onWake = ::doWake,
                             onHibernate = { showHibernateConfirm = true },
                             onAbort = { runAction("/abort", context.getString(R.string.abort_triggered)) },
@@ -3512,67 +3506,6 @@ fun MainApp(
         )
     }
 
-    if (showTimer) {
-        AlertDialog(
-            onDismissRequest = { showTimer = false },
-            title = { Text("Timer: Herunterfahren") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1, 2, 4, 8).forEach { hours ->
-                        TextButton(
-                            enabled = !busy,
-                            onClick = {
-                                showTimer = false
-                                runAction("/shutdown?delay=${hours * 3600}", context.getString(R.string.shutdown_planned_hours, hours))
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("In $hours Stunden") }
-                    }
-                    Text(
-                        text = "Eigene Zeit:",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = timerHours,
-                            onValueChange = { timerHours = it.filter(Char::isDigit) },
-                            label = { Text("Stunden") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = timerMinutes,
-                            onValueChange = { timerMinutes = it.filter(Char::isDigit) },
-                            label = { Text("Minuten") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    val total = (timerHours.toIntOrNull() ?: 0) * 3600 +
-                        (timerMinutes.toIntOrNull() ?: 0) * 60
-                    if (total <= 0) {
-                        message = "Bitte Stunden oder Minuten angeben"
-                    } else if (total > 86400) {
-                        message = "Maximal 24 Stunden erlaubt"
-                    } else {
-                        showTimer = false
-                        runAction("/shutdown?delay=$total", context.getString(R.string.shutdown_planned_minutes, total / 60))
-                    }
-                }) { Text("Starten") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimer = false }) { Text("Abbrechen") }
-            }
-        )
-    }
-
     if (showLog) {
         AlertDialog(
             onDismissRequest = { showLog = false },
@@ -3633,7 +3566,6 @@ private fun ControlTab(
     onRefresh: () -> Unit,
     onSwitchProfile: (String) -> Unit,
     onShutdown: () -> Unit,
-    onTimer: () -> Unit,
     onStartTimer: (Int) -> Unit,
     onWake: () -> Unit,
     onHibernate: () -> Unit,
@@ -3647,435 +3579,473 @@ private fun ControlTab(
     onOpenWebUi: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
+    val planText = planLabelRes(state.plan).let { res ->
+        if (res != -1) stringResource(res) else planLabel(state.plan)
+    }
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Zuletzt geprüft: $lastUpdated · alle ${refreshSeconds} s",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-                IconButton(onClick = onRefresh, enabled = !busy) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = stringResource(R.string.refresh_status),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            if (profiles.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    profiles.forEach { p ->
-                        FilterChip(
-                            selected = p.id == active.id,
-                            onClick = { onSwitchProfile(p.id) },
-                            label = { Text(p.name) }
-                        )
-                    }
-                }
-            }
-
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                )
+            // Hero wie im Entwurf: Status + Geraet + wichtigste Aktionen in einer
+            // grossen Farbflaeche, nicht mehr in getrennten Karten.
+            ExpressiveFeature(
+                color = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer,
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(R.string.status_header, active.name),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${active.host}:${active.port}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
                     Row(
-                        modifier = Modifier.semantics {
+                        modifier = Modifier.weight(1f).semantics {
                             contentDescription = "${statusLabel(state.status)}: ${state.text}"
                         },
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        StatusDot(
-                            color = statusColor(state.status),
-                            pulsing = state.status == PcStatus.ONLINE
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        AnimatedContent(
-                            targetState = state.text,
-                            transitionSpec = {
-                                (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 4 }) togetherWith
-                                    fadeOut(tween(180))
-                            },
-                            label = "statusText"
-                        ) { text ->
-                            Text(
-                                text = text,
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        StatusDot(color = statusColor(state.status), pulsing = state.status == PcStatus.ONLINE)
+                        Text(statusLabel(state.status), style = MaterialTheme.typography.labelLarge)
+                    }
+                    if (state.status == PcStatus.ONLINE) {
+                        Text(planText, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text(
+                    text = active.name,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                if (state.status == PcStatus.ERROR) {
+                    Text(state.text, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Text("${active.host}:${active.port}", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (profiles.size > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        profiles.forEach { p ->
+                            ExpressiveChip(
+                                label = p.name,
+                                selected = p.id == active.id,
+                                onClick = { onSwitchProfile(p.id) },
                             )
                         }
                     }
                 }
-            }
-
-            AnimatedContent(
-                targetState = state.status,
-                transitionSpec = {
-                    (fadeIn(tween(300)) + expandVertically(tween(360))) togetherWith
-                        (fadeOut(tween(200)) + shrinkVertically(tween(360)))
-                },
-                label = "actions"
-            ) { status ->
-                when (status) {
-                    PcStatus.ONLINE -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (state.status) {
+                        PcStatus.ONLINE -> {
+                            val aborting = pendingLeft > 0
                             Button(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onShutdown()
+                                    if (aborting) onAbort() else onShutdown()
                                 },
                                 enabled = !busy,
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error,
-                                    contentColor = MaterialTheme.colorScheme.onError
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                                shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
+                            ) {
+                                Text(
+                                    stringResource(if (aborting) R.string.home_hero_abort else R.string.home_hero_shutdown),
+                                    textAlign = TextAlign.Center,
                                 )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onHibernate()
+                                },
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                                shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
                             ) {
-                                Text("PC herunterfahren", fontSize = 18.sp)
-                            }
-                            if (MODULE_TIMER in installed && pendingLeft <= 0) {
-                                ShutdownTimerCard(busy, onStartTimer, onTimer)
-                            }
-
-                            // Countdown-Karte bleibt immer da: Eine laufende
-                            // Abschaltung muss unabhaengig vom Modul abbrichbar sein.
-                            AnimatedVisibility(
-                                visible = pendingLeft > 0,
-                                enter = fadeIn(tween(240)) + expandVertically(tween(320)),
-                                exit = fadeOut(tween(180)) + shrinkVertically(tween(320))
-                            ) {
-                                OutlinedCard(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(18.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "Geplantes Herunterfahren in ${fmtDuration(pendingLeft)}",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        TextButton(enabled = !busy, onClick = onAbort) { Text("Abbrechen") }
-                                    }
-                                }
-                            }
-
-                            if (MODULE_LOG in installed) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onHibernate()
-                                        },
-                                        enabled = !busy,
-                                        modifier = Modifier.weight(1f).height(52.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text(stringResource(R.string.hibernate_label), fontSize = 14.sp) }
-                                    OutlinedButton(
-                                        onClick = onShowLog,
-                                        enabled = !busy,
-                                        modifier = Modifier.weight(1f).height(52.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text(stringResource(R.string.history_title), fontSize = 14.sp) }
-                                }
-                            } else {
-                                // Ohne Verlauf-Modul hat Ruhezustand die volle Breite.
-                                OutlinedButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onHibernate()
-                                    },
-                                    enabled = !busy,
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) { Text(stringResource(R.string.hibernate_label), fontSize = 14.sp) }
-                            }
-
-                            // Entdecker-Hinweis: Basis ist da, Zusaetze gibt es im Markt.
-                            if (MODULE_TIMER !in installed && MODULE_LOG !in installed) {
-                                TextButton(
-                                    onClick = onOpenMarket,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Mehr Funktionen im Markt+ …", fontSize = 14.sp)
-                                }
+                                Text(stringResource(R.string.hibernate_label), textAlign = TextAlign.Center)
                             }
                         }
-                    }
-
-                    PcStatus.OFFLINE -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PcStatus.OFFLINE -> {
                             Button(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onWake()
                                 },
                                 enabled = !busy,
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                shape = RoundedCornerShape(18.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                                shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
                             ) {
                                 if (wakePending) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = colors.onPrimary,
                                     )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text("PC startet ...", fontSize = 18.sp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("PC startet ...", textAlign = TextAlign.Center)
                                 } else {
-                                    Text("PC einschalten", fontSize = 18.sp)
+                                    Text(stringResource(R.string.home_wake), textAlign = TextAlign.Center)
                                 }
                             }
-                            Text(
-                                text = if (wakePending) {
-                                    "Wake-on-LAN gesendet. Der PC braucht oft 10–30 Sekunden."
-                                } else {
-                                    "Wake-on-LAN: Ethernet empfohlen; WoL im BIOS/UEFI und im Netzwerkadapter aktivieren."
-                                },
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                            if (wakePending) {
-                                TextButton(
-                                    onClick = onRefresh,
-                                    enabled = !busy,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(stringResource(R.string.check_now)) }
+                            FilledTonalButton(
+                                onClick = onRefresh,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                                shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
+                            ) {
+                                Text(stringResource(R.string.refresh_action), textAlign = TextAlign.Center)
                             }
                         }
+                        PcStatus.ERROR, PcStatus.UNKNOWN -> Unit
                     }
-
-                    PcStatus.ERROR, PcStatus.UNKNOWN -> Unit
+                }
+                if (state.status == PcStatus.OFFLINE) {
+                    Text(
+                        text = if (wakePending) {
+                            "Wake-on-LAN gesendet. Der PC braucht oft 10–30 Sekunden."
+                        } else {
+                            "Wake-on-LAN: Ethernet empfohlen; WoL im BIOS/UEFI und im Netzwerkadapter aktivieren."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onPrimaryContainer.copy(alpha = 0.78f),
+                    )
+                    if (wakePending) {
+                        TextButton(onClick = onRefresh, enabled = !busy) {
+                            Text(stringResource(R.string.check_now))
+                        }
+                    }
+                }
+                if (state.status == PcStatus.ERROR) {
+                    TextButton(onClick = onOpenSettings) {
+                        Text(stringResource(R.string.action_open_settings))
+                    }
                 }
             }
+
+            // Laufender Countdown: gross und jederzeit abbrechbar.
+            AnimatedVisibility(
+                visible = pendingLeft > 0,
+                enter = fadeIn(tween(240)) + expandVertically(tween(320)),
+                exit = fadeOut(tween(180)) + shrinkVertically(tween(320)),
+            ) {
+                ExpressiveFeature(
+                    color = colors.errorContainer,
+                    contentColor = colors.onErrorContainer,
+                ) {
+                    Text(stringResource(R.string.timer_title), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = stringResource(R.string.home_countdown, fmtDuration(pendingLeft)),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FilledTonalButton(
+                        onClick = onAbort,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(24.dp),
+                    ) {
+                        Text(stringResource(R.string.timer_cancel))
+                    }
+                }
+            }
+
+            // Ausschalt-Timer: freie Dauerwahl (Std/Min/Sek) + Schnellwahl-Chips.
+            // Bewusst nicht mehr an das optionale Timer-Modul gebunden: die Aufgabe
+            // verlangt den Timer als festen Bestandteil der Steuerungsseite; der
+            // Aufruf bleibt derselbe (/shutdown?delay=).
+            if (state.status == PcStatus.ONLINE && pendingLeft <= 0) {
+                ShutdownTimerCard(busy = busy, onStart = onStartTimer)
+            }
+
+            ExpressiveHeading("Dienste")
 
             // PC-Service: Start/Schliessen laeuft ausschliesslich ueber den
             // Mini-Agenten und betrifft nur den Service - nie die Web-UI.
             val miniReachable = mini?.reachable == true
             if (miniReachable || state.status == PcStatus.ONLINE) {
-                ElevatedCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                ExpressiveBox {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.service_card_title),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = when {
-                                state.status == PcStatus.ONLINE -> stringResource(R.string.service_running)
-                                miniReachable && mini.mainRunning -> stringResource(R.string.service_starting)
-                                miniReachable -> stringResource(R.string.service_off_mini_ready)
-                                else -> stringResource(R.string.service_off_mini_missing)
-                            },
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.service_card_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = when {
+                                    state.status == PcStatus.ONLINE -> stringResource(R.string.service_running)
+                                    miniReachable && mini.mainRunning -> stringResource(R.string.service_starting)
+                                    miniReachable -> stringResource(R.string.service_off_mini_ready)
+                                    else -> stringResource(R.string.service_off_mini_missing)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
                         if (miniReachable) {
                             if (state.status == PcStatus.ONLINE) {
-                                OutlinedButton(
+                                FilledTonalButton(
                                     onClick = onStopService,
                                     enabled = !busy,
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text(stringResource(R.string.service_stop), fontSize = 15.sp)
-                                }
+                                    shape = RoundedCornerShape(22.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                ) { Text("Stopp") }
                             } else {
                                 Button(
                                     onClick = onStartService,
                                     enabled = !busy,
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text(stringResource(R.string.service_start), fontSize = 15.sp)
-                                }
+                                    shape = RoundedCornerShape(22.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                ) { Text(stringResource(R.string.service_start)) }
                             }
-                            Text(
-                                text = stringResource(R.string.service_hint_mini),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        } else {
-                            Text(
-                                text = stringResource(R.string.service_hint_mini_missing),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.outline
-                            )
                         }
                     }
+                    Text(
+                        text = stringResource(if (miniReachable) R.string.service_hint_mini else R.string.service_hint_mini_missing),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
 
             // Web-UI: eigener Schalter, getrennt vom Service. Service-Start/-Stop
             // aendert den Zustand nicht; er liegt beim Agenten in webui.json.
             if (state.status == PcStatus.ONLINE) {
-                ElevatedCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                ExpressiveBox {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = stringResource(R.string.webui_card_title),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val webUi = state.webUiEnabled
-                        Text(
-                            text = when (webUi) {
-                                true -> stringResource(R.string.webui_state_on)
-                                false -> stringResource(R.string.webui_state_off)
-                                null -> stringResource(R.string.webui_state_unknown)
-                            },
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (webUi != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { onToggleWebUi(!webUi) },
-                                    enabled = !busy,
-                                    modifier = Modifier.weight(1f).height(48.dp),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text(
-                                        stringResource(
-                                            if (webUi) R.string.webui_turn_off else R.string.webui_turn_on
-                                        ),
-                                        fontSize = 13.sp
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = onOpenWebUi,
-                                    enabled = webUi,
-                                    modifier = Modifier.weight(1f).height(48.dp),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text(stringResource(R.string.webui_open), fontSize = 13.sp)
-                                }
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.webui_card_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = when (state.webUiEnabled) {
+                                    true -> stringResource(R.string.webui_state_on)
+                                    false -> stringResource(R.string.webui_state_off)
+                                    null -> stringResource(R.string.webui_state_unknown)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
                         }
-                        Text(
-                            text = stringResource(R.string.webui_hint_separate),
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.outline
-                        )
+                        if (state.webUiEnabled != null) {
+                            Switch(
+                                checked = state.webUiEnabled == true,
+                                onCheckedChange = { onToggleWebUi(it) },
+                                enabled = !busy,
+                            )
+                        }
                     }
+                    if (state.webUiEnabled != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onOpenWebUi,
+                                enabled = state.webUiEnabled == true && !busy,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(22.dp),
+                            ) { Text(stringResource(R.string.webui_open)) }
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.webui_hint_separate),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
 
-            if (state.status == PcStatus.ERROR) {
+            if (MODULE_LOG in installed && state.status == PcStatus.ONLINE) {
+                OutlinedButton(
+                    onClick = onShowLog,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    shape = RoundedCornerShape(24.dp),
+                ) { Text(stringResource(R.string.history_title)) }
+            }
+
+            // Entdecker-Hinweis: Basis ist da, Zusaetze gibt es im Markt.
+            if (MODULE_TIMER !in installed && MODULE_LOG !in installed) {
+                TextButton(
+                    onClick = onOpenMarket,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Mehr Funktionen im Markt+ …", fontSize = 14.sp)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = stringResource(R.string.error_credentials),
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.error
+                    text = "Zuletzt geprüft: $lastUpdated · alle ${refreshSeconds} s",
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.action_open_settings))
+                IconButton(onClick = onRefresh, enabled = !busy) {
+                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh_status))
                 }
             }
-
-
-
         }
     }
 }
 
 @Composable
-private fun ShutdownTimerCard(busy: Boolean, onStart: (Int) -> Unit, onCustom: () -> Unit) {
-    val timerDescription = stringResource(R.string.timer_duration)
-    val durations = listOf(30, 60, 120, 300, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200, 10800, 14400)
-    var selected by rememberSaveable { mutableIntStateOf(durations.indexOf(3600)) }
+private fun ShutdownTimerCard(busy: Boolean, onStart: (Int) -> Unit) {
+    // Freie Dauerwahl wie im HTML-Entwurf: Stunden/Minuten/Sekunden statt
+    // Material-TimePicker (der ist fuer Uhrzeiten gedacht) und statt Slider.
+    var hours by rememberSaveable { mutableStateOf("1") }
+    var minutes by rememberSaveable { mutableStateOf("0") }
+    var seconds by rememberSaveable { mutableStateOf("0") }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val total = timerTotalSeconds(hours, minutes, seconds)
+    val range = timerRange(total)
+    val valid = range == TimerRange.OK
+    val hint = stringResource(
+        when (range) {
+            TimerRange.TOO_SHORT -> R.string.timer_hint_min
+            TimerRange.TOO_LONG -> R.string.timer_hint_max
+            TimerRange.OK -> R.string.timer_hint_range
+        }
+    )
+    fun refreshNow() {
+        nowMillis = System.currentTimeMillis()
+    }
+
     Surface(shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.timer_title), style = MaterialTheme.typography.titleLarge)
-            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                shape = RoundedCornerShape(30.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(stringResource(R.string.timer_after), style = MaterialTheme.typography.bodyMedium)
-                    Text(fmtDuration(durations[selected]), style = MaterialTheme.typography.displaySmall)
+                    Text(
+                        text = formatTimerDuration(total),
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    Text(
+                        text = if (total > 0) timerEndText(total, nowMillis) else "\u2013",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                    )
                 }
             }
-            Slider(value = selected.toFloat(), onValueChange = { selected = kotlin.math.round(it).toInt().coerceIn(durations.indices) },
-                valueRange = 0f..durations.lastIndex.toFloat(), steps = durations.size - 2,
-                modifier = Modifier.semantics { contentDescription = timerDescription })
-            listOf(30, 60, 300, 900, 3600, 7200).chunked(3).forEach { group ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    group.forEach { seconds ->
-                        FilterChip(selected = durations[selected] == seconds, onClick = { selected = durations.indexOf(seconds) },
-                            label = { Text(fmtDuration(seconds)) }, modifier = Modifier.weight(1f))
+            TIMER_PRESETS.chunked(2).forEach { rowPresets ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowPresets.forEach { preset ->
+                        ExpressiveChip(
+                            label = timerPresetLabel(preset),
+                            selected = total == preset,
+                            onClick = {
+                                hours = (preset / 3600).toString()
+                                minutes = ((preset % 3600) / 60).toString()
+                                seconds = (preset % 60).toString()
+                                refreshNow()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
-            Button(onClick = { onStart(durations[selected]) }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Text(stringResource(R.string.timer_start))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TimerField(
+                    label = stringResource(R.string.timer_hours),
+                    value = hours,
+                    onValueChange = { hours = timerFieldValue(it, TIMER_MAX_HOURS); refreshNow() },
+                    modifier = Modifier.weight(1f),
+                )
+                TimerField(
+                    label = stringResource(R.string.timer_minutes),
+                    value = minutes,
+                    onValueChange = { minutes = timerFieldValue(it, TIMER_MAX_MINUTES); refreshNow() },
+                    modifier = Modifier.weight(1f),
+                )
+                TimerField(
+                    label = stringResource(R.string.timer_seconds),
+                    value = seconds,
+                    onValueChange = { seconds = timerFieldValue(it, TIMER_MAX_SECONDS_FIELD); refreshNow() },
+                    modifier = Modifier.weight(1f),
+                )
             }
-            TextButton(onClick = onCustom, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text(stringResource(R.string.timer_custom))
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            Button(
+                onClick = { onStart(total) },
+                enabled = !busy && valid,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                shape = RoundedCornerShape(24.dp),
+            ) {
+                Text(stringResource(R.string.timer_start))
             }
         }
     }
 }
+
+/** Ein Dauerfeld mit sichtbarem Label (zugleich Screenreader-Beschriftung). */
+@Composable
+private fun TimerField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        textStyle = MaterialTheme.typography.titleLarge.copy(textAlign = TextAlign.Center),
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun timerPresetLabel(seconds: Int): String = stringResource(
+    when (seconds) {
+        1800 -> R.string.timer_preset_30
+        3600 -> R.string.timer_preset_60
+        7200 -> R.string.timer_preset_120
+        else -> R.string.timer_preset_240
+    }
+)
 
 /**
  * Markt+ in vier Bereichen: Core (immer dabei), Android-Module (kompiliert, kein
@@ -4109,64 +4079,87 @@ private fun MarketPage(
     onOpenPlugins: () -> Unit,
     onOpenRoutines: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(
-            text = stringResource(R.string.market_intro),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline,
-        )
+        // Hero wie im Entwurf: was der Marktplatz bietet, gross und vorneweg.
+        ExpressiveFeature {
+            Text("Marktplatz", style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = stringResource(R.string.market_section_modules),
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(stringResource(R.string.market_intro), style = MaterialTheme.typography.bodyMedium)
+        }
 
         // ---------------- a) Core / Basis ----------------
-        MarketSectionTitle(stringResource(R.string.market_section_core))
-        Text(
-            text = stringResource(R.string.market_core_note),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                stringResource(R.string.market_core_onoff),
-                stringResource(R.string.market_core_status),
-                stringResource(R.string.market_core_hibernate),
-                stringResource(R.string.market_core_power_plan),
-            ).forEach { label ->
-                MarketChip(label)
+        ExpressiveBox {
+            ExpressiveHeading(stringResource(R.string.market_section_core))
+            Text(
+                text = stringResource(R.string.market_core_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    stringResource(R.string.market_core_onoff),
+                    stringResource(R.string.market_core_status),
+                    stringResource(R.string.market_core_hibernate),
+                    stringResource(R.string.market_core_power_plan),
+                ).forEach { label ->
+                    MarketChip(label)
+                }
             }
-        }
-        OutlinedButton(
-            onClick = onOpenRoutines,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Text(stringResource(R.string.market_open_routines))
+            OutlinedButton(
+                onClick = onOpenRoutines,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(24.dp),
+            ) {
+                Text(stringResource(R.string.market_open_routines))
+            }
         }
 
         // ---------------- b) Android-Module ----------------
-        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
-        MarketSectionTitle(stringResource(R.string.market_section_modules))
-        Text(
-            text = stringResource(R.string.market_modules_note, source, modules.size),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline,
-        )
-
-        if (modules.isEmpty()) {
-            Text(
-                text = stringResource(R.string.market_modules_empty),
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
+        ExpressiveBox {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    ExpressiveHeading(stringResource(R.string.market_section_modules))
+                    Text(
+                        text = stringResource(R.string.market_modules_note, source, modules.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    onClick = onRefresh,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(50),
+                    color = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.plugins_refresh))
+                    }
+                }
+            }
+            if (modules.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.market_modules_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            }
         }
-
         modules.forEachIndexed { index, module ->
             val isInstalled = module.id in installed
             ModuleCard(
@@ -4182,43 +4175,49 @@ private fun MarketPage(
                 onUpdate = { onUpdate(module) },
             )
         }
-
         Text(
             text = stringResource(R.string.market_modules_footer),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
 
         // ---------------- c) PC-Plugins ----------------
-        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                MarketSectionTitle(stringResource(R.string.market_section_pc_plugins))
+        ExpressiveBox {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    ExpressiveHeading(stringResource(R.string.market_section_pc_plugins))
+                    Text(
+                        text = stringResource(R.string.market_pc_plugins_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    onClick = onRefreshPlugins,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(50),
+                    color = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.plugins_refresh))
+                    }
+                }
+            }
+            if (pluginCatalog.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.market_pc_plugins_note),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.outline,
+                    text = stringResource(
+                        if (pluginsOffline) R.string.cache_none_offline else R.string.plugins_empty
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onRefreshPlugins, enabled = !busy) {
-                Icon(
-                    Icons.Default.Refresh,
-                    contentDescription = stringResource(R.string.plugins_refresh)
-                )
-            }
-        }
-
-        if (pluginCatalog.isEmpty()) {
-            Text(
-                text = stringResource(
-                    if (pluginsOffline) R.string.cache_none_offline else R.string.plugins_empty
-                ),
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
         }
         pluginCatalog.forEach { entry ->
             PcPluginRow(
@@ -4230,10 +4229,10 @@ private fun MarketPage(
                 onUpdate = { onUpdatePlugin(entry) },
             )
         }
-        OutlinedButton(
+        Button(
             onClick = onOpenPlugins,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = RoundedCornerShape(16.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            shape = RoundedCornerShape(24.dp),
         ) {
             Icon(Icons.Default.Build, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -4241,32 +4240,35 @@ private fun MarketPage(
         }
 
         // ---------------- d) Cache- und Offline-Status ----------------
-        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
-        MarketSectionTitle(stringResource(R.string.market_section_cache))
-        if (pluginsOffline) {
-            OfflineNotice(cachedAt = pluginsCachedAt, hint = stringResource(R.string.market_offline_hint))
+        ExpressiveBox {
+            ExpressiveHeading(stringResource(R.string.market_section_cache))
+            if (pluginsOffline) {
+                OfflineNotice(cachedAt = pluginsCachedAt, hint = stringResource(R.string.market_offline_hint))
+            }
+            Text(
+                text = if (pluginsCachedAt != null) {
+                    stringResource(R.string.market_synced_at, stringResource(R.string.market_pc_plugins_label), formatCacheTime(pluginsCachedAt))
+                } else {
+                    stringResource(R.string.market_not_synced, stringResource(R.string.market_pc_plugins_label))
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            Text(
+                text = if (routinesCachedAt != null) {
+                    stringResource(R.string.market_synced_at, stringResource(R.string.market_routines_label), formatCacheTime(routinesCachedAt))
+                } else {
+                    stringResource(R.string.market_not_synced, stringResource(R.string.market_routines_label))
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.market_cache_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
         }
-        Text(
-            text = if (pluginsCachedAt != null) {
-                stringResource(R.string.market_synced_at, stringResource(R.string.market_pc_plugins_label), formatCacheTime(pluginsCachedAt))
-            } else {
-                stringResource(R.string.market_not_synced, stringResource(R.string.market_pc_plugins_label))
-            },
-            fontSize = 12.sp,
-        )
-        Text(
-            text = if (routinesCachedAt != null) {
-                stringResource(R.string.market_synced_at, stringResource(R.string.market_routines_label), formatCacheTime(routinesCachedAt))
-            } else {
-                stringResource(R.string.market_not_synced, stringResource(R.string.market_routines_label))
-            },
-            fontSize = 12.sp,
-        )
-        Text(
-            text = stringResource(R.string.market_cache_note),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline,
-        )
     }
 }
 
@@ -4286,12 +4288,13 @@ private fun MarketSectionTitle(text: String) {
 private fun MarketChip(label: String) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            fontSize = 13.sp,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
         )
     }
 }
@@ -4466,94 +4469,88 @@ private fun PluginsPage(
     onInstall: (PluginCatalogEntry) -> Unit,
     onUpdate: (PluginCatalogEntry) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val running = plugins.count { it.running }
     val summary = when {
         plugins.isEmpty() -> stringResource(R.string.plugins_empty)
         running > 0 -> stringResource(R.string.tile_plugins_active, plugins.size, running)
         else -> stringResource(R.string.tile_plugins_count, plugins.size)
     }
-    // Kacheln wie auf der Startseite (HomeTile), je Kachel ein eigenes Ziel.
-    val tiles = ArrayList<Pair<HomeTileSpec, () -> Unit>>(plugins.size)
-    plugins.forEach { plugin ->
-        tiles.add(
-            HomeTileSpec(
-                route = Route.PluginDetail(plugin.id),
-                title = plugin.name,
-                status = stringResource(
-                    R.string.plugins_tile_status,
-                    pluginStateText(plugin),
-                    pluginKindLabel(plugin),
-                ),
-                icon = Icons.Default.Build,
-                dotColor = pluginDotColor(plugin),
-                pulsing = plugin.running,
-            ) to { onOpenPlugin(plugin) }
-        )
-    }
-
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    // Listenlayout wie im Entwurf: grosse Kennzahl oben, darunter gruppierte
+    // Zeilen statt eines Kachelrasters.
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        ExpressiveFeature {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.plugins_section_title),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Text(
-                        text = summary,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.plugins_section_title), style = MaterialTheme.typography.bodySmall)
+                    Text(summary, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 }
-                IconButton(onClick = onRefresh, enabled = !busy) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = stringResource(R.string.plugins_refresh)
-                    )
+                Surface(
+                    onClick = onRefresh,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(50),
+                    color = colors.surfaceContainerHigh,
+                    contentColor = colors.onSurface,
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.plugins_refresh))
+                    }
                 }
             }
         }
 
         if (offline) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                OfflineNotice(cachedAt = cachedAt, hint = stringResource(R.string.cache_hint_plugins))
-            }
+            OfflineNotice(cachedAt = cachedAt, hint = stringResource(R.string.cache_hint_plugins))
         }
 
-        items(tiles) { (tile, onClick) ->
-            HomeTile(tile = tile, onClick = onClick)
+        if (plugins.isEmpty()) {
+            ExpressiveBox {
+                Text(
+                    text = stringResource(R.string.plugins_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        } else {
+            ExpressiveBox {
+                plugins.forEachIndexed { index, plugin ->
+                    if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                    ExpressiveRow(
+                        icon = Icons.Default.Build,
+                        title = plugin.name,
+                        subtitle = stringResource(
+                            R.string.plugins_tile_status,
+                            pluginStateText(plugin),
+                            pluginKindLabel(plugin),
+                        ),
+                        onClick = { onOpenPlugin(plugin) },
+                        trailing = { StatusDot(color = pluginDotColor(plugin), pulsing = plugin.running) },
+                    )
+                }
+            }
         }
 
         if (pluginCatalog.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = stringResource(R.string.plugins_catalog_title),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
+            ExpressiveHeading(stringResource(R.string.plugins_catalog_title))
             pluginCatalog.forEach { entry ->
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    PluginCatalogRow(
-                        entry = entry,
-                        plugins = plugins,
-                        busy = busy,
-                        onInstall = { onInstall(entry) },
-                        onUpdate = { onUpdate(entry) },
-                    )
-                }
+                PluginCatalogRow(
+                    entry = entry,
+                    plugins = plugins,
+                    busy = busy,
+                    onInstall = { onInstall(entry) },
+                    onUpdate = { onUpdate(entry) },
+                )
             }
         }
     }
@@ -5367,108 +5364,85 @@ private fun PlanTab(
 ) {
     val plans = listOf(
         Triple("high", "Höchstleistung", "Maximale Leistung"),
-        Triple("balanced", "Ausbalanciert", "Guter Kompromiss"),
-        Triple("saver", "Energiesparen", "Wenig Verbrauch"),
+        Triple("balanced", "Ausbalanciert", "Leistung nach Bedarf"),
+        Triple("saver", "Energiesparen", "Weniger Stromverbrauch"),
     )
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(
-            text = "Energieplan",
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        // Aktiver Plan als animierte Leiste: der Wechsel gleitet ein, statt
-        // einfach umzuspringen.
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Aktiver Plan",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
-                    modifier = Modifier.weight(1f)
-                )
-                AnimatedContent(
-                    targetState = planLabelRes(activePlan),
-                    transitionSpec = {
-                        (fadeIn(tween(220)) + slideInVertically(tween(260)) { -it / 2 }) togetherWith
-                            (fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 2 })
-                    },
-                    label = "activePlan"
-                ) { resId ->
-                    Text(
-                        text = stringResource(resId),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
+        // Grosse Farbflaeche: aktiver Plan mit Name und Erklaerung.
+        ExpressiveFeature {
+            Text("Aktiver Energieplan", style = MaterialTheme.typography.bodySmall)
+            AnimatedContent(
+                targetState = activePlan,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + slideInVertically(tween(260)) { -it / 2 }) togetherWith
+                        (fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 2 })
+                },
+                label = "activePlan",
+            ) { plan ->
+                val label = plans.firstOrNull { it.first == plan }?.second
+                    ?: planLabelRes(plan).let { res -> if (res != -1) stringResource(res) else planLabel(plan) }
+                Text(label, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+            }
+            val activeDescription = plans.firstOrNull { it.first == activePlan }?.third ?: "Vom System gesetzt"
+            Text(activeDescription, style = MaterialTheme.typography.bodyMedium)
+        }
+
+        ExpressiveHeading("Plan wählen")
+        ExpressiveBox {
+            plans.forEachIndexed { index, (key, label, description) ->
+                val active = key == activePlan
+                if (index > 0) {
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable(enabled = !busy) { onSelect(key, label) }
+                        .then(
+                            if (active) Modifier.background(colors.secondaryContainer, RoundedCornerShape(22.dp))
+                            else Modifier
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (active) colors.primary else colors.secondaryContainer,
+                        contentColor = if (active) colors.onPrimary else colors.onSecondaryContainer,
+                    ) {
+                        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                            Icon(ExpressiveIcons.Energy, contentDescription = null, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (active) "Aktiv · $description" else description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    if (active) {
+                        Icon(Icons.Default.Check, contentDescription = "Aktiv", tint = colors.primary)
+                    }
                 }
             }
         }
-
-        plans.forEach { (key, label, description) ->
-            val active = key == activePlan
-            val planContainer by animateColorAsState(
-                targetValue = if (active) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                animationSpec = tween(320, easing = FastOutSlowInEasing),
-                label = "planContainer"
-            )
-            val planContent by animateColorAsState(
-                targetValue = if (active) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                animationSpec = tween(320, easing = FastOutSlowInEasing),
-                label = "planContent"
-            )
-            val planScale by animateFloatAsState(
-                targetValue = if (active) 1f else 0.97f,
-                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                label = "planScale"
-            )
-            Button(
-                onClick = { onSelect(key, label) },
-                enabled = !busy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(78.dp)
-                    .graphicsLayer {
-                        scaleX = planScale
-                        scaleY = planScale
-                    },
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = planContainer,
-                    contentColor = planContent
-                )
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = if (active) "Aktiv" else description,
-                        fontSize = 12.sp
-                    )
-                }
+        if (busy) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("Energieplan wird umgestellt …", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
-
     }
 }
 
@@ -6574,12 +6548,50 @@ private fun SettingsOverview(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .padding(top = 6.dp),
+                .padding(horizontal = 18.dp)
+                .padding(top = 10.dp),
             // 6dp zwischen den Kindern: zusammen mit dem 10dp-Oberrand des
             // Gruppen-Labels ergibt sich zwischen Gruppen 16dp Luft.
             verticalArrangement = Arrangement.spacedBy(UiTokens.GapCompact),
         ) {
+            // Hero wie im Entwurf: aktives Profil gross, mit direktem Weg zu
+            // Profilbearbeitung und Verbindungstest.
+            val heroColors = MaterialTheme.colorScheme
+            ExpressiveFeature(color = heroColors.primaryContainer, contentColor = heroColors.onPrimaryContainer) {
+                Text("Aktives Profil", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = active.name,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = if (active.isComplete) "${active.host}:${active.port}" else stringResource(R.string.settings_profiles_not_setup),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onOpenPage(SettingsDestination.PROFILE) },
+                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(24.dp),
+                    ) { Text(stringResource(R.string.settings_profiles)) }
+                    FilledTonalButton(
+                        onClick = onTestConnection,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(24.dp),
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(R.string.settings_test_connection))
+                        }
+                    }
+                }
+            }
+
             // G1: Suchfeld ueber den Bereichen. Filtert Titel, Untertitel, Bereich.
             // Kompakte Pill (48dp) mit Platzhalter; dezente Standardkontur in
             // allen Paletten, damit sich das Feld ohne Polygon-Kontur abhebt.
@@ -6850,25 +6862,24 @@ private fun SettingsSectionLabel(text: String, icon: ImageVector) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = text,
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
-            letterSpacing = 0.9.sp,
+            fontSize = 18.sp,
+            lineHeight = 24.sp,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
 
 @Composable
 private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    // Flaeche statt Kontur: 16dp-Radius in allen Paletten, kein Rand.
-    val shape = RoundedCornerShape(UiTokens.RadiusStandard)
+    // Material 3 Expressive: grosse Rundung, Flaeche ohne Kontur.
+    val shape = RoundedCornerShape(30.dp)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = shape,
@@ -6886,7 +6897,7 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
  */
 @Composable
 private fun SettingsRowCard(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(UiTokens.RadiusStandard)
+    val shape = RoundedCornerShape(26.dp)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = shape,
@@ -6897,8 +6908,8 @@ private fun SettingsRowCard(content: @Composable () -> Unit) {
 
 @Composable
 private fun SettingsDetailCard(content: @Composable ColumnScope.() -> Unit) {
-    // Einheitlich 16dp, nur Hintergrundflaeche ohne Kontur (alle Paletten).
-    val shape = RoundedCornerShape(UiTokens.RadiusStandard)
+    // Material 3 Expressive: grosse Rundung, Flaeche ohne Kontur.
+    val shape = RoundedCornerShape(30.dp)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = shape,
@@ -7130,8 +7141,7 @@ private fun backTarget(route: Route): Route = when (route) {
     else -> Route.More
 }
 
-/** Gemeinsamer Rahmen einer Aktionsseite: Zurueck-Pfeil, Titel, Untertitel. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Gemeinsamer Rahmen einer Aktionsseite: runder Zurueck-Knopf, grosser Titel. */
 @Composable
 private fun ActionPage(
     title: String,
@@ -7140,38 +7150,54 @@ private fun ActionPage(
     content: @Composable () -> Unit,
 ) {
     val polygonUi = LocalPolygonUi.current
+    val colors = MaterialTheme.colorScheme
+    val container = if (polygonUi) Color.Transparent else colors.background
     Scaffold(
         // Polygon: das Low-Poly-Muster scheint im Inhalt und oben durch.
-        containerColor = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.background,
-        contentColor = MaterialTheme.colorScheme.onBackground,
+        containerColor = container,
+        contentColor = colors.onBackground,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(text = title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        if (subtitle != null) {
-                            Text(
-                                text = subtitle,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.outline,
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(container)
+                    .padding(start = 10.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(50),
+                    color = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-            )
+                }
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) { content() }
@@ -7677,26 +7703,22 @@ private fun SensorTile(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val polygonUi = LocalPolygonUi.current
-    // Polygon: etwas groessere Rundung und feine helle Kontur via polygonCard.
-    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 20.dp)
+    // Material 3 Expressive: grosse Rundung, Papierflaeche ohne Kontur.
+    val shape = RoundedCornerShape(if (polygonUi) 24.dp else 30.dp)
     Surface(
         modifier = modifier.fillMaxWidth().polygonCard(shape),
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (polygonUi) null else BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-        ),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = title,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.outline,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             content()
         }
@@ -7708,8 +7730,8 @@ private fun SensorTile(
 private fun SensorValue(text: String, available: Boolean = true) {
     Text(
         text = text,
-        fontSize = 20.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontSize = 27.sp,
+        fontWeight = FontWeight.Bold,
         color = if (available) {
             MaterialTheme.colorScheme.onSurface
         } else {
@@ -7770,6 +7792,7 @@ private fun SensorsPage(
     refreshing: Boolean,
     onRefresh: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
@@ -7779,58 +7802,98 @@ private fun SensorsPage(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.sensors_hint),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = stringResource(R.string.sensors_refresh),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-
             when {
-                status == null -> Text(
-                    text = stringResource(R.string.sensors_loading),
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                )
-
-                status.isEmpty -> {
-                    Text(
-                        text = stringResource(R.string.sensors_unavailable),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Text(
-                        text = stringResource(R.string.sensors_unavailable_hint),
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
+                status == null -> ExpressiveBox {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(stringResource(R.string.sensors_loading), style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
 
-                else -> SensorTiles(status = status)
+                status.isEmpty -> ExpressiveFeature(color = colors.errorContainer, contentColor = colors.onErrorContainer) {
+                    Text(stringResource(R.string.sensors_unavailable), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.sensors_unavailable_hint), style = MaterialTheme.typography.bodyMedium)
+                }
+
+                else -> SensorTiles(status = status, refreshing = refreshing, onRefresh = onRefresh)
             }
         }
     }
 }
 
-/** Die sieben Unterkacheln in zwei Spalten; Datentraeger ueber die volle Breite. */
+/** Auslastung als grosse Farbflaeche oben; die uebrigen Messwerte als Karten darunter. */
 @Composable
-private fun SensorTiles(status: SensorsStatus) {
-    SensorRow {
-        SensorCpuTile(status.cpu, Modifier.weight(1f))
-        SensorRamTile(status.ram, Modifier.weight(1f))
+private fun SensorTiles(status: SensorsStatus, refreshing: Boolean, onRefresh: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    ExpressiveFeature {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Auslastung", style = MaterialTheme.typography.titleMedium)
+                Text("CPU und Arbeitsspeicher · live", style = MaterialTheme.typography.bodySmall)
+            }
+            if (refreshing) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                Surface(
+                    onClick = onRefresh,
+                    shape = RoundedCornerShape(50),
+                    color = colors.surfaceContainerHigh,
+                    contentColor = colors.onSurface,
+                    modifier = Modifier.heightIn(min = 44.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(stringResource(R.string.sensors_refresh), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            val cpu = status.cpu
+            if (!cpu.available) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.sensors_tile_cpu), style = MaterialTheme.typography.bodySmall, color = colors.onSecondaryContainer.copy(alpha = 0.78f))
+                    Text(stringResource(R.string.sensors_unavailable), style = MaterialTheme.typography.titleMedium)
+                    if (cpu.reason.isNotBlank()) Text(cpu.reason, style = MaterialTheme.typography.bodySmall)
+                }
+            } else {
+                ExpressiveMetric(
+                    label = stringResource(R.string.sensors_tile_cpu),
+                    value = sensorPercentText(cpu.percent),
+                    percent = cpu.percent,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            val ram = status.ram
+            if (!ram.available) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.sensors_tile_ram), style = MaterialTheme.typography.bodySmall, color = colors.onSecondaryContainer.copy(alpha = 0.78f))
+                    Text(stringResource(R.string.sensors_unavailable), style = MaterialTheme.typography.titleMedium)
+                    if (ram.reason.isNotBlank()) Text(ram.reason, style = MaterialTheme.typography.bodySmall)
+                }
+            } else {
+                ExpressiveMetric(
+                    label = stringResource(R.string.sensors_tile_ram),
+                    value = sensorPercentText(ram.percent),
+                    percent = ram.percent,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Text(stringResource(R.string.sensors_hint), style = MaterialTheme.typography.bodySmall, color = colors.onSecondaryContainer.copy(alpha = 0.72f))
     }
     SensorRow {
         SensorGpuTile(status.gpu, Modifier.weight(1f))
@@ -7885,41 +7948,6 @@ private fun SensorTiles(status: SensorsStatus) {
             group = status.temperatures,
             modifier = Modifier.weight(1f),
         )
-    }
-}
-
-
-@Composable
-private fun SensorCpuTile(cpu: SensorCpu, modifier: Modifier = Modifier) {
-    SensorTile(title = stringResource(R.string.sensors_tile_cpu), modifier = modifier) {
-        if (!cpu.available) {
-            SensorUnavailable(cpu.reason)
-        } else {
-            SensorValue(sensorPercentText(cpu.percent), available = cpu.percent != null)
-            cpu.cores?.let { SensorDetail(stringResource(R.string.sensors_cores, it)) }
-            SensorBar(cpu.percent)
-        }
-    }
-}
-
-@Composable
-private fun SensorRamTile(ram: SensorRam, modifier: Modifier = Modifier) {
-    SensorTile(title = stringResource(R.string.sensors_tile_ram), modifier = modifier) {
-        if (!ram.available) {
-            SensorUnavailable(ram.reason)
-        } else {
-            SensorValue(sensorPercentText(ram.percent), available = ram.percent != null)
-            if (ram.usedMb != null && ram.totalMb != null) {
-                SensorDetail(
-                    stringResource(
-                        R.string.sensors_ram_used,
-                        sensorMbText(ram.usedMb),
-                        sensorMbText(ram.totalMb),
-                    )
-                )
-            }
-            SensorBar(ram.percent)
-        }
     }
 }
 
@@ -8032,58 +8060,37 @@ private fun WarningsPage(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.warnings_hint),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = stringResource(R.string.warnings_refresh),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-
             when {
                 error != null -> {
-                    Text(
-                        text = stringResource(R.string.warnings_unavailable),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Text(
-                        text = stringResource(R.string.warnings_load_error, error),
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
+                    ExpressiveFeature(color = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer) {
+                        Text(
+                            text = stringResource(R.string.warnings_unavailable),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(stringResource(R.string.warnings_load_error, error), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
 
-                status == null -> Text(
-                    text = stringResource(R.string.warnings_loading),
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                )
+                status == null -> ExpressiveBox {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(stringResource(R.string.warnings_loading), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
 
                 status.isEmpty -> {
-                    Text(
-                        text = stringResource(R.string.warnings_unavailable),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Text(
-                        text = stringResource(R.string.warnings_unavailable_hint),
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
+                    ExpressiveFeature(color = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer) {
+                        Text(
+                            text = stringResource(R.string.warnings_unavailable),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(stringResource(R.string.warnings_unavailable_hint), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
 
                 else -> WarningsContent(status = status, busy = busy, onSaveRules = onSaveRules)
@@ -8098,32 +8105,44 @@ private fun WarningsContent(
     busy: Boolean,
     onSaveRules: (List<WarningRule>) -> Unit,
 ) {
-    // Warnregeln
-    Text(
-        text = stringResource(R.string.warnings_rules_title),
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-    if (status.rules.isEmpty()) {
+    val colors = MaterialTheme.colorScheme
+    val enabledRules = status.rules.count { it.enabled }
+    val hasActive = status.active.isNotEmpty()
+
+    // Hero wie im Entwurf: Gesamtlage gross, Regeln und Verlauf darunter.
+    ExpressiveFeature(
+        color = if (hasActive) colors.errorContainer else colors.secondaryContainer,
+        contentColor = if (hasActive) colors.onErrorContainer else colors.onSecondaryContainer,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusDot(color = if (hasActive) colors.error else colors.primary, pulsing = hasActive)
+            Text("Systemüberwachung", style = MaterialTheme.typography.labelLarge)
+        }
         Text(
-            text = stringResource(R.string.warnings_no_rules),
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.outline,
+            text = if (hasActive) "Warnung aktiv" else "Alles im Rahmen",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
         )
+        Text(
+            text = "$enabledRules aktive Regeln" + if (hasActive) " · ${status.active.size} ausgelöst" else "",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(stringResource(R.string.warnings_hint), style = MaterialTheme.typography.bodySmall)
+    }
+
+    ExpressiveHeading(stringResource(R.string.warnings_rules_title))
+    if (status.rules.isEmpty()) {
+        ExpressiveBox { Text(stringResource(R.string.warnings_no_rules), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) }
     } else {
-        status.rules.forEach { rule ->
-            WarningRuleRow(rule = rule)
+        ExpressiveBox {
+            status.rules.forEachIndexed { index, rule ->
+                if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                WarningRuleRow(rule = rule)
+            }
         }
     }
 
-    // Aktuell ausgeloest
-    Text(
-        text = stringResource(R.string.warnings_active_title),
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
+    ExpressiveHeading(stringResource(R.string.warnings_active_title))
     if (status.active.isEmpty()) {
         StatusNotice(
             icon = Icons.Default.Check,
@@ -8135,18 +8154,13 @@ private fun WarningsContent(
         }
     }
 
-    // Verlauf
-    Text(
-        text = stringResource(R.string.warnings_history_title),
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
+    ExpressiveHeading(stringResource(R.string.warnings_history_title))
     if (status.triggered.isEmpty()) {
         Text(
             text = stringResource(R.string.warnings_no_history),
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.outline,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
     } else {
         status.triggered.forEach { alert ->
@@ -8154,80 +8168,61 @@ private fun WarningsContent(
         }
     }
 
-    // Neue Regel anlegen: eigener Abschnitt mit klarem Abstand, damit das
-    // Formular nicht direkt an der vorherigen Liste klebt.
-    Spacer(modifier = Modifier.height(6.dp))
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f),
-    )
-    Spacer(modifier = Modifier.height(6.dp))
-    WarningEditor(onSaveRules = onSaveRules, busy = busy)
+    // Neue Regel anlegen: eigene Karte, damit das Formular nicht an der Liste klebt.
+    ExpressiveBox {
+        WarningEditor(onSaveRules = onSaveRules, busy = busy)
+    }
 }
 
 @Composable
 private fun WarningRuleRow(rule: WarningRule) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = rule.label,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                if (rule.enabled) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.warnings_rule_active),
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.warnings_rule_inactive),
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-            val metricLabel = when (rule.metric) {
-                "cpu_percent" -> stringResource(R.string.warnings_metric_cpu)
-                "ram_percent" -> stringResource(R.string.warnings_metric_ram)
-                "gpu_percent" -> stringResource(R.string.warnings_metric_gpu)
-                "disk_free_percent" -> stringResource(R.string.warnings_metric_disk)
-                else -> rule.metric
-            }
-            val opLabel = if (rule.op == ">") stringResource(R.string.warnings_op_gt)
-            else if (rule.op == "<") stringResource(R.string.warnings_op_lt)
-            else rule.op
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = stringResource(
-                    R.string.warnings_rule_detail,
-                    metricLabel,
-                    opLabel,
-                    rule.threshold,
-                    rule.durationS,
-                ),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = rule.label,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
             )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (rule.enabled) colors.primary else colors.surfaceContainerHighest,
+                contentColor = if (rule.enabled) colors.onPrimary else colors.onSurfaceVariant,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (rule.enabled) R.string.warnings_rule_active else R.string.warnings_rule_inactive
+                    ),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
         }
+        val metricLabel = when (rule.metric) {
+            "cpu_percent" -> stringResource(R.string.warnings_metric_cpu)
+            "ram_percent" -> stringResource(R.string.warnings_metric_ram)
+            "gpu_percent" -> stringResource(R.string.warnings_metric_gpu)
+            "disk_free_percent" -> stringResource(R.string.warnings_metric_disk)
+            else -> rule.metric
+        }
+        val opLabel = if (rule.op == ">") stringResource(R.string.warnings_op_gt)
+        else if (rule.op == "<") stringResource(R.string.warnings_op_lt)
+        else rule.op
+        Text(
+            text = stringResource(
+                R.string.warnings_rule_detail,
+                metricLabel,
+                opLabel,
+                rule.threshold,
+                rule.durationS,
+            ),
+            fontSize = 13.sp,
+            color = colors.onSurfaceVariant,
+        )
     }
 }
 
@@ -8472,51 +8467,39 @@ private fun SteamPage(
     busy: Boolean,
     onRefresh: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         when {
             steam == null && loading -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.steam_loading),
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                ExpressiveFeature {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(stringResource(R.string.steam_loading), style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
             }
 
             steam == null -> {
-                Text(
-                    text = stringResource(R.string.steam_unavailable),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                Text(
-                    text = stringResource(R.string.steam_unavailable_hint),
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                )
+                ExpressiveFeature(color = colors.errorContainer, contentColor = colors.onErrorContainer) {
+                    Text(stringResource(R.string.steam_unavailable), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.steam_unavailable_hint), style = MaterialTheme.typography.bodyMedium)
+                }
             }
 
             else -> SteamDetails(steam = steam)
         }
 
-        OutlinedButton(
+        Button(
             onClick = onRefresh,
             enabled = !busy,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            shape = RoundedCornerShape(24.dp),
         ) {
             Icon(Icons.Default.Refresh, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -8525,84 +8508,110 @@ private fun SteamPage(
     }
 }
 
-/** Erkannte Installation, Millennium und laufende Downloads als Liste. */
+/** Erkannte Installation, Millennium und laufende Downloads im Entwurfsraster. */
 @Composable
 private fun SteamDetails(steam: SteamStatus) {
+    val colors = MaterialTheme.colorScheme
     val chipLabels = listOf(
-        if (steam.detected) {
-            stringResource(R.string.steam_detected)
-        } else {
-            stringResource(R.string.steam_not_detected)
-        },
-        if (steam.running) {
-            stringResource(R.string.steam_running)
-        } else {
-            stringResource(R.string.steam_not_running)
-        },
-        if (steam.millennium) {
-            stringResource(R.string.steam_millennium_on)
-        } else {
-            stringResource(R.string.steam_millennium_off)
-        },
+        if (steam.detected) stringResource(R.string.steam_detected) else stringResource(R.string.steam_not_detected),
+        if (steam.running) stringResource(R.string.steam_running) else stringResource(R.string.steam_not_running),
+        if (steam.millennium) stringResource(R.string.steam_millennium_on) else stringResource(R.string.steam_millennium_off),
     )
     val chipActive = listOf(steam.detected, steam.running, steam.millennium)
+    val activeDownload = steam.downloads.firstOrNull()
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        chipLabels.forEachIndexed { index, label ->
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (chipActive[index]) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
+    // Hero: laufender Download (oder Steam-Zustand) gross und auf einen Blick.
+    ExpressiveFeature {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusDot(
+                color = if (steam.running || steam.downloading) statusColor(PcStatus.ONLINE) else colors.onSecondaryContainer.copy(alpha = 0.5f),
+                pulsing = steam.downloading,
+            )
+            Text(
+                text = if (steam.running) stringResource(R.string.steam_running) else stringResource(R.string.steam_not_running),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        Text(
+            text = activeDownload?.name ?: stringResource(R.string.tile_steam),
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = when {
+                steam.downloading -> "Download läuft"
+                !steam.detected -> stringResource(R.string.steam_not_detected)
+                else -> stringResource(R.string.steam_no_downloads)
+            },
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            chipLabels.forEachIndexed { index, label ->
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (chipActive[index]) colors.primary else colors.secondaryContainer.copy(alpha = 0.55f),
+                    contentColor = if (chipActive[index]) colors.onPrimary else colors.onSecondaryContainer,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
     }
 
-    Text(
-        text = stringResource(R.string.steam_downloads_title),
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.outline,
-    )
-
+    ExpressiveHeading(stringResource(R.string.steam_downloads_title))
     if (steam.downloads.isEmpty()) {
-        EmptyStateCard(
-            icon = Icons.Default.PlayArrow,
-            title = stringResource(R.string.steam_no_downloads),
-            hint = stringResource(R.string.steam_no_downloads_hint),
-        )
-    }
-
-    steam.downloads.forEach { download ->
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = download.name,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+        ExpressiveBox {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
+                    Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.steam_no_downloads), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(R.string.steam_no_downloads_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    } else {
+        ExpressiveBox {
+            steam.downloads.forEachIndexed { index, download ->
+                if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
+                        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                            Icon(ExpressiveIcons.Download, contentDescription = null, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = download.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text("Download läuft", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                }
             }
         }
     }
@@ -8686,59 +8695,64 @@ private fun GameOptimizationPage(
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 104.dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(UiTokens.GapMedium),
-        horizontalArrangement = Arrangement.spacedBy(UiTokens.GapRegular),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Hero wie im Entwurf: Spielanzahl/Optimierungsstatus gross, Aktionen darunter.
+            ExpressiveFeature {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.games_section_found),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.outline,
+                            text = if (optimizerRunning) "Optimierung aktiv" else stringResource(R.string.games_section_found),
+                            style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            text = stringResource(R.string.games_count, games.size),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.outline,
+                            text = if (optimizerRunning && optimizerGame.isNotBlank()) optimizerGame else stringResource(R.string.games_count, games.size),
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = onRefresh, enabled = !busy) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = stringResource(R.string.games_refresh),
-                        )
+                    Surface(
+                        onClick = onRefresh,
+                        enabled = !busy,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(46.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.games_refresh))
+                        }
                     }
                 }
-
+                if (optimizerRunning && optimizerGame.isBlank()) {
+                    Text("Optimierung aktiv", style = MaterialTheme.typography.bodyMedium)
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
+                    FilledTonalButton(
                         enabled = !busy,
                         onClick = onScan,
-                        modifier = Modifier.weight(1f).height(46.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
                         Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.games_scan), maxLines = 1, fontSize = 14.sp)
                     }
-                    Button(
+                    FilledTonalButton(
                         enabled = !busy,
                         onClick = onCleanMemory,
-                        modifier = Modifier.weight(1f).height(46.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -9698,22 +9712,50 @@ private fun RoutinesPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = stringResource(R.string.routines_hint),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onRefresh, enabled = !busy) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = stringResource(R.string.routines_refresh),
+        // Hero wie im Entwurf: die naechste geplante Routine gross oben.
+        val nextRoutine = routines.filter { it.enabled && it.nextRun.isNotBlank() }.minByOrNull { it.nextRun }
+            ?: routines.firstOrNull { it.enabled }
+        ExpressiveFeature {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (nextRoutine != null) "Nächste Routine" else "Routinen",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = nextRoutine?.let { it.nextRun.ifBlank { it.triggerText } } ?: "Keine Routine aktiv",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Surface(
+                    onClick = onRefresh,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.routines_refresh))
+                    }
+                }
+            }
+            if (nextRoutine != null) {
+                Text(nextRoutine.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = nextRoutine.actionTexts.joinToString(" · ").ifBlank { nextRoutine.triggerText },
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            Text(stringResource(R.string.routines_hint), style = MaterialTheme.typography.bodySmall)
         }
 
         if (offline) {
@@ -9723,8 +9765,8 @@ private fun RoutinesPage(
         Button(
             enabled = !writeBlocked,
             onClick = { editorDraft = RoutineDraft() },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            shape = RoundedCornerShape(24.dp),
         ) {
             Icon(Icons.Default.Add, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -9878,12 +9920,12 @@ private fun RoutineCard(
     val conditions = routineConditionsText(routine.trigger.conditions)
     val nextRun = routineNextRunText(routine.nextRun)
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(30.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -10510,23 +10552,38 @@ private fun HistoryPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = stringResource(R.string.history_events_title),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onRefresh, enabled = !busy) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = stringResource(R.string.history_refresh),
-                )
+        // Hero wie im Entwurf: Anzahl der Ereignisse gross, Filter darunter.
+        ExpressiveFeature {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.history_events_title), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = if (events.isEmpty()) stringResource(R.string.tile_no_events) else stringResource(R.string.history_count, filtered.size, events.size),
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Surface(
+                    onClick = onRefresh,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.history_refresh))
+                    }
+                }
             }
+            Text(pcName, style = MaterialTheme.typography.bodyMedium)
         }
 
         // Filter-Chips nach Kategorie (F1). Die Zuordnung macht historyCategory().
@@ -10535,10 +10592,10 @@ private fun HistoryPage(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             historyFilterChips.forEach { chip ->
-                FilterChip(
+                ExpressiveChip(
+                    label = historyCategoryLabel(chip),
                     selected = category == chip,
                     onClick = { category = chip },
-                    label = { Text(historyCategoryLabel(chip)) },
                 )
             }
         }
@@ -10549,6 +10606,7 @@ private fun HistoryPage(
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             label = { Text(stringResource(R.string.history_search)) },
+            shape = RoundedCornerShape(20.dp),
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -10562,58 +10620,37 @@ private fun HistoryPage(
             },
         )
 
-        if (events.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.history_count, filtered.size, events.size),
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
-
         when {
-            events.isEmpty() -> Text(
-                text = stringResource(R.string.history_empty),
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
+            events.isEmpty() -> ExpressiveBox {
+                Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             // Leerzustand je Filter (F1): Filter oder Suche ohne Treffer.
-            sections.isEmpty() -> Text(
-                text = stringResource(R.string.history_empty_filter),
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
+            sections.isEmpty() -> ExpressiveBox {
+                Text(stringResource(R.string.history_empty_filter), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             else -> sections.forEach { section ->
                 Text(
                     text = historyGroupLabel(section.group),
-                    modifier = Modifier.padding(top = 4.dp),
-                    fontSize = 11.sp,
-                    letterSpacing = 1.1.sp,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.outline,
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 section.events.forEach { event -> HistoryEventCard(event) }
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-        Text(
-            text = stringResource(R.string.history_log_title),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        ExpressiveBox {
+            Text(
+                text = stringResource(R.string.history_log_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
             SelectionContainer {
                 Text(
                     text = logText,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
                 )
             }
         }
@@ -10621,8 +10658,8 @@ private fun HistoryPage(
             OutlinedButton(
                 onClick = onCopy,
                 enabled = !busy,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(24.dp),
             ) { Text(stringResource(R.string.history_copy)) }
             // F2: gefilterten Verlauf als Textdatei speichern (System-Dateidialog).
             OutlinedButton(
@@ -10636,16 +10673,10 @@ private fun HistoryPage(
                     exportLauncher.launch(historyExportFileName(LocalDate.now()))
                 },
                 enabled = !busy,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(24.dp),
             ) { Text(stringResource(R.string.history_export)) }
         }
-        OutlinedButton(
-            onClick = onRefresh,
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-        ) { Text(stringResource(R.string.history_refresh)) }
         if (exportNotice != 0) {
             Text(
                 text = stringResource(exportNotice),
@@ -10690,68 +10721,72 @@ private fun historyGroupLabel(group: HistoryGroup): String = when (group) {
 @Composable
 private fun HistoryEventCard(event: AgentEvent) {
     val failed = !event.ok
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (failed) {
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        border = if (failed) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
-        } else {
-            null
-        },
-        modifier = Modifier.fillMaxWidth(),
+    val colors = MaterialTheme.colorScheme
+    val dotColor = if (failed) colors.error else colors.primary
+    val cardColor = if (failed) colors.errorContainer.copy(alpha = 0.55f) else colors.surfaceContainerHigh
+    // Zeitstrahl wie im Entwurf: Punkt links, Karte rechts, Linie verbindet die Eintraege.
+    Row(
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.width(14.dp).fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(18.dp))
+            Box(Modifier.size(12.dp).clip(RoundedCornerShape(50)).background(dotColor))
+            Box(Modifier.width(2.dp).weight(1f).background(colors.outlineVariant.copy(alpha = 0.8f)))
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = 8.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(cardColor)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (failed) {
                     Icon(
                         imageVector = Icons.Default.Warning,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = colors.error,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
                 Text(
                     text = event.action.ifBlank { HISTORY_EXPORT_PLACEHOLDER },
-                    fontSize = 13.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (failed) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
+                    color = if (failed) colors.error else colors.onSurface,
                     modifier = Modifier.weight(1f),
-                )
-                if (failed) {
-                    Text(
-                        text = stringResource(R.string.history_filter_error),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                }
-                Text(
-                    text = event.time,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.outline,
                 )
             }
             if (event.detail.isNotBlank()) {
                 Text(
                     text = event.detail,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    color = colors.onSurfaceVariant,
                 )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = event.time,
+                    fontSize = 11.sp,
+                    color = colors.onSurfaceVariant,
+                )
+                if (failed) {
+                    Text(
+                        text = stringResource(R.string.history_filter_error),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.error,
+                    )
+                }
             }
         }
     }
