@@ -7261,6 +7261,8 @@ private fun HomeHeroPanel(
     active: Profile,
     sensors: SensorsStatus?,
     pendingLeft: Int,
+    lastUpdated: String,
+    refreshSeconds: Int,
     busy: Boolean,
     onShutdown: () -> Unit,
     onAbort: () -> Unit,
@@ -7315,6 +7317,12 @@ private fun HomeHeroPanel(
                             .joinToString(" · "),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.home_updated, lastUpdated) +
+                            " · alle $refreshSeconds s",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.outline,
                     )
                 }
             }
@@ -7580,32 +7588,14 @@ private fun HomeScreen(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusDot(
-                            color = statusColor(state.status),
-                            pulsing = state.status == PcStatus.ONLINE,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${statusLabel(state.status)} · ${active.name}",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.home_updated, lastUpdated) +
-                            " · alle $refreshSeconds s",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
                     Spacer(modifier = Modifier.height(12.dp))
                     HomeHeroPanel(
                         state = state,
                         active = active,
                         sensors = sensors,
                         pendingLeft = pendingLeft,
+                        lastUpdated = lastUpdated,
+                        refreshSeconds = refreshSeconds,
                         busy = busy,
                         onShutdown = onShutdown,
                         onAbort = onAbort,
@@ -9787,7 +9777,6 @@ private fun RoutinesPage(
                     onClick = {
                         templateToAdd = null
                         onCreateFromTemplate(template)
-
                     },
                 ) { Text(stringResource(R.string.routines_template_apply)) }
             },
