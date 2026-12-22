@@ -2,6 +2,7 @@ package com.example.pcsteuerung
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Spiele-Optimierung des Agenten: Spiele-Liste und Konfiguration.
@@ -232,3 +233,39 @@ fun withKillEntry(killList: List<String>, name: String, present: Boolean): List<
     if (present) return if (exists) killList else killList + entry
     return killList.filterNot { it.equals(entry, ignoreCase = true) }
 }
+
+// ---------------------------------------------------------------------------
+// RAM-Bereinigung: Ergebnis von `POST /clean-memory`
+// ---------------------------------------------------------------------------
+
+/** Vorher/Nachher-Belegung aus `POST /clean-memory` (in MB). */
+data class MemoryCleanResult(
+    val beforeUsedMb: Long,
+    val afterUsedMb: Long,
+    val freedMb: Long,
+)
+
+/**
+ * Antwort von `POST /clean-memory` auswerten. Der Wert `freed_mb` kommt vom
+ * Agenten; aeltere Agenten ohne dieses Feld werden aus vorher/nachher gerechnet.
+ */
+fun parseMemoryCleanResult(body: String): MemoryCleanResult? {
+    if (body.startsWith("HTTP ")) return null
+    return runCatching {
+        val json = JSONObject(body.trim())
+        val before = json.optLong("before_used_mb", -1L)
+        val after = json.optLong("used_mb", -1L)
+        if (before < 0 || after < 0) return@runCatching null
+        val freed = if (json.has("freed_mb")) {
+            json.optLong("freed_mb", 0L)
+        } else {
+            (before - after).coerceAtLeast(0L)
+        }
+        MemoryCleanResult(before, after, freed.coerceAtLeast(0L))
+    }.getOrNull()
+}
+
+/** RAM-Menge deutsch formatieren: unter 1 GB in MB, sonst in GB mit Komma. */
+fun formatMemoryMb(mb: Long): String =
+    if (mb >= 1024) String.format(Locale.GERMANY, "%.1f GB", mb / 1024.0) else "$mb MB"
+

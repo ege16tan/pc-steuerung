@@ -20,7 +20,7 @@ class GamesTest {
         val body = """
             {"scanned_at":"2026-01-01 10:00:00","games":[
               {"name":"Cyberpunk 2077","exe":"D:\\Games\\Cyberpunk.exe","source":"Steam",
-               "running":true,"hidden":false},
+               "running":true,"hidden":false,"appid":1091500},
               {"name":"Alt","exe":"D:\\Games\\Alt.exe","source":"GOG","running":false,"hidden":true}
             ]}
         """
@@ -32,6 +32,8 @@ class GamesTest {
         assertTrue(games[0].running)
         assertFalse(games[0].hidden)
         assertTrue(games[1].hidden)
+        assertEquals(1091500, games[0].appId)
+        assertEquals(0, games[1].appId)
     }
 
     @Test
@@ -59,6 +61,7 @@ class GamesTest {
         assertFalse(games[0].hidden)
         assertFalse(games[0].running)
         assertEquals("", games[0].source)
+        assertEquals(0, games[0].appId)
     }
 
     @Test
@@ -264,6 +267,34 @@ class GamesTest {
         val list = listOf("Discord.exe")
         assertEquals(list, withKillEntry(list, "   ", present = true))
         assertEquals(listOf("Discord.exe"), withKillEntry(list, "discord.exe", present = true))
+    }
+
+    // ---------------- RAM-Bereinigung ----------------
+
+    @Test
+    fun `RAM-Ergebnis rechnet freigegebenen Speicher aus und formatiert ihn`() {
+        val result = parseMemoryCleanResult(
+            """{"before_used_mb":20480,"used_mb":15360,"freed_mb":5120,"admin":true}"""
+        )
+        assertEquals(20480L, result?.beforeUsedMb)
+        assertEquals(15360L, result?.afterUsedMb)
+        assertEquals(5120L, result?.freedMb)
+        assertEquals("5,0 GB", formatMemoryMb(5120))
+        assertEquals("20,0 GB", formatMemoryMb(20480))
+        assertEquals("512 MB", formatMemoryMb(512))
+        // Aelterer Agent ohne freed_mb: Differenz selbst rechnen.
+        assertEquals(
+            5120L,
+            parseMemoryCleanResult("""{"before_used_mb":20480,"used_mb":15360}""")?.freedMb,
+        )
+        // Ist der Verbrauch gestiegen, wird nichts "freigegeben".
+        assertEquals(
+            0L,
+            parseMemoryCleanResult("""{"before_used_mb":1000,"used_mb":1200}""")?.freedMb,
+        )
+        assertNull(parseMemoryCleanResult("HTTP 500: kaputt"))
+        assertNull(parseMemoryCleanResult(""))
+        assertNull(parseMemoryCleanResult("kein json"))
     }
 
     // ---------------- Ausgabe eines Plugins ----------------

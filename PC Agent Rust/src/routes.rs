@@ -82,6 +82,7 @@ struct Snapshot {
     pending_seconds: i64,
     credentials: Option<crate::app::Credentials>,
     webui_enabled: bool,
+    memory_clean: Option<crate::app::MemoryCleanNotice>,
 }
 
 fn snapshot(app: &App) -> Snapshot {
@@ -91,6 +92,7 @@ fn snapshot(app: &App) -> Snapshot {
         pending_seconds: guard.pending_seconds,
         credentials: guard.credentials.clone(),
         webui_enabled: guard.webui_enabled,
+        memory_clean: guard.memory_clean.clone(),
     }
 }
 
@@ -728,6 +730,7 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
         "wol_enabled": wol,
         "setup_required": snap.credentials.is_none(),
         "cors_origins": app.live.origins(),
+        "memory_clean": snap.memory_clean,
     })
 }
 
@@ -786,6 +789,23 @@ pub async fn clean_memory_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> 
     let (trimmed, system_cache, modified, standby, standby_prio0, registry, combined, volume, admin) = result;
     // Metrik NACH dem Bereinigen lesen
     let after = crate::metrics::read(&app.metrics);
+    let freed_mb = before.ram_used_mb.saturating_sub(after.ram_used_mb);
+    crate::app::record_memory_clean(&app, before.ram_used_mb, after.ram_used_mb, trimmed, admin);
+    {
+        let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+        log_event(
+            &app,
+            &mut guard,
+            "plugin",
+            &format!(
+                "RAM bereinigt: {} freigegeben ({} -> {} belegt)",
+                format_memory_mb(freed_mb),
+                format_memory_mb(before.ram_used_mb),
+                format_memory_mb(after.ram_used_mb),
+            ),
+            true,
+        );
+    }
     Json(json!({
         "admin": admin,
         "trimmed": trimmed,
@@ -800,7 +820,17 @@ pub async fn clean_memory_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> 
         "free_mb": after.ram_total_mb.saturating_sub(after.ram_used_mb),
         "before_used_mb": before.ram_used_mb,
         "before_free_mb": before.ram_total_mb.saturating_sub(before.ram_used_mb),
+        "freed_mb": freed_mb,
     })).into_response()
+}
+
+/// RAM-Menge fuer Meldungen: unter 1 GB in MB, sonst in GB mit Komma.
+fn format_memory_mb(mb: u64) -> String {
+    if mb >= 1024 {
+        format!("{:.1} GB", mb as f64 / 1024.0).replace('.', ",")
+    } else {
+        format!("{mb} MB")
+    }
 }
 
 /// GET /warnings — Warnregeln, aktive Warnungen und ausgeloeste Ereignisse

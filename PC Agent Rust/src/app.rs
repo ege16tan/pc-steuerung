@@ -179,6 +179,49 @@ pub struct InnerApp {
     pub events: VecDeque<Event>,
     pub credentials: Option<Credentials>,
     pub token_credentials: Option<TokenCredentials>,
+    /// Zaehler + letzte RAM-Bereinigung fuer die Windows-Benachrichtigung
+    /// (Desktop-App pollt /status und zeigt bei neuem `seq` einen Hinweis).
+    pub memory_clean_seq: u64,
+    pub memory_clean: Option<MemoryCleanNotice>,
+}
+
+/// Ergebnis der letzten RAM-Bereinigung (Teil von `GET /status`).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct MemoryCleanNotice {
+    pub seq: u64,
+    pub at_ms: u64,
+    pub before_used_mb: u64,
+    pub after_used_mb: u64,
+    pub freed_mb: u64,
+    pub trimmed: usize,
+    pub admin: bool,
+}
+
+/// Haelt eine abgeschlossene RAM-Bereinigung fest, damit die Desktop-App
+/// eine Windows-Benachrichtigung anzeigen kann (auch bei Start ueber Web-UI,
+/// Android oder das Optimierungs-Plugin).
+pub fn record_memory_clean(
+    app: &App,
+    before_used_mb: u64,
+    after_used_mb: u64,
+    trimmed: usize,
+    admin: bool,
+) {
+    let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+    guard.memory_clean_seq = guard.memory_clean_seq.wrapping_add(1);
+    let at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    guard.memory_clean = Some(MemoryCleanNotice {
+        seq: guard.memory_clean_seq,
+        at_ms,
+        before_used_mb,
+        after_used_mb,
+        freed_mb: before_used_mb.saturating_sub(after_used_mb),
+        trimmed,
+        admin,
+    });
 }
 
 /// Gesamter Agenten-Zustand (wird per Arc geteilt).
@@ -258,6 +301,8 @@ impl App {
                 events: VecDeque::new(),
                 credentials,
                 token_credentials,
+                memory_clean_seq: 0,
+                memory_clean: None,
             }),
             port,
             bind_host: bind_host_from_env(),

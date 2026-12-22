@@ -128,6 +128,8 @@ mod tests {
             events: VecDeque::new(),
             credentials: None,
             token_credentials: None,
+            memory_clean_seq: 0,
+            memory_clean: None,
         };
         for index in 0..60 {
             log_event(&app, &mut inner, "aktion", &index.to_string(), true);

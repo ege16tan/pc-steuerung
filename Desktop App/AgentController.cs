@@ -6,12 +6,21 @@ using Microsoft.Win32;
 
 namespace PcSteuerung.Desktop;
 
+/// <summary>Letzte RAM-Bereinigung laut `GET /status` (fuer die Windows-Benachrichtigung).</summary>
+internal sealed record MemoryCleanNotice(
+    long Seq,
+    long BeforeUsedMb,
+    long AfterUsedMb,
+    long FreedMb,
+    int Trimmed);
+
 /// <summary>Antwort von `GET /status`, soweit die App sie braucht.</summary>
 internal sealed record ServiceStatus(
     string PowerPlan,
     int PendingShutdown,
     string BindAddress,
-    bool WebUiEnabled);
+    bool WebUiEnabled,
+    MemoryCleanNotice? MemoryClean);
 
 /// <summary>
 /// Antwort von `GET /mini/ping`. <see cref="LastStopSeconds"/> /
@@ -136,6 +145,32 @@ internal sealed class AgentController
             string body = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
             using JsonDocument document = JsonDocument.Parse(body);
             JsonElement root = document.RootElement;
+            MemoryCleanNotice? memoryClean = null;
+            if (root.TryGetProperty("memory_clean", out JsonElement clean) &&
+                clean.ValueKind == JsonValueKind.Object)
+            {
+                memoryClean = new MemoryCleanNotice(
+                    Seq: clean.TryGetProperty("seq", out JsonElement seq) &&
+                        seq.ValueKind == JsonValueKind.Number && seq.TryGetInt64(out long seqValue)
+                            ? seqValue
+                            : 0,
+                    BeforeUsedMb: clean.TryGetProperty("before_used_mb", out JsonElement before) &&
+                        before.ValueKind == JsonValueKind.Number && before.TryGetInt64(out long beforeValue)
+                            ? beforeValue
+                            : 0,
+                    AfterUsedMb: clean.TryGetProperty("after_used_mb", out JsonElement after) &&
+                        after.ValueKind == JsonValueKind.Number && after.TryGetInt64(out long afterValue)
+                            ? afterValue
+                            : 0,
+                    FreedMb: clean.TryGetProperty("freed_mb", out JsonElement freed) &&
+                        freed.ValueKind == JsonValueKind.Number && freed.TryGetInt64(out long freedValue)
+                            ? freedValue
+                            : 0,
+                    Trimmed: clean.TryGetProperty("trimmed", out JsonElement trimmed) &&
+                        trimmed.ValueKind == JsonValueKind.Number && trimmed.TryGetInt32(out int trimmedValue)
+                            ? trimmedValue
+                            : 0);
+            }
             return new ServiceStatus(
                 PowerPlan: root.TryGetProperty("power_plan", out JsonElement plan) &&
                     plan.ValueKind == JsonValueKind.String
@@ -151,7 +186,8 @@ internal sealed class AgentController
                         ? bind.GetString() ?? "0.0.0.0"
                         : "0.0.0.0",
                 WebUiEnabled: !root.TryGetProperty("webui_enabled", out JsonElement webui) ||
-                    webui.ValueKind != JsonValueKind.False);
+                    webui.ValueKind != JsonValueKind.False,
+                MemoryClean: memoryClean);
         }
         catch
         {

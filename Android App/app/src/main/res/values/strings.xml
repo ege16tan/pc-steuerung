@@ -441,6 +441,7 @@
     <string name="abort_triggered">Herunterfahren abgebrochen</string>
     <string name="games_scanned">Spiele gesucht</string>
     <string name="memory_cleaned">RAM bereinigt</string>
+    <string name="memory_cleaned_result">RAM bereinigt: %1$s freigegeben (%2$s → %3$s belegt)</string>
     <string name="shutdown_triggered">Herunterfahren ausgelöst</string>
     <string name="shutdown_planned">Herunterfahren in %1$d s geplant</string>
     <string name="shutdown_planned_hours">Herunterfahren in %1$d h geplant</string>

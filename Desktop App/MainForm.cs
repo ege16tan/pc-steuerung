@@ -140,6 +140,8 @@ internal sealed class MainForm : Form
     private bool _exitRequested;
     private bool _trayHintShown;
     private bool _externalStopDetected;
+    private bool _memoryCleanInitialized;
+    private long _lastMemoryCleanSeq;
 
     public MainForm(EventWaitHandle activation)
     {
@@ -686,6 +688,7 @@ internal sealed class MainForm : Form
         if (status != null)
         {
             _startingSince = default;
+            HandleMemoryCleanNotice(status.MemoryClean);
             // Web-UI-Zustand kommt vom Agenten (webui.json) - nur Anzeige-Cache.
             _webUiEnabled = status.WebUiEnabled;
             if (_settings.WebUiEnabled != status.WebUiEnabled)
@@ -1095,11 +1098,50 @@ internal sealed class MainForm : Form
         {
             Warn($"RAM bereinigen fehlgeschlagen: {error}");
         }
-        else
-        {
-            _tray.ShowBalloonTip(3000, "PC Steuerung", "RAM bereinigt.", ToolTipIcon.Info);
-        }
+        // Die Windows-Benachrichtigung mit der freigegebenen Menge kommt aus
+        // HandleMemoryCleanNotice (ueber GET /status) - so erscheint sie auch,
+        // wenn die Bereinigung ueber Web-UI, Android oder das Plugin lief.
         await PollAsync();
+    }
+
+    /// <summary>
+    /// Zeigt eine Windows-Benachrichtigung (Tray-Balloon), sobald der Agent
+    /// eine neue RAM-Bereinigung meldet. Der erste Stand nach dem Start setzt
+    /// nur die Vergleichsbasis, damit alte Bereinigungen nicht erneut klingeln.
+    /// </summary>
+    private void HandleMemoryCleanNotice(MemoryCleanNotice? notice)
+    {
+        if (!_memoryCleanInitialized)
+        {
+            _memoryCleanInitialized = true;
+            _lastMemoryCleanSeq = notice?.Seq ?? 0;
+            return;
+        }
+        if (notice is null || notice.Seq <= 0 || notice.Seq == _lastMemoryCleanSeq)
+        {
+            return;
+        }
+        // Seq kann nach einem Agent-Neustart wieder bei 1 beginnen.
+        _lastMemoryCleanSeq = notice.Seq;
+        string message = $"RAM bereinigt: {FormatMemoryAmount(notice.FreedMb)} freigegeben " +
+            $"({FormatMemoryAmount(notice.BeforeUsedMb)} \u2192 " +
+            $"{FormatMemoryAmount(notice.AfterUsedMb)} belegt)";
+        _tray.ShowBalloonTip(
+            6000,
+            "PC Steuerung \u2013 RAM bereinigt",
+            message,
+            ToolTipIcon.Info);
+    }
+
+    private static string FormatMemoryAmount(long mb)
+    {
+        System.Globalization.CultureInfo culture =
+            System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        if (mb >= 1024)
+        {
+            return (mb / 1024.0).ToString("0.0", culture) + " GB";
+        }
+        return mb.ToString("N0", culture) + " MB";
     }
 
     private void OpenWebUi()

@@ -1997,6 +1997,46 @@ fun MainApp(
     }
 
     /**
+     * "RAM bereinigen" mit ehrlicher Rueckmeldung: Der Agent liefert vorher/
+     * nachher; die Meldung nennt den tatsaechlich freigegebenen Speicher.
+     */
+    fun cleanMemoryNow() {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        httpCall(active.base, "/clean-memory", active.authHeader(), "POST")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "RAM-Bereinigung fehlgeschlagen", e)
+                        "Nicht erreichbar: ${e.message ?: "Fehler"}"
+                    }
+                }
+                val failed = result.startsWith("HTTP ") || result.startsWith("Nicht")
+                message = if (failed) {
+                    result
+                } else {
+                    val cleaned = parseMemoryCleanResult(result)
+                    if (cleaned != null) {
+                        context.getString(
+                            R.string.memory_cleaned_result,
+                            formatMemoryMb(cleaned.freedMb),
+                            formatMemoryMb(cleaned.beforeUsedMb),
+                            formatMemoryMb(cleaned.afterUsedMb),
+                        )
+                    } else {
+                        context.getString(R.string.memory_cleaned)
+                    }
+                }
+                gamesRefresh++
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /**
      * Steam-Status: zuerst `GET /steam`, sonst die reine Download-Liste von
      * `GET /downloads`. Fehlt beides (alter Agent, 404), bleibt [steam] null -
      * Kachel und Seite zeigen dann "nicht verfuegbar".

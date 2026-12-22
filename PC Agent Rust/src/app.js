@@ -3233,8 +3233,8 @@ async function runAction(action) {
   state.busy = true;
   renderPlugin();
   try {
-    await action();
-    clearBanner();
+    const keepBanner = await action();
+    if (keepBanner !== false) clearBanner();
   } catch (error) {
     if (error && error.status && error.status !== 401) {
       showBanner('Aktion fehlgeschlagen: ' + error.message, 'warn');
@@ -3332,11 +3332,55 @@ async function cleanMemory() {
     danger: false,
   });
   if (!ok) return;
-  await api('/clean-memory', { method: 'POST' });
+  // Optional: Browser-Benachrichtigung direkt in der Nutzer-Geste anfragen.
+  if ('Notification' in window && Notification.permission === 'default') {
+    try {
+      Notification.requestPermission().catch(() => {});
+    } catch (error) {
+      // Benachrichtigung ist optional; der Banner unten reicht als Rueckmeldung.
+    }
+  }
+  const result = await api('/clean-memory', { method: 'POST' });
   await refreshMetrics();
+  const before = Number(result && result.before_used_mb);
+  const after = Number(result && result.used_mb);
+  const hasNumbers = Number.isFinite(before) && Number.isFinite(after);
+  const freed = result && typeof result.freed_mb === 'number'
+    ? Math.max(0, result.freed_mb)
+    : (hasNumbers ? Math.max(0, before - after) : 0);
+  const message = hasNumbers
+    ? 'RAM bereinigt: ' + memoryAmount(freed) + ' freigegeben (' +
+      memoryAmount(before) + ' → ' + memoryAmount(after) + ' belegt)'
+    : 'RAM bereinigt.';
+  showBanner(message, 'ok');
+  window.setTimeout(() => {
+    const banner = $('banner');
+    if (banner && !banner.hidden && banner.textContent === message) clearBanner();
+  }, 10000);
+  notifyRamCleaned(message);
+  // Banner stehen lassen: runAction wuerde ihn direkt nach der Aktion leeren.
+  return false;
+}
+
+/// RAM-Menge deutsch formatieren: unter 1 GB in MB, sonst in GB mit Komma.
+function memoryAmount(mb) {
+  const value = Number(mb) || 0;
+  if (value >= 1024) return num1(value / 1024) + ' GB';
+  return Math.round(value) + ' MB';
+}
+
+/// Zusaetzliche Browser-Benachrichtigung, falls der Nutzer sie erlaubt hat.
+function notifyRamCleaned(message) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    new Notification('PC Steuerung – RAM bereinigt', { body: message });
+  } catch (error) {
+    // Banner bleibt als Rueckmeldung sichtbar.
+  }
 }
 
 /* ---------------- Daten holen ---------------- */
+
 
 /// CPU-/RAM-Verlauf fortschreiben (Polling und SSE-Rundruf nutzen dieselbe Liste).
 function recordMetrics(data) {

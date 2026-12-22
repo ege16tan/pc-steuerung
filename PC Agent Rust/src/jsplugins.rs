@@ -2387,6 +2387,13 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
             let _timeout = Duration::from_secs(30);
             let result = match handle.join().map_err(|_| "Thread panic".to_string()) {
                 Ok((res, before, after)) => {
+                    crate::app::record_memory_clean(
+                        &app_for_emit,
+                        before.ram_used_mb,
+                        after.ram_used_mb,
+                        res.0,
+                        res.8,
+                    );
                     let _ = crate::jsplugins::emit_event(&app_for_emit, &plugin_id, "memoryCleanDone", json!({
                         "trimmed": res.0,
                         "system_cache": res.1,
@@ -2416,6 +2423,7 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
                         "free_mb": after.ram_total_mb.saturating_sub(after.ram_used_mb),
                         "before_used_mb": before.ram_used_mb,
                         "before_free_mb": before.ram_total_mb.saturating_sub(before.ram_used_mb),
+                        "freed_mb": before.ram_used_mb.saturating_sub(after.ram_used_mb),
                     }))
                 }
                 Err(e) => {
