@@ -112,6 +112,13 @@ class CoreTest {
     }
 
     @Test
+    fun statusRateLimitExplainsRetry() {
+        val state = parseStatus("HTTP 429: Zu viele Anmeldeversuche")
+        assertEquals(PcStatus.ERROR, state.status)
+        assertTrue(state.text.contains("60 Sekunden"))
+    }
+
+    @Test
     fun status_mapsOtherHttpError() {
         val state = parseStatus("HTTP 500: kaputt")
         assertEquals(PcStatus.ERROR, state.status)

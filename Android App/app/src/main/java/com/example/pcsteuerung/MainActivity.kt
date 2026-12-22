@@ -952,7 +952,7 @@ fun SetupScreen(profile: Profile, onSave: (Profile) -> Unit, onCancel: (() -> Un
             testResult = null
             val result = withContext(Dispatchers.IO) {
                 try {
-                    val body = httpCall("http://${host.trim()}:${port.trim()}", "/status", null)
+                    val body = httpCall("http://${host.trim()}:${port.trim()}", "/setup-status", null)
                     if (body.startsWith("HTTP ")) body else "Erreichbar: der PC antwortet."
                 } catch (e: Exception) {
                     "Nicht erreichbar: ${e.message ?: "Fehler"}"
@@ -7337,7 +7337,11 @@ private fun HomeHeroPanel(
                 Text(active.name, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Icon(ExpressiveIcons.Monitor, contentDescription = null, modifier = Modifier.size(65.dp).graphicsLayer { rotationZ = -8f }, tint = colors.onPrimaryContainer.copy(alpha = 0.30f))
             }
-            Text(planText, style = MaterialTheme.typography.bodyLarge)
+            if (state.status == PcStatus.ERROR) {
+                Text(state.text, style = MaterialTheme.typography.bodyLarge)
+            } else {
+                Text(planText, style = MaterialTheme.typography.bodyLarge)
+            }
             Text(stringResource(R.string.home_updated, lastUpdated), style = MaterialTheme.typography.bodySmall)
             if (pendingLeft > 0) {
                 Text(stringResource(R.string.home_countdown, fmtDuration(pendingLeft)), style = MaterialTheme.typography.titleMedium)
