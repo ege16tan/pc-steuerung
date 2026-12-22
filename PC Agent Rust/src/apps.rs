@@ -54,8 +54,6 @@ const SYSTEM_PROCESSES: &[&str] = &[
     "unsecapp",
     "WUDFHost",
     "audiodg",
-    "spoolsv",
-    "winlogon",
     "Taskmgr",
     "SecurityHealthHost",
     "SgrmBroker",
@@ -65,7 +63,6 @@ const SYSTEM_PROCESSES: &[&str] = &[
     "SearchIndexer",
     "SearchProtocolHost",
     "SearchFilterHost",
-    "unsecapp",
 ];
 
 /// Muster fuer typische Hintergrund-Apps, die man beim Spielen schliessen kann.
