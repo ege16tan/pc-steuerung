@@ -190,10 +190,10 @@ mod tests {
         let state = Mutex::new(MetricsState::default());
         let first = read(&state);
         assert!(first.cpu_percent.is_none(), "erste Anfrage liefert noch keinen Wert");
-        assert!(first.ram_percent >= 0.0 && first.ram_percent <= 100.0);
+        assert!((0.0..=100.0).contains(&first.ram_percent));
         let second = read(&state);
         if let Some(percent) = second.cpu_percent {
-            assert!(percent >= 0.0 && percent <= 100.0);
+            assert!((0.0..=100.0).contains(&percent));
         }
         assert!(second.cpu_cores > 0 || cfg!(not(windows)));
     }

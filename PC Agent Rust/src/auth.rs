@@ -509,7 +509,7 @@ mod tests {
         let app = test_app("lan-open");
         let mut parts = parts_from(std::net::IpAddr::from([192, 168, 1, 50]));
         let denied = Auth::from_request_parts(&mut parts, &app).await;
-        let denied = denied.err().expect("LAN ohne Zugangsdaten muss abgelehnt werden");
+        let denied = denied.expect_err("LAN ohne Zugangsdaten muss abgelehnt werden");
         assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
         // Auch schreibende Extractor-Pruefung bleibt zu.
         let mut parts = parts_from(std::net::IpAddr::from([192, 168, 1, 50]));
