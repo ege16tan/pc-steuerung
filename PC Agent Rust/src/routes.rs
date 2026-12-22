@@ -1091,7 +1091,7 @@ pub async fn plugin_install(
 ) -> Response {
     let worker = Arc::clone(&app);
     let wanted = id.clone();
-    let result = tokio::task::spawn_blocking(move || crate::jsplugins::install_from_catalog(&worker, &wanted))
+    let result = tokio::task::spawn_blocking(move || crate::jsplugins::install_from_store(&worker, &wanted))
         .await
         .unwrap_or_else(|error| Err(format!("Abbruch: {error}")));
     match result {
@@ -1216,31 +1216,98 @@ pub async fn plugin_settings_set(
     }
 }
 
-/// GET /plugin-catalog — was der Marktplatz anbietet.
+/// GET /plugin-catalog und GET /plugin-bundles — Marktplatz aus dem lokalen
+/// Plugin-Store (ohne Code, ohne Netz).
 pub async fn plugin_catalog_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
+    Json(crate::jsplugins::store_listing(&app)).into_response()
+}
+
+/// GET /plugin-bundles/{id} — Paket-JSON aus dem lokalen Store, exakt wie gespeichert.
+pub async fn plugin_bundle_store(
+    State(app): State<SharedApp>,
+    Path(id): Path<String>,
+    _auth: Auth,
+) -> Response {
+    let Some(entry) = crate::jsplugins::index_entry(&app, &id) else {
+        return error_response(StatusCode::NOT_FOUND, format!("Paket '{id}' ist nicht im Store"));
+    };
+    match crate::jsplugins::read_package(&app, &entry) {
+        Ok(text) => ([(axum::http::header::CONTENT_TYPE, "application/json")], text).into_response(),
+        Err(message) => error_response(StatusCode::INTERNAL_SERVER_ERROR, message),
+    }
+}
+
+/// POST /plugin-bundles/{id}/import — Plugin-Paket in den lokalen Store
+/// importieren (z. B. vom Android-Cache), ohne es zu installieren.
+pub async fn plugin_bundle_import(
+    State(app): State<SharedApp>,
+    Path(id): Path<String>,
+    _auth: WriteAuth,
+    Json(payload): Json<Value>,
+) -> Response {
+    let text = match serde_json::to_string(&payload) {
+        Ok(text) => text,
+        Err(error) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                format!("Paket konnte nicht serialisiert werden: {error}"),
+            )
+        }
+    };
+    let text_len = text.len();
     let worker = Arc::clone(&app);
-    let catalog = tokio::task::spawn_blocking(move || crate::jsplugins::catalog(&worker))
-        .await
-        .unwrap_or_default();
-    let installed: Vec<String> = crate::jsplugins::manifests(&app)
-        .into_iter()
-        .map(|manifest| manifest.id)
-        .collect();
-    let list: Vec<Value> = catalog
-        .into_iter()
-        .map(|entry| {
-            let installed_flag = installed.contains(&entry.id);
-            json!({
+    let wanted = id.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        crate::jsplugins::import_bundle(&worker, &wanted, &text)
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("Abbruch: {error}")));
+    match result {
+        Ok(entry) => {
+            let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+            log_event(
+                &app,
+                &mut guard,
+                "plugin",
+                &format!("{} in Store importiert", entry.id),
+                true,
+            );
+            Json(json!({
+                "ok": true,
                 "id": entry.id,
                 "name": entry.name,
-                "description": entry.description,
                 "version": entry.version,
-                "installed": installed_flag,
-                "kind": "javascript",
-            })
-        })
-        .collect();
-    Json(json!({ "catalogVersion": 1, "plugins": list })).into_response()
+                "sha256": entry.sha256,
+                "size": text_len,
+            }))
+            .into_response()
+        }
+        Err(message) => {
+            let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+            log_event(&app, &mut guard, "plugin", &message, false);
+            error_response(StatusCode::BAD_REQUEST, message)
+        }
+    }
+}
+
+/// POST /plugin-catalog/refresh — GitHub-Feed manuell in den Store holen (nur WriteAuth).
+pub async fn plugin_catalog_refresh(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
+    let worker = Arc::clone(&app);
+    let result = tokio::task::spawn_blocking(move || crate::jsplugins::refresh_store(&worker))
+        .await
+        .unwrap_or_else(|error| Err(format!("Abbruch: {error}")));
+    let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+    match result {
+        Ok(value) => {
+            let text = value["message"].as_str().unwrap_or("Plugin-Store aktualisiert").to_string();
+            log_event(&app, &mut guard, "plugin", &text, true);
+            Json(value).into_response()
+        }
+        Err(message) => {
+            log_event(&app, &mut guard, "plugin", &message, false);
+            error_response(StatusCode::BAD_GATEWAY, message)
+        }
+    }
 }
 
 /// POST /plugins/{id}/start?game=&auto= — Plugin starten (nur auf Knopfdruck).

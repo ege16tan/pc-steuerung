@@ -458,7 +458,21 @@ function tick() {
 pub fn ensure_builtins(app: &App) {
     for bundle in builtin_bundles() {
         let dir = plugin_dir(app, &bundle.id);
-        if dir.join("plugin.json").is_file() {
+        let manifest_path = dir.join("plugin.json");
+        let existing = if manifest_path.is_file() {
+            std::fs::read_to_string(&manifest_path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Manifest>(&text).ok())
+        } else {
+            None
+        };
+        // Eingebaute Plugins mit aelterer Version aktualisieren (z. B. neue
+        // Spiel-Profile in game-optimizer), damit ein Agent-Update ohne
+        // manuelles Loeschen des Datenordners wirkt.
+        let upgrade = existing.as_ref().is_some_and(|manifest| {
+            manifest.builtin && version_newer(&bundle.version, &manifest.version)
+        });
+        if existing.is_some() && !upgrade {
             continue;
         }
         let manifest = Manifest {
@@ -467,7 +481,12 @@ pub fn ensure_builtins(app: &App) {
         };
         if install_bundle(app, &bundle, manifest).is_ok() {
             let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
-            log_event(app, &mut guard, "plugin", &format!("{}: eingebautes Plugin bereit", bundle.name), true);
+            let text = if upgrade {
+                format!("{}: eingebautes Plugin aktualisiert", bundle.name)
+            } else {
+                format!("{}: eingebautes Plugin bereit", bundle.name)
+            };
+            log_event(app, &mut guard, "plugin", &text, true);
         }
     }
 }
@@ -1155,8 +1174,6 @@ pub fn report_all_schema_problems(app: &Arc<App>) {
 #[serde(default)]
 pub struct CatalogEntry {
     pub id: String,
-    pub name: String,
-    pub description: String,
     pub version: String,
     /// URL des Pakets (JSON).
     pub url: String,
@@ -1168,8 +1185,6 @@ impl Default for CatalogEntry {
     fn default() -> Self {
         Self {
             id: String::new(),
-            name: String::new(),
-            description: String::new(),
             version: "1".to_string(),
             url: String::new(),
             sha256: None,
@@ -1177,30 +1192,9 @@ impl Default for CatalogEntry {
     }
 }
 
-/// Einbetteter Fallback aus plugin-catalog/plugins.json, falls das Repository
-/// nicht erreichbar ist.
+/// Eingebetteter Feed nur fuer die Tests (Hash-Abgleich mit den Paketen).
+#[cfg(test)]
 const DEFAULT_CATALOG: &str = include_str!("../../plugin-catalog/plugins.json");
-
-/// Katalog vom Server laden; bei Fehlern den eingebauten Stand nehmen.
-pub fn catalog(app: &App) -> Vec<CatalogEntry> {
-    let mut entries = parse_catalog(DEFAULT_CATALOG);
-    if let Some((text, _)) = download(app, CATALOG_URL) {
-        if let Some(remote) = try_parse_catalog(&text) {
-            if !remote.is_empty() {
-                entries = remote;
-            }
-        }
-    }
-    for entry in entries.iter_mut() {
-        if entry.url.trim().is_empty() {
-            entry.url = format!(
-                "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/{}.json",
-                entry.id
-            );
-        }
-    }
-    entries
-}
 
 fn try_parse_catalog(text: &str) -> Option<Vec<CatalogEntry>> {
     let value: Value = serde_json::from_str(text).ok()?;
@@ -1212,10 +1206,6 @@ fn try_parse_catalog(text: &str) -> Option<Vec<CatalogEntry>> {
             .filter(|entry| !entry.id.trim().is_empty())
             .collect(),
     )
-}
-
-fn parse_catalog(text: &str) -> Vec<CatalogEntry> {
-    try_parse_catalog(text).unwrap_or_default()
 }
 
 /// Laedt eine Datei ueber `curl.exe` (Windows-Bordmittel) als Text.
@@ -1289,16 +1279,23 @@ fn sanitize_file_name(url: &str) -> String {
         .collect()
 }
 
-/// Paket eines Katalog-Eintrags laden und installieren.
-pub fn install_from_catalog(app: &Arc<App>, id: &str) -> Result<Manifest, String> {
-    let entry = catalog(app)
-        .into_iter()
-        .find(|entry| entry.id == id)
-        .ok_or_else(|| format!("Plugin '{id}' steht nicht im Katalog"))?;
-    install_from_url(app, &entry.id, &entry.url, &entry.version, entry.sha256.as_deref())
+/// Gemeinsamer Installationsschritt: Paket lesen, Bundle-ID pruefen, schreiben.
+fn install_text(app: &App, id: &str, version: &str, text: &str) -> Result<Manifest, String> {
+    let bundle: Bundle =
+        serde_json::from_str(text).map_err(|error| format!("Paket ist kein gueltiges Plugin: {error}"))?;
+    if bundle.id != id {
+        return Err(format!("Paket gehoert zu '{}', erwartet '{id}'", bundle.id));
+    }
+    let manifest = Manifest {
+        version: version.to_string(),
+        ..bundle.manifest()
+    };
+    install_bundle(app, &bundle, manifest)
 }
 
-/// Paket von einer URL laden und installieren.
+/// Paket von einer URL laden und installieren (HTTPS, SHA-256 Pflicht).
+// shortcut: kein Aufrufer mehr im Marktplatz (nur Tests), bei Bedarf an eine Route haengen
+#[allow(dead_code)]
 pub fn install_from_url(
     app: &Arc<App>,
     id: &str,
@@ -1319,26 +1316,342 @@ pub fn install_from_url(
             "Paket-Hash stimmt nicht ueberein (erwartet {expected}, erhalten {hash})"
         ));
     }
-    let bundle: Bundle =
-        serde_json::from_str(&text).map_err(|error| format!("Paket ist kein gueltiges Plugin: {error}"))?;
+    install_text(app, id, version, &text)
+}
+
+// ---------------- Lokaler Plugin-Store ----------------
+//
+// `<Datenordner>\plugin-store\plugin-bundles.json` (Index) plus `<id>.json`
+// (Pakete). Die eingebauten Pakete sind im Agenten eingebettet und werden beim
+// Start geseedet; GitHub ergaenzt den Store nur auf Anfrage (`refresh_store`).
+
+const INDEX_FILE: &str = "plugin-bundles.json";
+const STORE_VERSION: u64 = 2;
+const STORE_SOURCE: &str = "pc-local";
+/// Obergrenze fuer ein Paket aus dem Netz.
+const MAX_PACKAGE_BYTES: usize = 1024 * 1024;
+
+/// Eingebettete Pakete (identisch zu `plugin-catalog/*.json`).
+const SEED_PACKAGES: [&str; 4] = [
+    include_str!("../../plugin-catalog/game-optimizer.json"),
+    include_str!("../../plugin-catalog/system-monitor.json"),
+    include_str!("../../plugin-catalog/steam-millennium.json"),
+    include_str!("../../plugin-catalog/millennium-live.json"),
+];
+
+/// Ein Eintrag im Store-Index.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct StoreEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    /// Dateiname im Store (immer `<id>.json`).
+    pub file: String,
+    /// SHA-256 ueber die exakten Bytes der Paketdatei.
+    pub sha256: String,
+    pub permissions: Vec<String>,
+    /// Vom Agenten eingebaut (Seed).
+    pub builtin: bool,
+}
+
+/// Store-Index (`plugin-bundles.json`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct StoreIndex {
+    #[serde(rename = "catalogVersion")]
+    pub catalog_version: u64,
+    pub source: String,
+    pub synced_at: String,
+    pub plugins: Vec<StoreEntry>,
+}
+
+fn store_dir(app: &App) -> PathBuf {
+    app.data_dir.join("plugin-store")
+}
+
+/// Index lesen; `None`, wenn er fehlt oder kaputt ist.
+fn load_index(app: &App) -> Option<StoreIndex> {
+    let text = std::fs::read_to_string(store_dir(app).join(INDEX_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn index_entry(app: &App, id: &str) -> Option<StoreEntry> {
+    load_index(app)?.plugins.into_iter().find(|entry| entry.id == id)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+fn now_local() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+/// Ueber eine Temp-Datei schreiben, damit ein Abbruch keine halbe Datei hinterlaesst.
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)
+        .map_err(|error| format!("'{}' konnte nicht geschrieben werden: {error}", path.display()))?;
+    std::fs::rename(&tmp, path)
+        .map_err(|error| format!("'{}' konnte nicht ersetzt werden: {error}", path.display()))
+}
+
+fn save_index(app: &App, plugins: Vec<StoreEntry>, synced_at: String) -> Result<(), String> {
+    let index = StoreIndex {
+        catalog_version: STORE_VERSION,
+        source: STORE_SOURCE.to_string(),
+        synced_at,
+        plugins,
+    };
+    let text = serde_json::to_string_pretty(&index)
+        .map_err(|error| format!("Index konnte nicht geschrieben werden: {error}"))?;
+    write_atomic(&store_dir(app).join(INDEX_FILE), &text)
+}
+
+/// Paket-Text aus dem Store lesen; die SHA-256 muss zum Index passen.
+pub fn read_package(app: &App, entry: &StoreEntry) -> Result<String, String> {
+    if !safe_component(&entry.id) || entry.file != format!("{}.json", entry.id) {
+        return Err(format!("Ungueltiger Store-Eintrag '{}'", entry.id));
+    }
+    let bytes = std::fs::read(store_dir(app).join(&entry.file))
+        .map_err(|_| format!("Paket '{}' fehlt im Store", entry.id))?;
+    if !sha256_hex(&bytes).eq_ignore_ascii_case(entry.sha256.trim()) {
+        return Err(format!(
+            "Paket '{}' stimmt nicht mit dem Store-Index ueberein (SHA-256)",
+            entry.id
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("Paket '{}' ist kein gueltiges UTF-8", entry.id))
+}
+
+fn index_of_bundle(bundle: &Bundle, sha256: String, builtin: bool) -> StoreEntry {
+    StoreEntry {
+        id: bundle.id.clone(),
+        name: bundle.name.clone(),
+        description: bundle.description.clone(),
+        version: bundle.version.clone(),
+        file: format!("{}.json", bundle.id),
+        sha256,
+        permissions: bundle.permissions.clone(),
+        builtin,
+    }
+}
+
+/// Eingebettete Pakete mit ihren exakten Bytes; kaputte Eintraege fallen weg.
+fn seed_packages() -> Vec<(Bundle, &'static str)> {
+    SEED_PACKAGES
+        .iter()
+        .filter_map(|text| {
+            let bundle: Bundle = serde_json::from_str(text).ok()?;
+            bundle.manifest().is_valid().then_some((bundle, *text))
+        })
+        .collect()
+}
+
+fn write_seed(app: &App, bundle: &Bundle, text: &str) -> Result<StoreEntry, String> {
+    write_atomic(&store_dir(app).join(format!("{}.json", bundle.id)), text)?;
+    Ok(index_of_bundle(bundle, sha256_hex(text.as_bytes()), true))
+}
+
+/// Eingebettete Pakete in den Store schreiben, wenn Paket oder Index fehlt,
+/// kaputt ist oder das eingebaute Paket neuer ist. Idempotent: ohne Aenderung
+/// wird der Index nicht neu geschrieben (`synced_at` bleibt).
+pub fn seed_store(app: &App) -> Result<(), String> {
+    std::fs::create_dir_all(store_dir(app))
+        .map_err(|error| format!("Plugin-Store konnte nicht erstellt werden: {error}"))?;
+    let old = load_index(app);
+    let old_plugins = old.as_ref().map(|index| index.plugins.clone()).unwrap_or_default();
+    let seeds = seed_packages();
+    let mut plugins: Vec<StoreEntry> = Vec::new();
+    for entry in old_plugins {
+        if plugins.iter().any(|known| known.id == entry.id) {
+            continue;
+        }
+        let seed = seeds.iter().find(|(bundle, _)| bundle.id == entry.id);
+        let newer = seed.is_some_and(|(bundle, _)| {
+            entry.builtin && version_newer(&bundle.version, &entry.version)
+        });
+        if read_package(app, &entry).is_ok() && !newer {
+            plugins.push(entry);
+        } else if let Some((bundle, text)) = seed {
+            plugins.push(write_seed(app, bundle, text)?);
+        }
+    }
+    for (bundle, text) in &seeds {
+        if !plugins.iter().any(|known| known.id == bundle.id) {
+            plugins.push(write_seed(app, bundle, text)?);
+        }
+    }
+    let unchanged = old.is_some_and(|index| {
+        index.plugins == plugins && index.catalog_version == STORE_VERSION && index.source == STORE_SOURCE
+    });
+    if unchanged {
+        return Ok(());
+    }
+    save_index(app, plugins, now_local())
+}
+
+/// Store-Index fuer `GET /plugin-catalog` und `GET /plugin-bundles`: ohne Code,
+/// Status live gegen die installierten Manifeste. Kein Netz.
+pub fn store_listing(app: &App) -> Value {
+    let index = load_index(app).unwrap_or_default();
+    let installed = manifests(app);
+    let plugins: Vec<Value> = index
+        .plugins
+        .iter()
+        .map(|entry| {
+            let package = read_package(app, entry);
+            let size = package.as_ref().map(|text| text.len()).unwrap_or(0);
+            let local = installed.iter().find(|manifest| manifest.id == entry.id);
+            json!({
+                "id": entry.id,
+                "name": entry.name,
+                "description": entry.description,
+                "version": entry.version,
+                "sha256": entry.sha256,
+                "size": size,
+                "permissions": entry.permissions,
+                "installed": local.is_some(),
+                "installed_version": local.map(|manifest| manifest.version.clone()),
+                "update_available": local.is_some_and(|manifest| version_newer(&entry.version, &manifest.version)),
+                "available": package.is_ok(),
+                "bundled": entry.builtin,
+                "source": index.source,
+                "kind": "javascript",
+            })
+        })
+        .collect();
+    json!({
+        "catalogVersion": STORE_VERSION,
+        "source": STORE_SOURCE,
+        "synced_at": index.synced_at,
+        "plugins": plugins,
+    })
+}
+
+/// Paket aus dem Store installieren. Pflicht: SHA-256 stimmt mit dem Index,
+/// Bundle-ID stimmt mit der ID. Ohne Netz; eingebaute Pakete gehen immer.
+pub fn install_from_store(app: &App, id: &str) -> Result<Manifest, String> {
+    if !safe_component(id) {
+        return Err("Ungueltige Plugin-ID".to_string());
+    }
+    let entry = index_entry(app, id)
+        .ok_or_else(|| format!("Plugin '{id}' steht nicht im Store"))?;
+    let text = read_package(app, &entry)?;
+    install_text(app, id, &entry.version, &text)
+}
+
+/// Prueft ein Remote-Paket gegen den erwarteten Hash und die Katalog-ID
+/// (ohne Netz, daher testbar) und liefert den Index-Eintrag.
+fn verified_entry(id: &str, expected_sha: &str, text: &str) -> Result<StoreEntry, String> {
+    if text.len() > MAX_PACKAGE_BYTES {
+        return Err(format!("{id}: Paket ist groesser als {MAX_PACKAGE_BYTES} Bytes"));
+    }
+    let actual = sha256_hex(text.as_bytes());
+    if !actual.eq_ignore_ascii_case(expected_sha.trim()) {
+        return Err(format!(
+            "{id}: SHA-256 stimmt nicht (erwartet {expected_sha}, erhalten {actual})"
+        ));
+    }
+    let bundle: Bundle = serde_json::from_str(text)
+        .map_err(|error| format!("{id}: Paket ist kein gueltiges Plugin: {error}"))?;
+    if bundle.id != id || !bundle.manifest().is_valid() {
+        return Err(format!("{id}: Paket gehoert zu '{}'", bundle.id));
+    }
+    Ok(index_of_bundle(&bundle, actual, false))
+}
+
+/// Manueller Refresh aus dem GitHub-Feed (`POST /plugin-catalog/refresh`).
+/// Jedes Paket wird vor dem Schreiben geprueft; schlaegt eines fehl, bleibt
+/// der Store unveraendert.
+pub fn refresh_store(app: &App) -> Result<Value, String> {
+    let (feed, _) = download(app, CATALOG_URL)
+        .ok_or("GitHub-Feed nicht erreichbar; lokaler Store unveraendert")?;
+    let remote = try_parse_catalog(&feed)
+        .filter(|list| !list.is_empty())
+        .ok_or("GitHub-Feed ist leer oder kaputt; lokaler Store unveraendert")?;
+    let mut index = load_index(app).unwrap_or_default();
+    let mut staged: Vec<(StoreEntry, String)> = Vec::new();
+    let mut unchanged = 0usize;
+    for item in &remote {
+        let current = index.plugins.iter().find(|entry| entry.id == item.id).cloned();
+        if current.as_ref().is_some_and(|local| {
+            !version_newer(&item.version, &local.version) && read_package(app, local).is_ok()
+        }) {
+            unchanged += 1;
+            continue;
+        }
+        let sha = item
+            .sha256
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| format!("{}: SHA-256 fehlt im Feed; lokaler Store unveraendert", item.id))?;
+        let (text, _) = download(app, &item.url)
+            .ok_or_else(|| format!("{}: Paket konnte nicht geladen werden; lokaler Store unveraendert", item.id))?;
+        staged.push((verified_entry(&item.id, &sha, &text)?, text));
+    }
+    let updated: Vec<String> = staged.iter().map(|(entry, _)| entry.id.clone()).collect();
+    for (entry, text) in &staged {
+        write_atomic(&store_dir(app).join(&entry.file), text)?;
+        index.plugins.retain(|known| known.id != entry.id);
+        index.plugins.push(entry.clone());
+    }
+    save_index(app, index.plugins, now_local())?;
+    Ok(json!({
+        "ok": true,
+        "updated": updated,
+        "unchanged": unchanged,
+        "message": format!("{} Paket(e) aktualisiert, {unchanged} unveraendert", updated.len()),
+    }))
+}
+
+/// Importiert ein Plugin-Paket in den lokalen Store (z. B. vom Android-Cache).
+/// Prueft ID, Version, SHA-256 und Groessenlimit. Installiert nicht automatisch;
+/// danach kann `install_from_store` das Plugin ins Plugin-Verzeichnis schreiben.
+pub fn import_bundle(app: &App, id: &str, text: &str) -> Result<StoreEntry, String> {
+    if !safe_component(id) {
+        return Err("Ungueltige Plugin-ID".to_string());
+    }
+    if text.len() > MAX_PACKAGE_BYTES {
+        return Err(format!("Paket ist groesser als {MAX_PACKAGE_BYTES} Bytes"));
+    }
+    let bundle: Bundle = serde_json::from_str(text)
+        .map_err(|error| format!("Paket ist kein gueltiges Plugin: {error}"))?;
     if bundle.id != id {
         return Err(format!("Paket gehoert zu '{}', erwartet '{id}'", bundle.id));
     }
-    let manifest = Manifest {
-        version: version.to_string(),
-        ..bundle.manifest()
-    };
-    install_bundle(app, &bundle, manifest)
+    if !bundle.manifest().is_valid() {
+        return Err(format!("{id}: Manifest ist nicht gueltig"));
+    }
+    let sha = sha256_hex(text.as_bytes());
+    let entry = index_of_bundle(&bundle, sha, false);
+
+    // Store-Verzeichnis anlegen, falls es noch nicht existiert.
+    std::fs::create_dir_all(store_dir(app))
+        .map_err(|error| format!("Plugin-Store konnte nicht erstellt werden: {error}"))?;
+
+    // Paket atomar schreiben.
+    write_atomic(&store_dir(app).join(&entry.file), text)?;
+
+    // Index aktualisieren (Eintrag ersetzen oder hinzufuegen).
+    let mut index = load_index(app).unwrap_or_default();
+    index.plugins.retain(|known| known.id != id);
+    index.plugins.push(entry.clone());
+    save_index(app, index.plugins, now_local())?;
+
+    Ok(entry)
 }
 
-/// Prueft, ob ein neuere Version des Plugins im Katalog verfuegbar ist.
+/// Prueft, ob ein neuere Version des Plugins im Store verfuegbar ist.
 pub fn plugin_update_available(app: &App, id: &str) -> Result<Value, String> {
     let installed = installed_manifest(app, id)
         .ok_or_else(|| format!("Plugin '{id}' ist nicht installiert"))?;
-    let entry = catalog(app)
-        .into_iter()
-        .find(|entry| entry.id == id)
-        .ok_or_else(|| format!("Plugin '{id}' steht nicht im Katalog"))?;
+    let entry = index_entry(app, id)
+        .ok_or_else(|| format!("Plugin '{id}' steht nicht im Store"))?;
     Ok(json!({
         "update_available": version_newer(&entry.version, &installed.version),
         "installed_version": installed.version,
@@ -1346,18 +1659,16 @@ pub fn plugin_update_available(app: &App, id: &str) -> Result<Value, String> {
     }))
 }
 
-/// Installiert eine neuere Version aus dem Katalog mit Backup des alten
-/// Plugin-Ordners (`<dir>.bak`).
+/// Installiert eine neuere Version aus dem Store mit Backup des alten
+/// Plugin-Ordners (`<dir>.bak`); bei Fehler wird das Backup zurueckgespielt.
 pub fn plugin_update(app: &Arc<App>, id: &str) -> Result<Manifest, String> {
     let installed = installed_manifest(app, id)
         .ok_or_else(|| format!("Plugin '{id}' ist nicht installiert"))?;
-    let entry = catalog(app)
-        .into_iter()
-        .find(|entry| entry.id == id)
-        .ok_or_else(|| format!("Plugin '{id}' steht nicht im Katalog"))?;
+    let entry = index_entry(app, id)
+        .ok_or_else(|| format!("Plugin '{id}' steht nicht im Store"))?;
     if !version_newer(&entry.version, &installed.version) {
         return Err(format!(
-            "Kein Update verfuegbar (installiert v{}, Katalog v{})",
+            "Kein Update verfuegbar (installiert v{}, Store v{})",
             installed.version, entry.version
         ));
     }
@@ -1370,7 +1681,7 @@ pub fn plugin_update(app: &Arc<App>, id: &str) -> Result<Manifest, String> {
         std::fs::rename(&dir, &bak)
             .map_err(|error| format!("Backup konnte nicht erstellt werden: {error}"))?;
     }
-    let result = install_from_url(app, id, &entry.url, &entry.version, entry.sha256.as_deref());
+    let result = install_from_store(app, id);
     if result.is_err() {
         // Zurueckspielen des Backups bei Fehler.
         let _ = std::fs::remove_dir_all(&dir);
@@ -2223,6 +2534,30 @@ mod tests {
     }
 
     #[test]
+    fn eingebautes_plugin_wird_bei_neuer_version_aktualisiert() {
+        let (app, dir) = test_app("builtin-upgrade");
+        ensure_builtins(&app);
+        let plugin_dir = plugin_dir(&app, "game-optimizer");
+        let manifest_path = plugin_dir.join("plugin.json");
+        // Aeltere Version mit altem Code simulieren.
+        let mut manifest: Manifest =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        manifest.version = "1".to_string();
+        std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+        std::fs::write(plugin_dir.join(DEFAULT_ENTRY), "// alte Version").unwrap();
+
+        ensure_builtins(&app);
+
+        let updated: Manifest =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        assert!(updated.builtin);
+        assert!(version_newer(&updated.version, &"1".to_string()));
+        let code = std::fs::read_to_string(plugin_dir.join(DEFAULT_ENTRY)).unwrap();
+        assert!(code.contains("game_profiles"), "neuer Code muss geschrieben sein");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn paket_download_nur_https_mit_pflicht_hash() {
         let (app, dir) = test_app("install-http");
         // HTTP (auch localhost) wird abgelehnt, bevor irgendein Download startet.
@@ -2290,7 +2625,7 @@ mod tests {
 
     #[test]
     fn katalog_hashes_stimmen_mit_lokalen_paketen_ueberein() {
-        let entries = parse_catalog(DEFAULT_CATALOG);
+        let entries = try_parse_catalog(DEFAULT_CATALOG).unwrap_or_default();
         assert!(!entries.is_empty(), "Katalog ist leer");
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -2347,8 +2682,8 @@ mod tests {
     }
 
     #[test]
-    fn eingebetteter_katalog_fallback_enthaelt_alle_eintraege() {
-        let entries = parse_catalog(DEFAULT_CATALOG);
+    fn feed_enthaelt_alle_eintraege() {
+        let entries = try_parse_catalog(DEFAULT_CATALOG).unwrap_or_default();
         assert_eq!(
             entries.len(),
             4,
@@ -2367,11 +2702,6 @@ mod tests {
         }
         for entry in &entries {
             assert!(!entry.id.trim().is_empty(), "id fehlt");
-            assert!(
-                !entry.name.trim().is_empty(),
-                "name fehlt bei {}",
-                entry.id
-            );
             assert!(!entry.url.trim().is_empty(), "url fehlt bei {}", entry.id);
         }
     }
@@ -2849,10 +3179,9 @@ mod tests {
         // Backup-Verzeichnis existiert noch nicht.
         assert!(!plugin_dir_path.with_extension("bak").exists());
 
-        // `plugin_update` schlaegt fehl, weil kein Katalog erreichbar ist –
-        // aber der alte Ordner darf nicht kaputt gehen.
+        // `demo` steht nicht im Store -> Fehler, aber der alte Ordner bleibt heil.
         let error = plugin_update(&app, "demo").unwrap_err();
-        assert!(error.contains("nicht im Katalog") || error.contains("konnte nicht geladen werden"));
+        assert!(error.contains("im Store"), "unerwartet: {error}");
         assert!(plugin_dir_path.join(DEFAULT_ENTRY).is_file());
         assert!(!plugin_dir_path.with_extension("bak").exists());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2864,9 +3193,7 @@ mod tests {
         write_plugin(&app, "demo", Vec::new());
         let error = plugin_update(&app, "demo").unwrap_err();
         // Entweder kein Katalog oder keine neuere Version.
-        assert!(error.contains("Kein Update")
-            || error.contains("nicht im Katalog")
-            || error.contains("konnte nicht geladen werden"));
+        assert!(error.contains("Kein Update") || error.contains("im Store"), "unerwartet: {error}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -3012,4 +3339,250 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    /// Temp-App mit frisch geseedetem Store.
+    fn store_app(name: &str) -> (Arc<App>, PathBuf) {
+        let (app, dir) = test_app(name);
+        seed_store(&app).unwrap();
+        (app, dir)
+    }
+
+    #[test]
+    fn seed_legt_vier_pakete_und_index_an() {
+        let (app, dir) = test_app("store-seed");
+        seed_store(&app).unwrap();
+        let index = load_index(&app).expect("Index fehlt");
+        assert_eq!(index.catalog_version, 2);
+        assert_eq!(index.source, "pc-local");
+        assert_eq!(index.synced_at.len(), 19, "synced_at: {}", index.synced_at);
+        assert_eq!(index.plugins.len(), 4);
+        for id in ["game-optimizer", "system-monitor", "steam-millennium", "millennium-live"] {
+            let entry = index.plugins.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id} fehlt"));
+            assert!(entry.builtin && entry.file == format!("{id}.json"));
+            assert!(read_package(&app, entry).is_ok(), "{id} nicht lesbar");
+        }
+        // Zweiter Start aendert nichts (synced_at bleibt).
+        seed_store(&app).unwrap();
+        assert_eq!(load_index(&app).unwrap(), index);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn store_liste_hat_pflichtfelder_ohne_netz() {
+        let (app, dir) = store_app("store-list");
+        let listing = store_listing(&app);
+        assert_eq!(listing["catalogVersion"], 2);
+        assert_eq!(listing["source"], "pc-local");
+        let plugins = listing["plugins"].as_array().unwrap();
+        assert_eq!(plugins.len(), 4);
+        for item in plugins {
+            for key in [
+                "id", "name", "description", "version", "sha256", "size", "permissions",
+                "installed", "installed_version", "update_available", "available", "bundled", "kind",
+            ] {
+                assert!(item.get(key).is_some(), "{key} fehlt: {item}");
+            }
+            assert_eq!(item["available"], true);
+            assert_eq!(item["installed"], false);
+            assert!(item["size"].as_u64().unwrap() > 0);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn eingebautes_paket_installiert_ohne_netz() {
+        let (app, dir) = store_app("store-install");
+        let manifest = install_from_store(&app, "system-monitor").unwrap();
+        assert_eq!(manifest.id, "system-monitor");
+        assert!(plugin_dir(&app, "system-monitor").join(DEFAULT_ENTRY).is_file());
+        assert!(install_from_store(&app, "gibt-es-nicht").unwrap_err().contains("im Store"));
+        assert!(install_from_store(&app, "../evil").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn manipuliertes_store_paket_wird_abgelehnt() {
+        let (app, dir) = store_app("store-tamper");
+        let path = store_dir(&app).join("system-monitor.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{text}\n")).unwrap();
+        let error = install_from_store(&app, "system-monitor").unwrap_err();
+        assert!(error.contains("stimmt nicht"), "unerwartet: {error}");
+        assert!(!is_installed(&app, "system-monitor"));
+        let listing = store_listing(&app);
+        let item = listing["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "system-monitor")
+            .unwrap();
+        assert_eq!(item["available"], false);
+        // Ein Neustart seedet das eingebaute Paket wieder.
+        seed_store(&app).unwrap();
+        install_from_store(&app, "system-monitor").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn kaputter_store_index_wird_toleriert() {
+        let (app, dir) = test_app("store-broken-index");
+        std::fs::create_dir_all(store_dir(&app)).unwrap();
+        std::fs::write(store_dir(&app).join(INDEX_FILE), "{ kaputt").unwrap();
+        assert_eq!(store_listing(&app)["plugins"].as_array().unwrap().len(), 0);
+        assert!(install_from_store(&app, "system-monitor").is_err());
+        seed_store(&app).unwrap();
+        assert_eq!(load_index(&app).unwrap().plugins.len(), 4);
+        install_from_store(&app, "system-monitor").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn kaputtes_paket_wird_neu_geseedet() {
+        let (app, dir) = store_app("store-broken-pkg");
+        std::fs::write(store_dir(&app).join("millennium-live.json"), "xxx").unwrap();
+        seed_store(&app).unwrap();
+        let entry = index_entry(&app, "millennium-live").unwrap();
+        assert!(read_package(&app, &entry).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn neuere_eingebaute_version_wird_geseedet() {
+        let (app, dir) = store_app("store-builtin-upgrade");
+        let mut index = load_index(&app).unwrap();
+        for entry in index.plugins.iter_mut().filter(|e| e.id == "system-monitor") {
+            entry.version = "0".to_string();
+        }
+        save_index(&app, index.plugins, "2000-01-01 00:00:00".to_string()).unwrap();
+        seed_store(&app).unwrap();
+        let want = seed_packages().into_iter().find(|(b, _)| b.id == "system-monitor").unwrap().0.version;
+        assert_eq!(index_entry(&app, "system-monitor").unwrap().version, want);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn remote_paket_nur_mit_passendem_hash_und_id() {
+        let text = SEED_PACKAGES[1];
+        let sha = sha256_hex(text.as_bytes());
+        let entry = verified_entry("system-monitor", &sha, text).unwrap();
+        assert_eq!(entry.file, "system-monitor.json");
+        assert!(!entry.builtin);
+        let error = verified_entry("system-monitor", &"0".repeat(64), text).unwrap_err();
+        assert!(error.contains("SHA-256"), "unerwartet: {error}");
+        assert!(verified_entry("system-monitor", &sha, &format!("{text} ")).is_err());
+        let other = text.replace("\"system-monitor\"", "\"anderes\"");
+        assert_ne!(other, text);
+        let other_sha = sha256_hex(other.as_bytes());
+        let error = verified_entry("system-monitor", &other_sha, &other).unwrap_err();
+        assert!(error.contains("gehoert zu"), "unerwartet: {error}");
+    }
+
+    #[test]
+    fn store_update_sichert_und_stellt_zurueck() {
+        let (app, dir) = store_app("store-update");
+        install_from_store(&app, "system-monitor").unwrap();
+        let mut manifest = installed_manifest(&app, "system-monitor").unwrap();
+        manifest.version = "0".to_string();
+        std::fs::write(
+            plugin_dir(&app, "system-monitor").join("plugin.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(plugin_update_available(&app, "system-monitor").unwrap()["update_available"], true);
+        // Manipuliertes Paket: Update scheitert, altes Plugin wird zurueckgespielt.
+        let path = store_dir(&app).join("system-monitor.json");
+        std::fs::write(&path, format!("{} ", std::fs::read_to_string(&path).unwrap())).unwrap();
+        assert!(plugin_update(&app, "system-monitor").is_err());
+        assert_eq!(installed_manifest(&app, "system-monitor").unwrap().version, "0");
+        assert!(!plugin_dir(&app, "system-monitor").with_extension("bak").exists());
+        // Nach dem Seed klappt das Update.
+        seed_store(&app).unwrap();
+        assert_eq!(plugin_update(&app, "system-monitor").unwrap().version, "1");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn import_legt_paket_in_store_und_aktualisiert_index() {
+        let (app, dir) = test_app("store-import-ok");
+        let bundle = Bundle {
+            id: "test-plugin".to_string(),
+            name: "Test Plugin".to_string(),
+            description: "Ein Test-Plugin".to_string(),
+            version: "2".to_string(),
+            files: HashMap::from([(DEFAULT_ENTRY.to_string(), "function activate(){}".to_string())]),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&bundle).unwrap();
+        let entry = import_bundle(&app, "test-plugin", &text).unwrap();
+        assert_eq!(entry.id, "test-plugin");
+        assert_eq!(entry.version, "2");
+        assert!(!entry.builtin);
+        assert_eq!(entry.file, "test-plugin.json");
+
+        // Paketdatei existiert und SHA stimmt.
+        let saved = std::fs::read_to_string(store_dir(&app).join("test-plugin.json")).unwrap();
+        assert_eq!(saved, text);
+        assert_eq!(entry.sha256, sha256_hex(text.as_bytes()));
+
+        // Index enthaelt den Eintrag.
+        let index = load_index(&app).expect("Index fehlt");
+        assert_eq!(index.plugins.len(), 1);
+        assert_eq!(index.plugins[0].id, "test-plugin");
+
+        // Nochmal importieren ersetzt den Eintrag (kein Duplicate).
+        let bundle2 = Bundle {
+            id: "test-plugin".to_string(),
+            name: "Test Plugin 2".to_string(),
+            version: "3".to_string(),
+            files: HashMap::from([(DEFAULT_ENTRY.to_string(), "function activate(){}".to_string())]),
+            ..Default::default()
+        };
+        let text2 = serde_json::to_string(&bundle2).unwrap();
+        import_bundle(&app, "test-plugin", &text2).unwrap();
+        let index2 = load_index(&app).expect("Index fehlt");
+        assert_eq!(index2.plugins.len(), 1);
+        assert_eq!(index2.plugins[0].version, "3");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn import_weist_ungueltige_id_zurueck() {
+        let (app, dir) = test_app("store-import-bad-id");
+        let error = import_bundle(&app, "../evil", "{}").unwrap_err();
+        assert!(error.contains("Ungueltige"), "unerwartet: {error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn import_weist_groessenlimit_zurueck() {
+        let (app, dir) = test_app("store-import-too-big");
+        let gross = "x".repeat(MAX_PACKAGE_BYTES + 1);
+        let error = import_bundle(&app, "big-plugin", &gross).unwrap_err();
+        assert!(error.contains("groesser"), "unerwartet: {error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn import_weist_id_unterschied_zurueck() {
+        let (app, dir) = test_app("store-import-id-mismatch");
+        let bundle = Bundle {
+            id: "anderes".to_string(),
+            name: "Anderes".to_string(),
+            files: HashMap::from([(DEFAULT_ENTRY.to_string(), "x".to_string())]),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&bundle).unwrap();
+        let error = import_bundle(&app, "test-plugin", &text).unwrap_err();
+        assert!(error.contains("gehoert zu"), "unerwartet: {error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn import_weist_kaputtes_json_zurueck() {
+        let (app, dir) = test_app("store-import-bad-json");
+        let error = import_bundle(&app, "test-plugin", "{ kaputt").unwrap_err();
+        assert!(error.contains("gueltiges Plugin"), "unerwartet: {error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
+

@@ -203,7 +203,7 @@
     <string name="page_energy_title">Energieplan</string>
     <string name="page_energy_subtitle">Leistung des PCs</string>
     <string name="page_settings_subtitle">PC Steuerung anpassen</string>
-    <string name="market_open_plugins">Plugins auf dem PC (%1$d)</string>
+    <string name="market_open_plugins">Plugins &amp; Details (%1$d)</string>
 
     <!-- Aktionsseite Markt+ / Modul-Details (Phase F5) -->
     <string name="module_detail_subtitle">Details zum Modul</string>
@@ -565,4 +565,47 @@
     <string name="chat_sessions">Sitzung wählen</string>
     <string name="chat_loading">Chat wird geladen …</string>
     <string name="tile_chat_status">Live · Assistent</string>
+    <!-- Offline-Cache (P2) -->
+    <string name="cache_last_known">Zuletzt bekannter Stand: %1$s</string>
+    <string name="cache_none_offline">PC nicht erreichbar – keine gespeicherte Liste vorhanden</string>
+    <string name="cache_hint_plugins">PC nicht erreichbar – Installieren, Starten und Aktualisieren brauchen den PC.</string>
+    <string name="cache_hint_routines">PC nicht erreichbar – nur zuletzt bekannter Stand. Ausführen und Ändern braucht den PC.</string>
+    <string name="cache_action_offline">PC nicht erreichbar – diese Aktion braucht den PC.</string>
+    <string name="market_source_cached">Zwischengespeichert (Stand %1$s)</string>
+    <!-- Markt+ Neuaufbau (P3): Bereiche, Herkunfts- und Offline-Labels -->
+    <string name="market_intro">Basis, Android-Module und PC-Plugins – jeder Eintrag zeigt seine Herkunft.</string>
+    <string name="market_section_core">CORE / BASIS</string>
+    <string name="market_core_note">Immer dabei · nicht deinstallierbar · Herkunft: App</string>
+    <string name="market_core_onoff">An/Aus</string>
+    <string name="market_core_status">Status</string>
+    <string name="market_core_hibernate">Ruhezustand</string>
+    <string name="market_core_power_plan">Energieplan</string>
+    <string name="market_open_routines">Routinen öffnen (laufen auf dem PC)</string>
+    <string name="market_section_modules">ANDROID-MODULE</string>
+    <string name="market_modules_note">In der App enthalten (kompiliert) – kein Download. Katalog: %1$s · %2$d Module</string>
+    <string name="market_modules_empty">Katalog ist leer – bitte oben aktualisieren oder später erneut versuchen.</string>
+    <string name="market_modules_footer">Neue Module erscheinen automatisch im Katalog (per GitHub).</string>
+    <string name="market_section_pc_plugins">PC-PLUGINS</string>
+    <string name="market_pc_plugins_note">Pakete des PC-Agenten · Installieren und Aktualisieren braucht den PC</string>
+    <string name="market_plugin_status_installed">Installiert</string>
+    <string name="market_plugin_status_update">Update verfügbar</string>
+    <string name="market_plugin_status_available">Verfügbar</string>
+    <string name="market_plugin_status_offline">Lokal gecacht – Installation braucht PC-Verbindung</string>
+    <string name="market_plugin_meta">Version %1$s · %2$s</string>
+    <string name="market_plugin_size_unknown">Größe unbekannt</string>
+    <string name="market_plugin_installed_version">Auf dem PC installiert: Version %1$s</string>
+    <string name="market_plugin_source">Quelle: %1$s</string>
+    <string name="market_plugin_bundled">eingebaut</string>
+    <string name="market_source_pc_store">PC-Store</string>
+    <string name="market_source_pc_agent">PC-Agent</string>
+    <string name="market_plugin_no_description">Plugin für den PC-Agenten.</string>
+    <string name="market_plugin_no_permissions">Keine besonderen Rechte angefordert</string>
+    <string name="market_section_cache">CACHE &amp; STATUS</string>
+    <string name="market_offline_hint">PC nicht erreichbar – Installieren und Aktualisieren von PC-Plugins brauchen den PC.</string>
+    <string name="market_synced_at">%1$s · zuletzt synchronisiert: %2$s</string>
+    <string name="market_not_synced">%1$s · noch nicht synchronisiert</string>
+    <string name="market_pc_plugins_label">PC-Plugins</string>
+    <string name="market_routines_label">Routinen</string>
+    <string name="market_cache_note">Die App zeigt nur einen Zwischenspeicher. Installierte Plugins und Routinen laufen auf dem PC weiter, auch wenn das Handy offline ist.</string>
 </resources>
+

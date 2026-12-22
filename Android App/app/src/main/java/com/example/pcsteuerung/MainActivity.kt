@@ -1475,6 +1475,17 @@ fun MainApp(
     var pluginCatalog by remember { mutableStateOf<List<PluginCatalogEntry>>(emptyList()) }
     var pluginRefresh by remember { mutableIntStateOf(0) }
 
+    // Offline-Cache (P2): Zeitpunkt des angezeigten Stands je Bereich. "Offline"
+    // nur bei Verbindungsfehler; "Fresh" = seit dem Profilwechsel vom PC geladen
+    // (dann ueberschreibt der Cache die Anzeige nicht mehr).
+    var pluginsCachedAt by remember { mutableStateOf<Long?>(null) }
+    var pluginsOffline by remember { mutableStateOf(false) }
+    var pluginsFresh by remember { mutableStateOf(false) }
+    var routinesCachedAt by remember { mutableStateOf<Long?>(null) }
+    var routinesOffline by remember { mutableStateOf(false) }
+    var routinesFresh by remember { mutableStateOf(false) }
+    var templatesFresh by remember { mutableStateOf(false) }
+
     // Kachel-Kurzstatus: Steam, Routinen und Ereignisse. Alles tolerant, weil
     // /steam und /downloads erst mit einem neuen Agenten kommen (404 -> null).
     var steam by remember { mutableStateOf<SteamStatus?>(null) }
@@ -1577,6 +1588,10 @@ fun MainApp(
         afterSuccess: () -> Unit = {},
     ) {
         if (busy) return
+        if (pluginsOffline) {
+            message = context.getString(R.string.cache_action_offline)
+            return
+        }
         scope.launch {
             busy = true
             try {
@@ -1621,22 +1636,33 @@ fun MainApp(
     fun installPlugin(entry: PluginCatalogEntry) =
         pluginAction("/plugins/${entry.id}/install", "POST", "${entry.name} installiert")
 
+    fun updatePlugin(entry: PluginCatalogEntry) =
+        pluginAction("/plugins/${entry.id}/update", "POST", "${entry.name} aktualisiert")
+
+    // Modulkatalog: GitHub, bei Erfolg persistiert. Offline zuerst der letzte
+    // gespeicherte Stand, erst dann der eingebaute Fallback.
     LaunchedEffect(catalogRefresh) {
-        val remote = withContext(Dispatchers.IO) {
-            try {
-                fetchRemoteCatalog()
-            } catch (e: Exception) {
-                Log.e(TAG, "Katalog nicht erreichbar", e)
-                null
+        val cache = pluginCacheOf(context)
+        val (modules, source) = withContext(Dispatchers.IO) {
+            val body = runCatching { fetchRemoteCatalogBody() }
+                .onFailure { Log.e(TAG, "Katalog nicht erreichbar", it) }
+                .getOrNull()
+            val remote = body?.let { runCatching { parseCatalog(it) }.getOrNull() }.orEmpty()
+            if (body != null && remote.isNotEmpty()) {
+                cache.writeModules(body)
+                return@withContext mergeCatalog(defaultCatalog(), remote) to "GitHub (remote)"
+            }
+            val cached = cache.readModules()
+            val cachedList = cached?.let { runCatching { parseCatalog(it.data) }.getOrNull() }.orEmpty()
+            when {
+                cachedList.isNotEmpty() -> mergeCatalog(defaultCatalog(), cachedList) to
+                    context.getString(R.string.market_source_cached, formatCacheTime(cached!!.fetchedAt))
+                body == null -> defaultCatalog() to "Lokal (offline)"
+                else -> defaultCatalog() to "Lokal"
             }
         }
-        if (remote.isNullOrEmpty()) {
-            if (catalogModules.isEmpty()) catalogModules = defaultCatalog()
-            catalogSource = if (remote == null) "Lokal (offline)" else "Lokal"
-        } else {
-            catalogModules = mergeCatalog(defaultCatalog(), remote)
-            catalogSource = "GitHub (remote)"
-        }
+        catalogModules = modules
+        catalogSource = source
     }
 
     LaunchedEffect(message) {
@@ -1664,22 +1690,85 @@ fun MainApp(
 
     // Plugins immer frisch laden, wenn die Startseite oder die Plugins-Seite
     // sichtbar ist (Kachel-Kurzstatus bzw. volle Liste).
+    /**
+     * Cache-first (P2): zeigt den letzten gespeicherten Stand dieses Profils,
+     * bevor der PC antwortet. Ein Bereich, den der PC schon frisch geliefert hat,
+     * wird nicht mehr ueberschrieben.
+     */
+    suspend fun showCachedAgentData() {
+        val profileId = active.id
+        val cache = pluginCacheOf(context)
+        val cachedPlugins = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_PLUGINS, ::parsePlugins) }
+        val cachedCatalog = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_PLUGIN_CATALOG, ::parsePluginCatalog) }
+        val cachedRoutines = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_ROUTINES, ::parseRoutines) }
+        val cachedTemplates = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_ROUTINE_TEMPLATES, ::parseRoutineTemplates) }
+        if (!pluginsFresh) {
+            cachedPlugins?.let { plugins = it.value; pluginsCachedAt = it.fetchedAt }
+            cachedCatalog?.let { pluginCatalog = it.value }
+        }
+        if (!routinesFresh) {
+            cachedRoutines?.let {
+                routines = it.value
+                routinesCachedAt = it.fetchedAt
+                routinesLoading = false
+            }
+        }
+        if (!templatesFresh) cachedTemplates?.let { routineTemplates = it.value }
+    }
+
+    /** Plugins des PC-Agenten (`/plugins`, `/plugin-catalog`); Ausfall = Cache bleibt sichtbar. */
     suspend fun loadPlugins() {
-        val snapshot = withContext(Dispatchers.IO) {
+        showCachedAgentData()
+        val profileId = active.id
+        val base = active.base
+        val auth = active.authHeader()
+        val cache = pluginCacheOf(context)
+        val answer = withContext(Dispatchers.IO) {
             try {
-                PluginSnapshot(
-                    plugins = parsePlugins(httpCall(active.base, "/plugins", active.authHeader())),
-                    catalog = parsePluginCatalog(
-                        httpCall(active.base, "/plugin-catalog", active.authHeader())
-                    ),
-                )
+                val list = httpCall(base, "/plugins", auth)
+                val catalog = httpCall(base, "/plugin-catalog", auth)
+                if (!list.startsWith("HTTP ")) cache.write(profileId, CACHE_PLUGINS, list)
+                if (!catalog.startsWith("HTTP ")) {
+                    cache.write(profileId, CACHE_PLUGIN_CATALOG, catalog)
+                    // Pakete nur, wenn der Katalog einen Hash nennt und noch nichts gespeichert ist.
+                    parsePluginCatalog(catalog)
+                        .filter { it.sha256.isNotEmpty() && !cache.hasBundle(profileId, it.id, it.version) }
+                        .forEach { downloadPluginBundle(cache, profileId, base, auth, it.id, it.version, it.sha256) }
+                }
+                list to catalog
             } catch (e: Exception) {
                 Log.e(TAG, "Plugins konnten nicht geladen werden", e)
                 null
             }
         }
-        plugins = snapshot?.plugins.orEmpty()
-        pluginCatalog = snapshot?.catalog.orEmpty()
+        if (answer == null) {
+            pluginsOffline = true
+            return
+        }
+        pluginsOffline = false
+        val (list, catalog) = answer
+        if (!list.startsWith("HTTP ")) {
+            plugins = parsePlugins(list)
+            pluginsFresh = true
+            pluginsCachedAt = System.currentTimeMillis()
+        }
+        if (!catalog.startsWith("HTTP ")) pluginCatalog = parsePluginCatalog(catalog)
+    }
+
+    // Profilwechsel: Stand des vorigen Profils verwerfen, dann den Cache des neuen zeigen.
+    LaunchedEffect(active.id) {
+        plugins = emptyList()
+        pluginCatalog = emptyList()
+        pluginsCachedAt = null
+        pluginsOffline = false
+        pluginsFresh = false
+        routines = emptyList()
+        routineTemplates = emptyList()
+        routinesCachedAt = null
+        routinesOffline = false
+        routinesFresh = false
+        templatesFresh = false
+        showCachedAgentData()
     }
 
     /**
@@ -1946,16 +2035,31 @@ fun MainApp(
 
     /** Routinen des Agenten (`GET /routines`). */
     suspend fun loadRoutines() {
-        val list = withContext(Dispatchers.IO) {
+        showCachedAgentData()
+        val profileId = active.id
+        val cache = pluginCacheOf(context)
+        val body = withContext(Dispatchers.IO) {
             try {
-                parseRoutines(httpCall(active.base, "/routines", active.authHeader()))
+                httpCall(active.base, "/routines", active.authHeader()).also {
+                    if (!it.startsWith("HTTP ")) cache.write(profileId, CACHE_ROUTINES, it)
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Routinen nicht erreichbar", e)
-                emptyList()
+                null
             }
         }
-        routines = list
         routinesLoading = false
+        if (body == null) {
+            routinesOffline = true
+            return
+        }
+        routinesOffline = false
+        // HTTP-Fehler (z. B. 401) lassen den bisherigen Stand stehen statt ihn zu leeren.
+        if (!body.startsWith("HTTP ")) {
+            routines = parseRoutines(body)
+            routinesFresh = true
+            routinesCachedAt = System.currentTimeMillis()
+        }
     }
 
     /**
@@ -1964,15 +2068,22 @@ fun MainApp(
      * den Abschnitt "Vorlagen" nicht.
      */
     suspend fun loadRoutineTemplates() {
-        val list = withContext(Dispatchers.IO) {
+        val profileId = active.id
+        val cache = pluginCacheOf(context)
+        val body = withContext(Dispatchers.IO) {
             try {
-                parseRoutineTemplates(httpCall(active.base, "/routine-templates", active.authHeader()))
+                httpCall(active.base, "/routine-templates", active.authHeader()).also {
+                    if (!it.startsWith("HTTP ")) cache.write(profileId, CACHE_ROUTINE_TEMPLATES, it)
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Routinen-Vorlagen nicht erreichbar", e)
-                emptyList()
+                null
             }
         }
-        routineTemplates = list
+        if (body != null && !body.startsWith("HTTP ")) {
+            routineTemplates = parseRoutineTemplates(body)
+            templatesFresh = true
+        }
     }
 
     /**
@@ -2035,6 +2146,10 @@ fun MainApp(
     /** Routinen-Aktion (Jetzt/An-Aus/Loeschen) inklusive Neuladen der Liste. */
     fun routineAction(path: String, method: String, success: String, body: String? = null) {
         if (busy) return
+        if (routinesOffline) {
+            message = context.getString(R.string.cache_action_offline)
+            return
+        }
         scope.launch {
             busy = true
             try {
@@ -2854,16 +2969,12 @@ fun MainApp(
                         plugins = plugins,
                         pluginCatalog = pluginCatalog,
                         busy = busy,
+                        offline = pluginsOffline,
+                        cachedAt = pluginsCachedAt,
                         onRefresh = { pluginRefresh++ },
                         onOpenPlugin = { plugin -> route = Route.PluginDetail(plugin.id) },
                         onInstall = ::installPlugin,
-                        onUpdate = { entry ->
-                            pluginAction(
-                                "/plugins/${entry.id}/update",
-                                "POST",
-                                "${entry.name} aktualisiert"
-                            )
-                        },
+                        onUpdate = ::updatePlugin,
                     )
                     }
 
@@ -2989,8 +3100,16 @@ fun MainApp(
                             onInstall = ::installModule,
                             onUninstall = ::uninstallModule,
                             onUpdate = ::updateModule,
-                            pluginCount = plugins.size,
+                            plugins = plugins,
+                            pluginCatalog = pluginCatalog,
+                            pluginsOffline = pluginsOffline,
+                            pluginsCachedAt = pluginsCachedAt,
+                            routinesCachedAt = routinesCachedAt,
+                            onRefreshPlugins = { pluginRefresh++ },
+                            onInstallPlugin = ::installPlugin,
+                            onUpdatePlugin = ::updatePlugin,
                             onOpenPlugins = { route = Route.Plugins },
+                            onOpenRoutines = { route = Route.Routines },
                         )
                     }
 
@@ -3088,6 +3207,8 @@ fun MainApp(
                             plugins = plugins,
                             loading = routinesLoading,
                             busy = busy,
+                            offline = routinesOffline,
+                            cachedAt = routinesCachedAt,
                             onRefresh = { refresh++ },
                             onRun = { routine ->
                                 routineAction(
@@ -3779,13 +3900,13 @@ private fun ControlTab(
 }
 
 /**
- * Markt+: An/Aus, Status, Ruhezustand und Energieplan sind Basis und immer
- * gratis dabei. Zusaetze (Module) werden hier installiert; der Katalog stammt
- * aus dem GitHub-Repo, offline greift ein lokaler Fallback. Die Plugins des
- * Agenten haben eine eigene Aktionsseite (Kachel "Plugins").
+ * Markt+ in vier Bereichen: Core (immer dabei), Android-Module (kompiliert, kein
+ * Download), PC-Plugins (Pakete des PC-Agenten) und Cache-Status. Module und
+ * PC-Plugins bleiben getrennt, damit nie unklar ist, woher ein Eintrag kommt.
  *
  * Ein Tipp auf eine Modul-Karte oeffnet die Detailseite (`Route.ModuleDetail`);
- * Installieren/Entfernen/Aktualisieren geht weiter direkt auf der Karte.
+ * Installieren/Entfernen/Aktualisieren geht weiter direkt auf der Karte. PC-Plugins
+ * werden hier nur angezeigt; Details und Start/Stop liegen auf der Plugins-Seite.
  */
 @Composable
 private fun MarketPage(
@@ -3799,8 +3920,16 @@ private fun MarketPage(
     onInstall: (CatalogModule) -> Unit,
     onUninstall: (CatalogModule) -> Unit,
     onUpdate: (CatalogModule) -> Unit,
-    pluginCount: Int,
+    plugins: List<PluginInfo>,
+    pluginCatalog: List<PluginCatalogEntry>,
+    pluginsOffline: Boolean,
+    pluginsCachedAt: Long?,
+    routinesCachedAt: Long?,
+    onRefreshPlugins: () -> Unit,
+    onInstallPlugin: (PluginCatalogEntry) -> Unit,
+    onUpdatePlugin: (PluginCatalogEntry) -> Unit,
     onOpenPlugins: () -> Unit,
+    onOpenRoutines: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -3809,77 +3938,52 @@ private fun MarketPage(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Erweiterungen für deine PC-Steuerung",
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = onRefresh, enabled = !busy) {
-                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh_catalog))
-            }
-        }
-
-        // Ehrlich statt Fake-Markt: Die Module stecken bereits in der App.
-        // Der GitHub-Katalog bestimmt nur, welche Erweiterungen hier angeboten werden.
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "Kein Download nötig: Diese Erweiterungen sind bereits in der App " +
-                    "enthalten. Der Katalog auf GitHub legt nur fest, was hier angeboten wird.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(14.dp)
-            )
-        }
-
-        // Basis-Funktionen: immer enthalten und nicht abhaengig vom Katalog.
         Text(
-            text = "IMMER DABEI",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.outline
+            text = stringResource(R.string.market_intro),
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.outline,
+        )
+
+        // ---------------- a) Core / Basis ----------------
+        MarketSectionTitle(stringResource(R.string.market_section_core))
+        Text(
+            text = stringResource(R.string.market_core_note),
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.outline,
         )
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("An/Aus", "Status", "Ruhezustand", "Energieplan").forEach { label ->
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
+            listOf(
+                stringResource(R.string.market_core_onoff),
+                stringResource(R.string.market_core_status),
+                stringResource(R.string.market_core_hibernate),
+                stringResource(R.string.market_core_power_plan),
+            ).forEach { label ->
+                MarketChip(label)
             }
         }
+        OutlinedButton(
+            onClick = onOpenRoutines,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Text(stringResource(R.string.market_open_routines))
+        }
 
+        // ---------------- b) Android-Module ----------------
+        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+        MarketSectionTitle(stringResource(R.string.market_section_modules))
         Text(
-            text = "ERWEITERUNGEN",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.outline
-        )
-        Text(
-            text = "Katalog: $source · ${modules.size} Module",
+            text = stringResource(R.string.market_modules_note, source, modules.size),
             fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline
+            color = MaterialTheme.colorScheme.outline,
         )
 
         if (modules.isEmpty()) {
             Text(
-                text = "Katalog ist leer – bitte oben aktualisieren oder später erneut versuchen.",
+                text = stringResource(R.string.market_modules_empty),
                 fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.outline
             )
@@ -3902,34 +4006,242 @@ private fun MarketPage(
         }
 
         Text(
-            text = "Neue Module erscheinen automatisch im Katalog (per GitHub).",
+            text = stringResource(R.string.market_modules_footer),
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.outline
         )
 
-        // ---------------- Plugins des PC-Agenten ----------------
-        // Die Plugin-Liste selbst liegt auf der eigenen Aktionsseite "Plugins"
-        // (Kachel im Start-Raster), damit der Markt+ uebersichtlich bleibt.
+        // ---------------- c) PC-Plugins ----------------
         HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
-        Text(
-            text = stringResource(R.string.plugins_section_title),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.outline
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                MarketSectionTitle(stringResource(R.string.market_section_pc_plugins))
+                Text(
+                    text = stringResource(R.string.market_pc_plugins_note),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+            IconButton(onClick = onRefreshPlugins, enabled = !busy) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = stringResource(R.string.plugins_refresh)
+                )
+            }
+        }
+
+        if (pluginCatalog.isEmpty()) {
+            Text(
+                text = stringResource(
+                    if (pluginsOffline) R.string.cache_none_offline else R.string.plugins_empty
+                ),
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
+        pluginCatalog.forEach { entry ->
+            PcPluginRow(
+                entry = entry,
+                installed = plugins.firstOrNull { it.id == entry.id },
+                offline = pluginsOffline,
+                busy = busy,
+                onInstall = { onInstallPlugin(entry) },
+                onUpdate = { onUpdatePlugin(entry) },
+            )
+        }
         OutlinedButton(
             onClick = onOpenPlugins,
-            enabled = !busy,
             modifier = Modifier.fillMaxWidth().height(50.dp),
             shape = RoundedCornerShape(16.dp)
         ) {
             Icon(Icons.Default.Build, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.market_open_plugins, pluginCount))
+            Text(stringResource(R.string.market_open_plugins, plugins.size))
         }
+
+        // ---------------- d) Cache- und Offline-Status ----------------
+        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+        MarketSectionTitle(stringResource(R.string.market_section_cache))
+        if (pluginsOffline) {
+            OfflineNotice(cachedAt = pluginsCachedAt, hint = stringResource(R.string.market_offline_hint))
+        }
+        Text(
+            text = if (pluginsCachedAt != null) {
+                stringResource(R.string.market_synced_at, stringResource(R.string.market_pc_plugins_label), formatCacheTime(pluginsCachedAt))
+            } else {
+                stringResource(R.string.market_not_synced, stringResource(R.string.market_pc_plugins_label))
+            },
+            fontSize = 12.sp,
+        )
+        Text(
+            text = if (routinesCachedAt != null) {
+                stringResource(R.string.market_synced_at, stringResource(R.string.market_routines_label), formatCacheTime(routinesCachedAt))
+            } else {
+                stringResource(R.string.market_not_synced, stringResource(R.string.market_routines_label))
+            },
+            fontSize = 12.sp,
+        )
+        Text(
+            text = stringResource(R.string.market_cache_note),
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.outline,
+        )
     }
 }
 
+/** Ueberschrift eines Markt+-Bereichs (wie die Abschnittsueberschriften der Seiten). */
+@Composable
+private fun MarketSectionTitle(text: String) {
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.outline
+    )
+}
+
+/** Kleine Pille fuer Basis-Funktionen (nicht anklickbar). */
+@Composable
+private fun MarketChip(label: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
+/**
+ * Karte eines PC-Plugins aus dem Katalog des Agenten. Status ehrlich: offline
+ * ist Installieren/Aktualisieren gesperrt und der Zustand als Cache-Stand markiert.
+ */
+@Composable
+private fun PcPluginRow(
+    entry: PluginCatalogEntry,
+    installed: PluginInfo?,
+    offline: Boolean,
+    busy: Boolean,
+    onInstall: () -> Unit,
+    onUpdate: () -> Unit,
+) {
+    val installedVersion = installed?.version?.takeIf { it.isNotBlank() }
+        ?: entry.installedVersion.takeIf { it.isNotBlank() }
+    val state = pluginMarketState(entry, installedVersion)
+    val statusText = when {
+        state == PluginMarketState.UPDATE -> stringResource(R.string.market_plugin_status_update)
+        state == PluginMarketState.INSTALLED -> stringResource(R.string.market_plugin_status_installed)
+        offline -> stringResource(R.string.market_plugin_status_offline)
+        else -> stringResource(R.string.market_plugin_status_available)
+    }
+    val sourceText = when (entry.source) {
+        "pc-local" -> stringResource(R.string.market_source_pc_store)
+        "" -> stringResource(R.string.market_source_pc_agent)
+        else -> entry.source
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = entry.name,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = statusText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                text = entry.description.ifBlank { stringResource(R.string.market_plugin_no_description) },
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.outline
+            )
+            Text(
+                text = stringResource(
+                    R.string.market_plugin_meta,
+                    entry.version,
+                    if (entry.size > 0) pluginSizeText(entry.size) else stringResource(R.string.market_plugin_size_unknown),
+                ),
+                fontSize = 12.sp,
+            )
+            if (installedVersion != null) {
+                Text(
+                    text = stringResource(R.string.market_plugin_installed_version, installedVersion),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+            if (installed?.running == true) {
+                Text(
+                    text = stringResource(R.string.plugins_state_active),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(
+                text = stringResource(R.string.market_plugin_source, sourceText) +
+                    if (entry.bundled) " · " + stringResource(R.string.market_plugin_bundled) else "",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.outline
+            )
+            if (entry.permissions.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.market_plugin_no_permissions),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    entry.permissions.forEach { permission ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                        ) {
+                            Text(
+                                text = permission,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            when (state) {
+                PluginMarketState.INSTALLED -> Unit
+                PluginMarketState.UPDATE -> TextButton(
+                    enabled = !busy && !offline,
+                    onClick = onUpdate,
+                    modifier = Modifier.align(Alignment.End),
+                ) { Text(stringResource(R.string.plugin_action_update)) }
+                PluginMarketState.AVAILABLE -> TextButton(
+                    enabled = !busy && !offline,
+                    onClick = onInstall,
+                    modifier = Modifier.align(Alignment.End),
+                ) { Text(stringResource(R.string.plugins_install)) }
+            }
+        }
+    }
+}
 /**
  * Aktionsseite Plugins: 2-Spalten-Kachelraster der lokalen Plugins des Agenten.
  *
@@ -3938,11 +4250,39 @@ private fun MarketPage(
  * weil beide einen eigenen Bereich mit eigener Seite haben. Der Marktplatz-
  * Katalog bleibt als Liste unter dem Raster.
  */
+/**
+ * Offline-Hinweis (P2): zeigt den Zeitpunkt des letzten gespeicherten Stands,
+ * sonst, dass noch gar nichts gespeichert ist. [hint] nennt, was ohne PC nicht geht.
+ */
+@Composable
+private fun OfflineNotice(cachedAt: Long?, hint: String) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = if (cachedAt != null) {
+                    stringResource(R.string.cache_last_known, formatCacheTime(cachedAt))
+                } else {
+                    stringResource(R.string.cache_none_offline)
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(text = hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
+        }
+    }
+}
+
 @Composable
 private fun PluginsPage(
     plugins: List<PluginInfo>,
     pluginCatalog: List<PluginCatalogEntry>,
     busy: Boolean,
+    offline: Boolean,
+    cachedAt: Long?,
     onRefresh: () -> Unit,
     onOpenPlugin: (PluginInfo) -> Unit,
     onInstall: (PluginCatalogEntry) -> Unit,
@@ -4004,6 +4344,12 @@ private fun PluginsPage(
                         contentDescription = stringResource(R.string.plugins_refresh)
                     )
                 }
+            }
+        }
+
+        if (offline) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                OfflineNotice(cachedAt = cachedAt, hint = stringResource(R.string.cache_hint_plugins))
             }
         }
 
@@ -8504,6 +8850,8 @@ private fun RoutinesPage(
     plugins: List<PluginInfo>,
     loading: Boolean,
     busy: Boolean,
+    offline: Boolean,
+    cachedAt: Long?,
     onRefresh: () -> Unit,
     onRun: (RoutineInfo) -> Unit,
     onToggle: (RoutineInfo) -> Unit,
@@ -8514,6 +8862,8 @@ private fun RoutinesPage(
     // null = Dialog zu. Ein Entwurf ohne id legt neu an, mit id aendert er.
     var editorDraft by remember { mutableStateOf<RoutineDraft?>(null) }
     var templateToAdd by remember { mutableStateOf<RoutineTemplate?>(null) }
+    // Offline keine Schreib-/Run-Aktionen anbieten; "Aktualisieren" bleibt aktiv.
+    val writeBlocked = busy || offline
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -8536,8 +8886,12 @@ private fun RoutinesPage(
             }
         }
 
+        if (offline) {
+            OfflineNotice(cachedAt = cachedAt, hint = stringResource(R.string.cache_hint_routines))
+        }
+
         Button(
-            enabled = !busy,
+            enabled = !writeBlocked,
             onClick = { editorDraft = RoutineDraft() },
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
@@ -8566,7 +8920,7 @@ private fun RoutinesPage(
         routines.forEach { routine ->
             RoutineCard(
                 routine = routine,
-                busy = busy,
+                busy = writeBlocked,
                 onRun = { onRun(routine) },
                 onToggle = { onToggle(routine) },
                 onDelete = { onDelete(routine) },
@@ -8590,7 +8944,7 @@ private fun RoutinesPage(
             templates.forEach { template ->
                 RoutineTemplateRow(
                     template = template,
-                    busy = busy,
+                    busy = writeBlocked,
                     onAdd = { templateToAdd = template },
                 )
             }
@@ -8601,7 +8955,7 @@ private fun RoutinesPage(
         RoutineEditorDialog(
             initial = draft,
             plugins = plugins,
-            busy = busy,
+            busy = writeBlocked,
             onDismiss = { editorDraft = null },
             onSave = { saved ->
                 editorDraft = null
@@ -8617,10 +8971,11 @@ private fun RoutinesPage(
             text = { Text(stringResource(R.string.routines_template_confirm, template.name)) },
             confirmButton = {
                 TextButton(
-                    enabled = !busy,
+                    enabled = !writeBlocked,
                     onClick = {
                         templateToAdd = null
                         onCreateFromTemplate(template)
+
                     },
                 ) { Text(stringResource(R.string.routines_template_apply)) }
             },

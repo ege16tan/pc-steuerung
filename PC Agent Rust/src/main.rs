@@ -85,6 +85,10 @@ fn main() {
     games::ensure_config(shared.as_ref());
     // JavaScript-Plugins beim ersten Start in den Datenordner schreiben.
     jsplugins::ensure_builtins(shared.as_ref());
+    // Lokaler Plugin-Store: eingebaute Pakete offline bereitstellen (idempotent).
+    if let Err(error) = jsplugins::seed_store(shared.as_ref()) {
+        eprintln!("Warnung: Plugin-Store konnte nicht eingerichtet werden: {error}");
+    }
     // Verworfene Einstellungsfelder aus den Manifesten ins Journal (Phase G4).
     jsplugins::report_all_schema_problems(&shared);
     // Warnregeln (Phase C): Standardregeln einmal anlegen.
@@ -275,6 +279,13 @@ async fn run_server(shared: SharedApp, port: u16) {
         .route("/routine-templates", axum::routing::get(routes::routine_templates))
         .route("/plugins", axum::routing::get(routes::plugins_ep))
         .route("/plugin-catalog", axum::routing::get(routes::plugin_catalog_ep))
+        .route("/plugin-catalog/refresh", axum::routing::post(routes::plugin_catalog_refresh))
+        .route("/plugin-bundles", axum::routing::get(routes::plugin_catalog_ep))
+        .route("/plugin-bundles/{id}", axum::routing::get(routes::plugin_bundle_store))
+        .route(
+            "/plugin-bundles/{id}/import",
+            axum::routing::post(routes::plugin_bundle_import),
+        )
         .route("/plugins/{id}/install", axum::routing::post(routes::plugin_install))
         .route("/plugins/{id}", axum::routing::delete(routes::plugin_delete))
         .route("/plugins/{id}/start", axum::routing::post(routes::plugin_start))

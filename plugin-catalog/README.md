@@ -124,8 +124,7 @@ Damit der Markt+ das Paket findet, muss es im Katalog stehen:
 }
 ```
 
-Das Feld `url` darf fehlen – dann bildet der Agent sie aus `id` und
-`CATALOG_URL`. Bestehende Eintraege nicht umbenennen: die `id` ist der
+Das Feld `url` ist fuer den Refresh Pflicht (HTTPS). Bestehende Eintraege nicht umbenennen: die `id` ist der
 Schluessel fuer Installation und Deinstallation.
 
 `url` muss mit `https://` beginnen. `sha256` ist **Pflicht**: der Agent laedt
@@ -140,19 +139,27 @@ neu berechnet werden:
 .\scripts\new-plugin.ps1 -Id "mein-plugin" -UpdateHash
 ```
 
-## Wie der Agent laedt
+## Wie der Agent laedt (Plugin-Store)
 
-1. `GET /plugin-catalog` liest `CATALOG_URL` (Konstante in `jsplugins.rs`,
-   `https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/plugins.json`).
-2. Der Download laeuft ueber `curl.exe` (Windows-Bordmittel, `--max-time 20`);
-   schlaegt er fehl, nutzt der Agent den eingebauten Offline-Fallback. Das ist
-   dieselbe Datei `plugin-catalog/plugins.json` (4 Eintraege), per `include_str!`
-   eingebettet; der Marktplatz zeigt diese Eintraege dann ohne Netz. Die
-   Installation eines Pakets braucht weiterhin Internet.
-3. `POST /plugins/<id>/install` laedt `<id>.json`, prueft `id`, `entry` und die
-   Dateinamen (`..`, Pfadtrenner und `:` sind verboten), prueft HTTPS und den
-   SHA-256-Hash aus dem Katalog und schreibt den Ordner in den Datenordner.
-   Start erst danach per `POST /plugins/<id>/start`.
+Der Agent arbeitet lokal: `<Datenordner>\plugin-store\` enthaelt den Index
+`plugin-bundles.json` (Metadaten, SHA-256, Dateiname je Paket) und je Paket
+`<id>.json`. Die vier Pakete hier sind per `include_str!` eingebettet und beim
+Start geseedet (`jsplugins::seed_store`), wenn Paket oder Index fehlt, kaputt ist
+oder das eingebaute Paket neuer ist. Ohne Internet funktionieren Marktplatz und
+Installation dieser Pakete.
+
+1. `GET /plugin-catalog` (gleich `GET /plugin-bundles`) liest nur den Store, ohne
+   Code und ohne Netz. `GET /plugin-bundles/<id>` liefert das gespeicherte Paket.
+2. `POST /plugins/<id>/install` installiert aus dem Store. Die SHA-256 der
+   Paketdatei muss zum Index passen, die `id` im Paket muss stimmen. Fehlt der
+   Eintrag, antwortet der Agent mit 400 „steht nicht im Store“. Start danach per
+   `POST /plugins/<id>/start`.
+3. `POST /plugins/<id>/update` nutzt den Store-Index. Der alte Ordner wird als
+   `<dir>.bak` gesichert und bei Fehler zurueckgespielt.
+4. `POST /plugin-catalog/refresh` (Schreib-Recht, nur manuell, kein Auto-Refresh)
+   laedt `CATALOG_URL` ueber `curl.exe` (nur HTTPS, `--max-time 20`) und neuere
+   Pakete. Jedes Paket wird gegen den Feed-Hash und die ID geprueft, erst danach
+   geschrieben. Schlaegt ein Schritt fehl, bleibt der Store unveraendert.
 
 ## Neues Paket anlegen
 

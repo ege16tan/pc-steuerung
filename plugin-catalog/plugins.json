@@ -7,9 +7,9 @@
       "id": "game-optimizer",
       "name": "Game Optimization",
       "description": "Optimiert den PC fuer ein Spiel: Energieplan, Hintergrund-Apps, Arbeitsspeicher.",
-      "version": "1",
+      "version": "3",
       "url": "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/game-optimizer.json",
-      "sha256": "1A82089D958ED2B7FD3F82C449B3EB15CA95CF4311FA923AE8AF09DB717E0990"
+      "sha256": "FBCBCED495C21BD143CD9286219CADD7C868964DB75D19C203344B4EC563DC53"
     },
     {
       "id": "system-monitor",

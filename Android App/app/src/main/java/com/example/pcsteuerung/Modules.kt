@@ -107,7 +107,11 @@ fun mergeCatalog(
  * Wirft bei Netzwerk-/Parsing-Fehlern; der Aufrufer behaelt dann den
  * zuletzt bekannten Stand bzw. den lokalen Fallback.
  */
-fun fetchRemoteCatalog(url: String = CATALOG_URL): List<CatalogModule> {
+fun fetchRemoteCatalog(url: String = CATALOG_URL): List<CatalogModule> =
+    parseCatalog(fetchRemoteCatalogBody(url))
+
+/** Rohtext des Remote-Katalogs (fuer den Cache, siehe [PluginCache.writeModules]). */
+fun fetchRemoteCatalogBody(url: String = CATALOG_URL): String {
     val conn = URL(url).openConnection() as HttpURLConnection
     try {
         conn.requestMethod = "GET"
@@ -115,8 +119,7 @@ fun fetchRemoteCatalog(url: String = CATALOG_URL): List<CatalogModule> {
         conn.readTimeout = 5000
         val code = conn.responseCode
         if (code !in 200..299) throw IllegalStateException("HTTP $code")
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        return parseCatalog(body)
+        return conn.inputStream.bufferedReader().use { it.readText() }
     } finally {
         conn.disconnect()
     }

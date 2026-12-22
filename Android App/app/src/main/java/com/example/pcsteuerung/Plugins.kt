@@ -2,6 +2,7 @@ package com.example.pcsteuerung
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Ein Plugin des PC-Agenten. JavaScript-Plugins laufen direkt im Agenten
@@ -30,6 +31,18 @@ data class PluginCatalogEntry(
     val description: String,
     val version: String,
     val installed: Boolean,
+    /** Optionaler Hash des Pakets (neuere Agenten); leer = kein Paket-Cache. */
+    val sha256: String = "",
+    /** Paketgroesse in Bytes; 0 = unbekannt (aeltere Agenten). */
+    val size: Long = 0L,
+    val permissions: List<String> = emptyList(),
+    /** Im Agenten eingebaut (Seed) statt nur aus dem Feed. */
+    val bundled: Boolean = false,
+    /** Herkunft laut Agent, z. B. "pc-local"; leer = aelterer Agent. */
+    val source: String = "",
+    /** Vom Agenten gemeldet: installiertes Plugin ist aelter als das Paket. */
+    val updateAvailable: Boolean = false,
+    val installedVersion: String = "",
 )
 
 private fun JSONArray.toStrings(): List<String> =
@@ -83,14 +96,46 @@ fun parsePluginCatalog(body: String): List<PluginCatalogEntry> {
                 description = item.string("description"),
                 version = item.string("version", "1"),
                 installed = item.optBoolean("installed", false),
+                sha256 = item.optString("sha256", "").trim(),
+                size = item.optLong("size", 0L),
+                permissions = item.toStrings("permissions"),
+                bundled = item.optBoolean("bundled", false),
+                // JSON null wird sonst als Text "null" gelesen.
+                source = if (item.isNull("source")) "" else item.optString("source", "").trim(),
+                updateAvailable = item.optBoolean("update_available", false),
+                installedVersion = if (item.isNull("installed_version")) "" else item.optString("installed_version", "").trim(),
             )
         }.filter { it.id.isNotBlank() }
     }.getOrDefault(emptyList())
 }
 
+/** Markt+-Zustand eines PC-Plugins: verfuegbar, installiert oder Update noetig. */
+enum class PluginMarketState { AVAILABLE, INSTALLED, UPDATE }
+
+/**
+ * Zustand aus Katalogeintrag und dem auf dem PC gemeldeten Stand. Ein Update
+ * meldet der Agent selbst (`update_available`); aeltere Agenten ohne das Feld
+ * werden ueber den Versionsvergleich erkannt.
+ */
+fun pluginMarketState(entry: PluginCatalogEntry, installedVersion: String?): PluginMarketState {
+    val hasInstalled = entry.installed || !installedVersion.isNullOrBlank()
+    if (!hasInstalled) return PluginMarketState.AVAILABLE
+    val newer = entry.updateAvailable || (!installedVersion.isNullOrBlank() &&
+        (entry.version.toIntOrNull() ?: 0) > (installedVersion.toIntOrNull() ?: 0))
+    return if (newer) PluginMarketState.UPDATE else PluginMarketState.INSTALLED
+}
+
+/** Paketgroesse lesbar: Bytes, KB oder MB mit deutschem Komma. */
+fun pluginSizeText(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024L * 1024 -> String.format(Locale.GERMANY, "%.1f KB", bytes / 1024.0)
+    else -> String.format(Locale.GERMANY, "%.1f MB", bytes / (1024.0 * 1024.0))
+}
+
 /** Alles, was der Markt+ fuer Plugins braucht, in einer Antwort. */
 data class PluginSnapshot(
     val plugins: List<PluginInfo>,
+
     val catalog: List<PluginCatalogEntry>,
 )
 

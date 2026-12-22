@@ -118,7 +118,8 @@ Status).
   `GET /plugins/{id}/events`, `GET /plugins/{id}/data`,
   `GET /plugins/{id}/update`, `POST /plugins/{id}/update`,
   `GET /plugins/{id}/settings`, `POST /plugins/{id}/settings`,
-  `GET /plugin-catalog`, `POST /plugins/{id}/install`, `DELETE /plugins/{id}`,
+  `GET /plugin-catalog`, `GET /plugin-bundles`, `GET /plugin-bundles/{id}`, `POST /plugin-catalog/refresh`,
+  `POST /plugins/{id}/install`, `DELETE /plugins/{id}`,
   `GET /games`, `POST /games/scan`, `GET /game-config`, `POST /game-config`,
   `GET /steam`, `GET /downloads`, `GET /warnings`, `POST /warnings`.
 - **Mini-Agent** (`src/bin/mini-agent.rs`, Port 8001): `GET /mini/ping` (liefert
@@ -153,11 +154,15 @@ Status).
   Verzeichnis: `<Datenordner>\plugins\<id>` (Datenordner hat Vorrang vor `<EXE>\plugins`).
   Eingebaute Plugins (`game-optimizer`, `system-monitor`) werden beim ersten Start
   in den Datenordner geschrieben und sind danach normal bearbeitbar/deinstallierbar.
-  Pakete für den Marktplatz sind JSON (`plugin.json` + Dateien), Katalog:
-  `plugin-catalog/plugins.json` im Repo (URL `CATALOG_URL` in `jsplugins.rs`),
-  Download per `curl.exe`. Der eingebettete Offline-Fallback ist dieselbe Datei
-  per `include_str!` (4 Einträge, Stand 19.12.2026): ohne Netz zeigt der Marktplatz
-  diese Einträge; die Installation selbst braucht weiterhin Internet. Ausgabe-Ringpuffer
+  Pakete für den Marktplatz sind JSON (`plugin.json` + Dateien). **Plugin-Store** (Phase P1, 20.12.2026):
+  `<Datenordner>\plugin-store\plugin-bundles.json` (Index: `catalogVersion` 2, `source` `pc-local`,
+  `synced_at`, `plugins[]` mit `sha256`/`file`/`builtin`) plus `<id>.json` je Paket. Die vier Pakete aus
+  `plugin-catalog/` sind per `include_str!` eingebettet und beim Start (`jsplugins::seed_store`, idempotent,
+  aus `main.rs`) geseedet, wenn Paket/Index fehlt, kaputt ist oder die eingebaute Version neuer ist.
+  `GET /plugin-catalog`/`GET /plugin-bundles` liefern den Store ohne Netz, `GET /plugin-bundles/{id}` das Paket;
+  Install und Update nutzen den Store (SHA-256 und Bundle-ID werden geprüft). `POST /plugin-catalog/refresh`
+  (WriteAuth, nur manuell) lädt `CATALOG_URL` nach Prüfung in den Store, bei Fehler unverändert.
+  GitHub ist nie Voraussetzung. Ausgabe-Ringpuffer
   300 Zeilen, Ergebniszeilen mit `>` landen zusätzlich im Journal.
 - **Steam + Millennium (18.11.2026, Feinschliff 19.11.2026, Vereinfachung 29.11.2026):**
   `src/steam.rs` liest read-only die Steam-Installation (Registry
@@ -455,7 +460,8 @@ Status).
 - **Plugins:** `curl http://127.0.0.1:8000/plugins`,
   `curl -X POST -H "X-PC-Steuerung: 1" http://127.0.0.1:8000/plugins/system-monitor/start`,
   danach `curl "http://127.0.0.1:8000/plugins/system-monitor/output?lines=20"`;
-  `GET /plugins/{id}/bundle` liefert das Paket, `DELETE /plugins/{id}` entfernt es.
+  `GET /plugins/{id}/bundle` liefert das Paket, `DELETE /plugins/{id}` entfernt es;
+  `curl http://127.0.0.1:8000/plugin-bundles` zeigt den lokalen Plugin-Store.
   Eigene Plugins: Ordner im Datenordner anlegen, Manifest schreiben, Agent neu starten
   (das Manifest wird beim Start gelesen, der Code erst beim Start des Plugins).
 - **CSRF:** schreibende Aufrufe von `localhost` brauchen die Kopfzeile
