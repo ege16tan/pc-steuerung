@@ -11,11 +11,10 @@ import java.lang.reflect.Type
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /**
  * Theme-Palette ("Design-Stil"), unabhaengig vom Hell/Dunkel-Modus:
- * MATERIAL_YOU = dynamische Systemfarben ab Android 12 (sonst M3-Basis),
+ * MATERIAL_YOU = Material 3 Expressive,
  * ONE_UI = festes, ruhiges Farbschema im One-UI-Stil (keine Samsung-Assets),
  * POLYGON = experimentelle Vorschau mit dunklem Polygon-Verlauf, blauen
- * Akzenten und fein umrandeten Karten (im Debug-Build Standard, solange
- * nichts gespeichert ist; wird nicht in die Einstellungen geschrieben).
+ * Akzenten und fein umrandeten Karten.
  */
 enum class PaletteMode { MATERIAL_YOU, ONE_UI, POLYGON }
 enum class UpdateInstallMethod { SYSTEM, SHIZUKU }
@@ -29,7 +28,7 @@ val ACCENT_COLOR_DEFAULT = AccentColor.PRIMARY
  */
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    /** Farbschema/Design-Stil: Material You (dynamisch) oder One UI (statisch). */
+    /** Farbschema/Design-Stil: Material 3 Expressive, One UI oder Polygon. */
     val paletteMode: PaletteMode = PaletteMode.MATERIAL_YOU,
     val refreshSeconds: Int = 5,
     val updateInstallMethod: UpdateInstallMethod = UpdateInstallMethod.SYSTEM,
@@ -100,21 +99,16 @@ object AppSettingsStore {
      * Liest die Einstellungen aus [prefs]. Sichtbar fuer Unit-Tests, die ohne
      * Android-Rahmen mit einer eigenen SharedPreferences-Arbeitskopie laufen.
      *
-     * Palette: Gespeichert ist der Wert aus [KEY_PALETTE]. Fehlt er, gilt im
-     * Debug-Build POLYGON als reiner Laufzeit-Default (nichts wird geschrieben,
-     * damit Release-Builds und ein spaeterer Release nicht uebernommen werden).
-     * Release-Builds (nicht debuggable) fallen auf MATERIAL_YOU zurueck.
+     * Ohne gespeicherte Palette gilt Material 3 Expressive in Debug und Release.
      */
+    @Suppress("UNUSED_PARAMETER")
     internal fun load(prefs: SharedPreferences, debuggable: Boolean): AppSettings {
         val theme = prefs.getString(KEY_THEME, null)
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM
         val savedPalette = prefs.getString(KEY_PALETTE, null)
             ?.let { runCatching { PaletteMode.valueOf(it) }.getOrNull() }
-        val paletteSafe = savedPalette ?: when {
-            debuggable && !prefs.contains(KEY_PALETTE) -> PaletteMode.POLYGON
-            else -> PaletteMode.MATERIAL_YOU
-        }
+        val paletteSafe = savedPalette ?: PaletteMode.MATERIAL_YOU
         val saved = prefs.getInt(KEY_REFRESH, 5)
         val refresh = if (saved in REFRESH_CHOICES) saved else 5
         val installMethod = prefs.getString(KEY_UPDATE_INSTALL_METHOD, null)

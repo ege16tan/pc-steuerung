@@ -1,14 +1,10 @@
 package com.example.pcsteuerung
 
-import android.content.Context
-import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -17,30 +13,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Liefert das Farbschema passend zu Palette und Hell/Dunkel. */
-fun themeColorScheme(context: Context, palette: PaletteMode, darkTheme: Boolean): ColorScheme {
+fun themeColorScheme(palette: PaletteMode, darkTheme: Boolean): ColorScheme {
     return when (palette) {
         PaletteMode.ONE_UI -> if (darkTheme) OneUiDarkColors else OneUiLightColors
         PaletteMode.POLYGON -> if (darkTheme) PolygonDarkColors else PolygonLightColors
-        PaletteMode.MATERIAL_YOU -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else {
-            if (darkTheme) darkColorScheme() else lightColorScheme()
-        }
+        PaletteMode.MATERIAL_YOU -> if (darkTheme) ExpressiveDarkColors else ExpressiveLightColors
     }
 }
 
-/** Typografie je Palette: Material You bleibt beim M3-Standard, One UI etwas kompakter, Polygon runder. */
+/** Typografie je Palette: Material 3 Expressive mit grossen Titeln, One UI kompakt, Polygon weich. */
 fun themeTypography(palette: PaletteMode): Typography = when (palette) {
     PaletteMode.ONE_UI -> OneUiTypography
     PaletteMode.POLYGON -> PolygonTypography
-    PaletteMode.MATERIAL_YOU -> Typography()
+    PaletteMode.MATERIAL_YOU -> ExpressiveTypography
 }
 
-/** Formen je Palette: One UI mit grosszuegigeren Rundungen, Polygon noch weicher. */
+/** Formen je Palette: Material 3 Expressive und Polygon verwenden grosszuegige Rundungen. */
 fun themeShapes(palette: PaletteMode): Shapes = when (palette) {
     PaletteMode.ONE_UI -> OneUiShapes
     PaletteMode.POLYGON -> PolygonShapes
-    PaletteMode.MATERIAL_YOU -> Shapes()
+    PaletteMode.MATERIAL_YOU -> ExpressiveShapes
 }
 
 // ---------------------------------------------------------------------------
@@ -283,5 +275,49 @@ private val PolygonTypography = Typography().let { base ->
         labelLarge = baseStyle(base.labelLarge, 14, FontWeight.SemiBold, 20),
         labelMedium = baseStyle(base.labelMedium, 12, FontWeight.Medium, 16),
         labelSmall = baseStyle(base.labelSmall, 11, FontWeight.Medium, 16),
+    )
+}
+
+
+private val ExpressiveLightColors = lightColorScheme(
+    primary = Color(0xFF6750A4), onPrimary = Color.White,
+    primaryContainer = Color(0xFFE5D6FF), onPrimaryContainer = Color(0xFF30204E),
+    secondary = Color(0xFF625B71), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE9DDFF), onSecondaryContainer = Color(0xFF30204E),
+    background = Color(0xFFF4F1FB), onBackground = Color(0xFF282438),
+    surface = Color(0xFFFFFBFF), onSurface = Color(0xFF282438),
+    surfaceVariant = Color(0xFFE4DEED), onSurfaceVariant = Color(0xFF625E72),
+    outline = Color(0xFF625E72), outlineVariant = Color(0xFFE4DEED),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF8F5FC),
+    surfaceContainer = Color(0xFFFFFBFF), surfaceContainerHigh = Color(0xFFFFFBFF),
+    surfaceContainerHighest = Color(0xFFE9DDFF),
+)
+
+private val ExpressiveDarkColors = darkColorScheme(
+    primary = Color(0xFFD2BCFF), onPrimary = Color(0xFF38236C),
+    primaryContainer = Color(0xFF443368), onPrimaryContainer = Color(0xFFECE6F5),
+    secondary = Color(0xFFCEC2E0), onSecondary = Color(0xFF332D41),
+    secondaryContainer = Color(0xFF443368), onSecondaryContainer = Color(0xFFECE6F5),
+    background = Color(0xFF171421), onBackground = Color(0xFFECE6F5),
+    surface = Color(0xFF242030), onSurface = Color(0xFFECE6F5),
+    surfaceVariant = Color(0xFF484255), onSurfaceVariant = Color(0xFFC5BED3),
+    outline = Color(0xFFC5BED3), outlineVariant = Color(0xFF484255),
+    surfaceContainerLowest = Color(0xFF171421), surfaceContainerLow = Color(0xFF201C2B),
+    surfaceContainer = Color(0xFF242030), surfaceContainerHigh = Color(0xFF242030),
+    surfaceContainerHighest = Color(0xFF443368),
+)
+
+private val ExpressiveShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(24.dp), large = RoundedCornerShape(30.dp), extraLarge = RoundedCornerShape(30.dp),
+)
+
+private val ExpressiveTypography = Typography().let { base ->
+    base.copy(
+        displaySmall = baseStyle(base.displaySmall, 37, FontWeight.Bold, 43),
+        headlineLarge = baseStyle(base.headlineLarge, 34, FontWeight.Bold, 40),
+        headlineSmall = baseStyle(base.headlineSmall, 28, FontWeight.Bold, 34),
+        titleLarge = baseStyle(base.titleLarge, 20, FontWeight.SemiBold, 26),
+        titleMedium = baseStyle(base.titleMedium, 17, FontWeight.SemiBold, 23),
     )
 }

@@ -122,6 +122,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -191,7 +192,13 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            val targetScheme = themeColorScheme(context, settings.paletteMode, darkTheme)
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            val targetScheme = themeColorScheme(settings.paletteMode, darkTheme)
             // Sanfter Theme-Wechsel: die Farben des Schemas werden einzeln animiert
             // (echter Crossfade) statt den Inhalt abzublenden oder hart umzuschalten.
             val colorScheme = animatedColorScheme(targetScheme)
@@ -1433,6 +1440,7 @@ fun MainApp(
     var bindNotice by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var showShutdownConfirm by remember { mutableStateOf(false) }
+    var showHibernateConfirm by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
     var timerHours by remember { mutableStateOf("") }
     var timerMinutes by remember { mutableStateOf("") }
@@ -2467,7 +2475,7 @@ fun MainApp(
         // `val current` statt `route`: der Zustand ist delegiert, ein Smart-Cast
         // auf `route` ist in Kotlin deshalb nicht erlaubt.
         when (val current = route) {
-            Route.Home -> {
+            Route.Home, Route.More -> {
                 loadPlugins()
                 loadRoutines()
                 loadSteam()
@@ -2533,7 +2541,7 @@ fun MainApp(
     // Systemwerte), aber nur solange die Seite sichtbar ist - kein Funkverkehr
     // im Hintergrund.
     LaunchedEffect(active, route, refresh, pluginRefresh) {
-        if (route != Route.Home) return@LaunchedEffect
+        if (route != Route.Home && route != Route.More) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(15_000)
@@ -2914,6 +2922,26 @@ fun MainApp(
     val polygonUi = LocalPolygonUi.current
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                val destinations = listOf(
+                    Triple(Route.Home, Icons.Default.Home, R.string.nav_home),
+                    Triple(Route.Control, ExpressiveIcons.Power, R.string.nav_control),
+                    Triple(Route.Sensors, ExpressiveIcons.Activity, R.string.nav_system),
+                    Triple(Route.More, ExpressiveIcons.Grid, R.string.nav_more),
+                )
+                destinations.forEach { (destination, icon, label) ->
+                    val selected = route == destination || (destination == Route.More &&
+                        route !in listOf(Route.Home, Route.Control, Route.Sensors))
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { route = destination },
+                        icon = { Icon(icon, contentDescription = null) },
+                        label = { Text(stringResource(label)) },
+                    )
+                }
+            }
+        },
         // Polygon: das Hintergrundmuster scheint durch; sonst opake Flaeche wie bisher.
         containerColor = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -2938,7 +2966,11 @@ fun MainApp(
                 label = "routeContent"
             ) { screen ->
                 when (screen) {
-                    Route.Home -> HomeScreen(
+                    Route.Home, Route.More -> HomeScreen(
+                        more = screen == Route.More,
+                        expressive = settings.paletteMode == PaletteMode.MATERIAL_YOU,
+                        onWake = ::doWake,
+                        onHibernate = { showHibernateConfirm = true },
                         active = active,
                         state = state,
                         busy = busy,
@@ -2971,7 +3003,7 @@ fun MainApp(
                     Route.Sensors -> ActionPage(
                         title = stringResource(R.string.page_sensors_title),
                         subtitle = stringResource(R.string.page_sensors_subtitle),
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         SensorsPage(
                             status = sensors,
@@ -2988,7 +3020,7 @@ fun MainApp(
                     Route.Chat -> ActionPage(
                         title = stringResource(R.string.chat_title),
                         subtitle = stringResource(R.string.chat_subtitle),
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         ChatScreen(
                             baseUrl = active.base,
@@ -2999,7 +3031,7 @@ fun MainApp(
                     Route.Control -> ActionPage(
                         title = stringResource(R.string.page_control_title),
                         subtitle = active.name,
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         ControlTab(
                             profiles = profiles,
@@ -3019,13 +3051,16 @@ fun MainApp(
                             },
                             onSwitchProfile = ::switchProfile,
                             onShutdown = { showShutdownConfirm = true },
+                            onStartTimer = { seconds ->
+                                runAction("/shutdown?delay=$seconds", context.getString(R.string.timer_started, fmtDuration(seconds)))
+                            },
                             onTimer = {
                                 timerHours = ""
                                 timerMinutes = ""
                                 showTimer = true
                             },
                             onWake = ::doWake,
-                            onHibernate = { runAction("/hibernate", context.getString(R.string.hibernate_triggered)) },
+                            onHibernate = { showHibernateConfirm = true },
                             onAbort = { runAction("/abort", context.getString(R.string.abort_triggered)) },
                             onShowLog = ::loadLog,
                             onOpenMarket = { route = Route.Market },
@@ -3190,7 +3225,7 @@ fun MainApp(
                     Route.Market -> ActionPage(
                         title = stringResource(R.string.page_market_title),
                         subtitle = stringResource(R.string.page_market_subtitle),
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         MarketPage(
                             modules = catalogModules,
@@ -3242,7 +3277,7 @@ fun MainApp(
                     Route.Energy -> ActionPage(
                         title = stringResource(R.string.page_energy_title),
                         subtitle = stringResource(R.string.page_energy_subtitle),
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         PlanTab(
                             activePlan = state.plan,
@@ -3257,7 +3292,7 @@ fun MainApp(
                     Route.WakeLogin -> ActionPage(
                         title = stringResource(R.string.page_wake_login_title),
                         subtitle = stringResource(R.string.page_wake_login_subtitle),
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         WakeLoginPage(
                             status = autoLogonStatus,
@@ -3285,7 +3320,7 @@ fun MainApp(
                     Route.Warnings -> ActionPage(
                         title = stringResource(R.string.page_warnings_title),
                         subtitle = stringResource(R.string.page_warnings_subtitle),
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         WarningsPage(
                             status = warnings,
@@ -3302,7 +3337,7 @@ fun MainApp(
                     Route.Routines -> ActionPage(
                         title = stringResource(R.string.page_routines_title),
                         subtitle = stringResource(R.string.page_routines_subtitle),
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         RoutinesPage(
                             routines = routines,
@@ -3347,7 +3382,7 @@ fun MainApp(
                     Route.History -> ActionPage(
                         title = stringResource(R.string.page_history_title),
                         subtitle = stringResource(R.string.page_history_subtitle),
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     ) {
                         HistoryPage(
                             events = events,
@@ -3384,7 +3419,7 @@ fun MainApp(
                         onSave = ::saveProfile,
                         onTestConnection = ::testConnection,
                         onOpenPlugins = { route = Route.Plugins },
-                        onBack = { route = Route.Home },
+                        onBack = { route = backTarget(screen) },
                     )
 
                 }
@@ -3438,6 +3473,22 @@ fun MainApp(
             dismissButton = {
                 TextButton(onClick = { showShutdownConfirm = false }) { Text("Nein") }
             }
+        )
+    }
+
+    if (showHibernateConfirm) {
+        AlertDialog(
+            onDismissRequest = { showHibernateConfirm = false },
+            title = { Text(stringResource(R.string.hibernate_confirm)) },
+            confirmButton = {
+                Button(enabled = !busy, onClick = {
+                    showHibernateConfirm = false
+                    runAction("/hibernate", context.getString(R.string.hibernate_triggered))
+                }) { Text(stringResource(R.string.hibernate_label)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHibernateConfirm = false }) { Text(stringResource(R.string.timer_cancel)) }
+            },
         )
     }
 
@@ -3583,6 +3634,7 @@ private fun ControlTab(
     onSwitchProfile: (String) -> Unit,
     onShutdown: () -> Unit,
     onTimer: () -> Unit,
+    onStartTimer: (Int) -> Unit,
     onWake: () -> Unit,
     onHibernate: () -> Unit,
     onAbort: () -> Unit,
@@ -3609,12 +3661,6 @@ private fun ControlTab(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "PC Steuerung",
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
                     Text(
                         text = "Zuletzt geprüft: $lastUpdated · alle ${refreshSeconds} s",
                         fontSize = 12.sp,
@@ -3695,6 +3741,153 @@ private fun ControlTab(
                             )
                         }
                     }
+                }
+            }
+
+            AnimatedContent(
+                targetState = state.status,
+                transitionSpec = {
+                    (fadeIn(tween(300)) + expandVertically(tween(360))) togetherWith
+                        (fadeOut(tween(200)) + shrinkVertically(tween(360)))
+                },
+                label = "actions"
+            ) { status ->
+                when (status) {
+                    PcStatus.ONLINE -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onShutdown()
+                                },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth().height(64.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                )
+                            ) {
+                                Text("PC herunterfahren", fontSize = 18.sp)
+                            }
+                            if (MODULE_TIMER in installed && pendingLeft <= 0) {
+                                ShutdownTimerCard(busy, onStartTimer, onTimer)
+                            }
+
+                            // Countdown-Karte bleibt immer da: Eine laufende
+                            // Abschaltung muss unabhaengig vom Modul abbrichbar sein.
+                            AnimatedVisibility(
+                                visible = pendingLeft > 0,
+                                enter = fadeIn(tween(240)) + expandVertically(tween(320)),
+                                exit = fadeOut(tween(180)) + shrinkVertically(tween(320))
+                            ) {
+                                OutlinedCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(18.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Geplantes Herunterfahren in ${fmtDuration(pendingLeft)}",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        TextButton(enabled = !busy, onClick = onAbort) { Text("Abbrechen") }
+                                    }
+                                }
+                            }
+
+                            if (MODULE_LOG in installed) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onHibernate()
+                                        },
+                                        enabled = !busy,
+                                        modifier = Modifier.weight(1f).height(52.dp),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) { Text(stringResource(R.string.hibernate_label), fontSize = 14.sp) }
+                                    OutlinedButton(
+                                        onClick = onShowLog,
+                                        enabled = !busy,
+                                        modifier = Modifier.weight(1f).height(52.dp),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) { Text(stringResource(R.string.history_title), fontSize = 14.sp) }
+                                }
+                            } else {
+                                // Ohne Verlauf-Modul hat Ruhezustand die volle Breite.
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onHibernate()
+                                    },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) { Text(stringResource(R.string.hibernate_label), fontSize = 14.sp) }
+                            }
+
+                            // Entdecker-Hinweis: Basis ist da, Zusaetze gibt es im Markt.
+                            if (MODULE_TIMER !in installed && MODULE_LOG !in installed) {
+                                TextButton(
+                                    onClick = onOpenMarket,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Mehr Funktionen im Markt+ …", fontSize = 14.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    PcStatus.OFFLINE -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onWake()
+                                },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth().height(64.dp),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                if (wakePending) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("PC startet ...", fontSize = 18.sp)
+                                } else {
+                                    Text("PC einschalten", fontSize = 18.sp)
+                                }
+                            }
+                            Text(
+                                text = if (wakePending) {
+                                    "Wake-on-LAN gesendet. Der PC braucht oft 10–30 Sekunden."
+                                } else {
+                                    "Wake-on-LAN: Ethernet empfohlen; WoL im BIOS/UEFI und im Netzwerkadapter aktivieren."
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                            if (wakePending) {
+                                TextButton(
+                                    onClick = onRefresh,
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(stringResource(R.string.check_now)) }
+                            }
+                        }
+                    }
+
+                    PcStatus.ERROR, PcStatus.UNKNOWN -> Unit
                 }
             }
 
@@ -3843,161 +4036,43 @@ private fun ControlTab(
                 }
             }
 
-            AnimatedContent(
-                targetState = state.status,
-                transitionSpec = {
-                    (fadeIn(tween(300)) + expandVertically(tween(360))) togetherWith
-                        (fadeOut(tween(200)) + shrinkVertically(tween(360)))
-                },
-                label = "actions"
-            ) { status ->
-                when (status) {
-                    PcStatus.ONLINE -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Button(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onShutdown()
-                                },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error,
-                                    contentColor = MaterialTheme.colorScheme.onError
-                                )
-                            ) {
-                                Text("PC herunterfahren", fontSize = 18.sp)
-                            }
-                            // Timer nur als installiertes Marktplatz-Modul.
-                            if (MODULE_TIMER in installed) {
-                                OutlinedButton(
-                                    onClick = onTimer,
-                                    enabled = !busy,
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text("Timer...", fontSize = 15.sp)
-                                }
-                            }
 
-                            // Countdown-Karte bleibt immer da: Eine laufende
-                            // Abschaltung muss unabhaengig vom Modul abbrichbar sein.
-                            AnimatedVisibility(
-                                visible = pendingLeft > 0,
-                                enter = fadeIn(tween(240)) + expandVertically(tween(320)),
-                                exit = fadeOut(tween(180)) + shrinkVertically(tween(320))
-                            ) {
-                                OutlinedCard(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(18.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "Geplantes Herunterfahren in ${fmtDuration(pendingLeft)}",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        TextButton(enabled = !busy, onClick = onAbort) { Text("Abbrechen") }
-                                    }
-                                }
-                            }
 
-                            if (MODULE_LOG in installed) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onHibernate()
-                                        },
-                                        enabled = !busy,
-                                        modifier = Modifier.weight(1f).height(52.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text(stringResource(R.string.hibernate_label), fontSize = 14.sp) }
-                                    OutlinedButton(
-                                        onClick = onShowLog,
-                                        enabled = !busy,
-                                        modifier = Modifier.weight(1f).height(52.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text(stringResource(R.string.history_title), fontSize = 14.sp) }
-                                }
-                            } else {
-                                // Ohne Verlauf-Modul hat Ruhezustand die volle Breite.
-                                OutlinedButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onHibernate()
-                                    },
-                                    enabled = !busy,
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) { Text(stringResource(R.string.hibernate_label), fontSize = 14.sp) }
-                            }
+        }
+    }
+}
 
-                            // Entdecker-Hinweis: Basis ist da, Zusaetze gibt es im Markt.
-                            if (MODULE_TIMER !in installed && MODULE_LOG !in installed) {
-                                TextButton(
-                                    onClick = onOpenMarket,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Mehr Funktionen im Markt+ …", fontSize = 14.sp)
-                                }
-                            }
-                        }
-                    }
-
-                    PcStatus.OFFLINE -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onWake()
-                                },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                if (wakePending) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text("PC startet ...", fontSize = 18.sp)
-                                } else {
-                                    Text("PC einschalten", fontSize = 18.sp)
-                                }
-                            }
-                            Text(
-                                text = if (wakePending) {
-                                    "Wake-on-LAN gesendet. Der PC braucht oft 10–30 Sekunden."
-                                } else {
-                                    "Wake-on-LAN: Ethernet empfohlen; WoL im BIOS/UEFI und im Netzwerkadapter aktivieren."
-                                },
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                            if (wakePending) {
-                                TextButton(
-                                    onClick = onRefresh,
-                                    enabled = !busy,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(stringResource(R.string.check_now)) }
-                            }
-                        }
-                    }
-
-                    PcStatus.ERROR, PcStatus.UNKNOWN -> Unit
+@Composable
+private fun ShutdownTimerCard(busy: Boolean, onStart: (Int) -> Unit, onCustom: () -> Unit) {
+    val timerDescription = stringResource(R.string.timer_duration)
+    val durations = listOf(30, 60, 120, 300, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200, 10800, 14400)
+    var selected by rememberSaveable { mutableIntStateOf(durations.indexOf(3600)) }
+    Surface(shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.timer_title), style = MaterialTheme.typography.titleLarge)
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.timer_after), style = MaterialTheme.typography.bodyMedium)
+                    Text(fmtDuration(durations[selected]), style = MaterialTheme.typography.displaySmall)
                 }
             }
-
+            Slider(value = selected.toFloat(), onValueChange = { selected = kotlin.math.round(it).toInt().coerceIn(durations.indices) },
+                valueRange = 0f..durations.lastIndex.toFloat(), steps = durations.size - 2,
+                modifier = Modifier.semantics { contentDescription = timerDescription })
+            listOf(30, 60, 300, 900, 3600, 7200).chunked(3).forEach { group ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    group.forEach { seconds ->
+                        FilterChip(selected = durations[selected] == seconds, onClick = { selected = durations.indexOf(seconds) },
+                            label = { Text(fmtDuration(seconds)) }, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+            Button(onClick = { onStart(durations[selected]) }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text(stringResource(R.string.timer_start))
+            }
+            TextButton(onClick = onCustom, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text(stringResource(R.string.timer_custom))
+            }
         }
     }
 }
@@ -5924,7 +5999,7 @@ private fun SettingsTab(
                             }
                         }
 
-                        SettingsDetailCard {
+                        if (settings.paletteMode != PaletteMode.MATERIAL_YOU) SettingsDetailCard {
                             Text(
                                 stringResource(R.string.settings_tile_columns),
                                 fontSize = 15.sp,
@@ -7012,6 +7087,7 @@ private fun accentColorLabel(color: AccentColor): String = when (color) {
 /** Ziele der App: die Startseite plus je eine Aktionsseite pro Kachel. */
 sealed interface Route {
     data object Home : Route
+    data object More : Route
     data object Control : Route
 
     /** Systemwerte (CPU, RAM, GPU, Netzwerk, Datentraeger, Luefter, Temperaturen). */
@@ -7049,8 +7125,9 @@ private fun backTarget(route: Route): Route = when (route) {
     is Route.PluginDetail -> Route.Plugins
     Route.GameOptimization -> Route.Plugins
     is Route.ModuleDetail -> Route.Market
-    Route.Chat -> Route.Home
-    else -> Route.Home
+    Route.Chat -> Route.More
+    Route.Home, Route.More, Route.Control, Route.Sensors -> Route.Home
+    else -> Route.More
 }
 
 /** Gemeinsamer Rahmen einer Aktionsseite: Zurueck-Pfeil, Titel, Untertitel. */
@@ -7071,7 +7148,7 @@ private fun ActionPage(
             TopAppBar(
                 title = {
                     Column {
-                        Text(text = title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Text(text = title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         if (subtitle != null) {
                             Text(
                                 text = subtitle,
@@ -7090,7 +7167,7 @@ private fun ActionPage(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.surface,
+                    containerColor = if (polygonUi) Color.Transparent else MaterialTheme.colorScheme.background,
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
@@ -7223,33 +7300,6 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
 }
 
 /** Kleine Kennzahl-Pille im Status-/Aktionspanel der Startseite. */
-@Composable
-private fun HeroChip(label: String, value: String) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = value,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
-}
-
 /**
  * Status-/Aktionspanel oben auf der Startseite: PC-Status, Energieplan,
  * echte CPU/RAM-Werte und die wichtigsten Aktionen (Herunterfahren/Abbrechen
@@ -7259,111 +7309,105 @@ private fun HeroChip(label: String, value: String) {
 private fun HomeHeroPanel(
     state: AgentState,
     active: Profile,
-    sensors: SensorsStatus?,
     pendingLeft: Int,
     lastUpdated: String,
-    refreshSeconds: Int,
     busy: Boolean,
     onShutdown: () -> Unit,
     onAbort: () -> Unit,
+    onWake: () -> Unit,
+    onHibernate: () -> Unit,
     onOpenControl: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val planText = planLabelRes(state.plan).let { res ->
         if (res != -1) stringResource(res) else planLabel(state.plan)
     }
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val appear by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(durationMillis = 380, delayMillis = 40, easing = FastOutSlowInEasing),
-        label = "heroAppear",
-    )
-    val polygonUi = LocalPolygonUi.current
-    // Einheitlich 24dp in allen Paletten; im Polygon kraeftige blaue Kontur.
-    val heroShape = RoundedCornerShape(UiTokens.RadiusLarge)
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(280, easing = FastOutSlowInEasing))
-            .graphicsLayer {
-                alpha = appear
-                translationY = (1f - appear) * 14.dp.toPx()
-            }
-            .polygonCard(heroShape, highlighted = true),
-        shape = heroShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (polygonUi) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = 48.dp, topEnd = 48.dp, bottomEnd = 25.dp, bottomStart = 48.dp),
+        color = colors.primaryContainer,
+        contentColor = colors.onPrimaryContainer,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(UiTokens.GapMedium),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(
-                    color = statusColor(state.status),
-                    pulsing = state.status == PcStatus.ONLINE,
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${statusLabel(state.status)} · ${active.name}",
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = listOf(planText, active.host)
-                            .filter(String::isNotBlank)
-                            .joinToString(" · "),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = stringResource(R.string.home_updated, lastUpdated) +
-                            " · alle $refreshSeconds s",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                }
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusDot(statusColor(state.status), state.status == PcStatus.ONLINE)
+                Text(statusLabel(state.status), style = MaterialTheme.typography.labelLarge)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                sensors?.cpu?.percent?.let { HeroChip("CPU", sensorPercentText(it)) }
-                sensors?.ram?.percent?.let { HeroChip("RAM", sensorPercentText(it)) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(active.name, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Icon(ExpressiveIcons.Monitor, contentDescription = null, modifier = Modifier.size(65.dp).graphicsLayer { rotationZ = -8f }, tint = colors.onPrimaryContainer.copy(alpha = 0.30f))
             }
+            Text(planText, style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.home_updated, lastUpdated), style = MaterialTheme.typography.bodySmall)
             if (pendingLeft > 0) {
-                Text(
-                    text = "Herunterfahren läuft: noch ${fmtDuration(pendingLeft)}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                Text(stringResource(R.string.home_countdown, fmtDuration(pendingLeft)), style = MaterialTheme.typography.titleMedium)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = if (pendingLeft > 0) onAbort else onShutdown,
-                    enabled = state.status == PcStatus.ONLINE && !busy,
-                    modifier = Modifier.weight(1f).height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    onClick = if (pendingLeft > 0) onAbort else if (state.status == PcStatus.OFFLINE) onWake else onShutdown,
+                    enabled = !busy && (state.status == PcStatus.ONLINE || state.status == PcStatus.OFFLINE),
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
                 ) {
-                    Text(
-                        text = stringResource(
-                            if (pendingLeft > 0) R.string.home_hero_abort else R.string.home_hero_shutdown
-                        ),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Text(stringResource(when {
+                        pendingLeft > 0 -> R.string.home_hero_abort
+                        state.status == PcStatus.OFFLINE -> R.string.home_wake
+                        else -> R.string.home_hero_shutdown
+                    }), textAlign = TextAlign.Center)
                 }
-                OutlinedButton(
-                    onClick = onOpenControl,
-                    modifier = Modifier.weight(1f).height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
+                FilledTonalButton(
+                    onClick = if (state.status == PcStatus.ONLINE) onHibernate else onOpenControl,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.home_hero_control),
-                        fontSize = 14.sp,
-                    )
+                    Text(stringResource(if (state.status == PcStatus.ONLINE) R.string.hibernate_label else R.string.nav_control), textAlign = TextAlign.Center)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeMetrics(sensors: SensorsStatus?) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(30.dp), color = colors.surfaceContainerHigh) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(stringResource(R.string.home_metrics), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                listOf("CPU" to sensors?.cpu?.percent, "RAM" to sensors?.ram?.percent).forEach { (label, percent) ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text(sensorPercentText(percent), style = if (percent == null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                        if (percent != null) LinearProgressIndicator(
+                            progress = { (percent / 100).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpressiveToolRow(tile: HomeTileSpec, first: Boolean, last: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val top = if (first) 24.dp else 8.dp
+    val bottom = if (last) 24.dp else 8.dp
+    Surface(onClick = onClick, color = colors.surfaceContainerHigh,
+        shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 74.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(tile.icon, contentDescription = null) }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(tile.title, style = MaterialTheme.typography.titleMedium)
+                Text(tile.status, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            tile.dotColor?.let { StatusDot(it, tile.pulsing) }
+            Text("›", style = MaterialTheme.typography.headlineSmall, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -7375,6 +7419,10 @@ private fun HomeHeroPanel(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeScreen(
+    more: Boolean,
+    expressive: Boolean,
+    onWake: () -> Unit,
+    onHibernate: () -> Unit,
     active: Profile,
     state: AgentState,
     busy: Boolean,
@@ -7459,7 +7507,7 @@ private fun HomeScreen(
             } else {
                 stringResource(R.string.tile_wake_login_off)
             },
-            icon = Icons.Default.PlayArrow,
+            icon = ExpressiveIcons.Key,
             dotColor = if (autoLogon?.enabled == true) statusColor(PcStatus.ONLINE) else null,
         ),
         // Chat: nur lesende Live-Ansicht; die Kachel selbst fragt nichts ab.
@@ -7467,7 +7515,7 @@ private fun HomeScreen(
             route = Route.Chat,
             title = stringResource(R.string.chat_title),
             status = stringResource(R.string.tile_chat_status),
-            icon = Icons.Default.Email,
+            icon = ExpressiveIcons.Chat,
         ),
         // Systemwerte: Icons.Default.Memory liegt nur in material-icons-extended,
         // das die App bewusst nicht einbindet - daher das vorhandene Info-Symbol.
@@ -7475,13 +7523,13 @@ private fun HomeScreen(
             route = Route.Sensors,
             title = stringResource(R.string.tile_sensors),
             status = sensorsStatus,
-            icon = Icons.Default.Info,
+            icon = ExpressiveIcons.Activity,
         ),
         HomeTileSpec(
             route = Route.Steam,
             title = stringResource(R.string.tile_steam),
             status = steamStatus,
-            icon = Icons.Default.PlayArrow,
+            icon = ExpressiveIcons.Download,
             dotColor = if (steam?.downloading == true) statusColor(PcStatus.ONLINE) else null,
             pulsing = steam?.downloading == true,
         ),
@@ -7489,26 +7537,26 @@ private fun HomeScreen(
             route = Route.GameOptimization,
             title = stringResource(R.string.tile_games),
             status = stringResource(R.string.tile_games_status, games.size),
-            icon = Icons.Default.Star,
+            icon = ExpressiveIcons.Game,
         ),
         HomeTileSpec(
             route = Route.Energy,
             title = stringResource(R.string.tile_energy),
-            status = stringResource(planLabelRes(state.plan)),
-            icon = Icons.Default.Star,
+            status = planLabelRes(state.plan).let { if (it == -1) planLabel(state.plan) else stringResource(it) },
+            icon = ExpressiveIcons.Energy,
         ),
         HomeTileSpec(
             route = Route.Routines,
             title = stringResource(R.string.tile_routines),
             status = routineStatus,
-            icon = Icons.Default.DateRange,
+            icon = ExpressiveIcons.Clock,
             dotColor = if (routines.isNotEmpty()) MaterialTheme.colorScheme.primary else null,
         ),
         HomeTileSpec(
             route = Route.Plugins,
             title = stringResource(R.string.tile_plugins),
             status = pluginStatus,
-            icon = Icons.Default.Build,
+            icon = ExpressiveIcons.Grid,
             dotColor = if (runningPlugins > 0) statusColor(PcStatus.ONLINE) else null,
             pulsing = runningPlugins > 0,
         ),
@@ -7529,7 +7577,7 @@ private fun HomeScreen(
             route = Route.Market,
             title = stringResource(R.string.tile_market),
             status = marketStatus,
-            icon = Icons.Default.ShoppingCart,
+            icon = ExpressiveIcons.Download,
         ),
         HomeTileSpec(
             route = Route.History,
@@ -7545,68 +7593,44 @@ private fun HomeScreen(
         ),
     )
 
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        // Auf Tablets/breiten Screens nicht auseinanderziehen: max. 720 dp,
-        // zentriert - die Kacheln bleiben kompakt und lesbar.
-        Box(modifier = Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(tileColumns.coerceIn(2, 3)),
-            modifier = Modifier
-                .fillMaxHeight()
-                .widthIn(max = 720.dp)
-                .align(Alignment.TopCenter),
-            contentPadding = PaddingValues(UiTokens.GapMedium),
-            horizontalArrangement = Arrangement.spacedBy(UiTokens.GapRegular),
-            verticalArrangement = Arrangement.spacedBy(UiTokens.GapRegular),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.home_title),
-                                fontSize = 28.sp,
-                                lineHeight = 34.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
-                            Text(
-                                text = stringResource(R.string.home_subtitle),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.outline,
-                            )
+    val orderedTiles = listOf(Route.Sensors, Route.Energy, Route.Routines, Route.Steam, Route.Plugins,
+        Route.Market, Route.GameOptimization, Route.Warnings, Route.WakeLogin, Route.History, Route.Chat, Route.Settings)
+        .mapNotNull { target -> tiles.firstOrNull { it.route == target } }
+    val visibleTiles = if (more || !expressive) orderedTiles else orderedTiles.drop(1).take(4)
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(if (expressive) 1 else tileColumns.coerceIn(2, 3)),
+                modifier = Modifier.fillMaxHeight().widthIn(max = 720.dp).align(Alignment.TopCenter),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(if (expressive) 4.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(if (more) R.string.nav_more else R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                            IconButton(onClick = onRefresh, enabled = !busy) {
+                                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.home_refresh))
+                            }
                         }
-                        IconButton(onClick = onRefresh, enabled = !busy) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = stringResource(R.string.home_refresh),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
+                        if (!more) {
+                            Text(stringResource(R.string.home_title), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.home_subtitle), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            HomeHeroPanel(state, active, pendingLeft, lastUpdated, busy, onShutdown, onAbort, onWake, onHibernate) { onOpen(Route.Control) }
+                            HomeMetrics(sensors.takeIf { state.status == PcStatus.ONLINE })
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.home_tools), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { onOpen(Route.More) }) { Text(stringResource(R.string.home_all_tools)) }
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HomeHeroPanel(
-                        state = state,
-                        active = active,
-                        sensors = sensors,
-                        pendingLeft = pendingLeft,
-                        lastUpdated = lastUpdated,
-                        refreshSeconds = refreshSeconds,
-                        busy = busy,
-                        onShutdown = onShutdown,
-                        onAbort = onAbort,
-                        onOpenControl = { onOpen(Route.Control) },
-                    )
+                }
+                itemsIndexed(visibleTiles) { index, tile ->
+                    if (expressive) ExpressiveToolRow(tile, index == 0, index == visibleTiles.lastIndex) { onOpen(tile.route) }
+                    else HomeTile(tile, { onOpen(tile.route) }, index)
                 }
             }
-            itemsIndexed(tiles) { index, tile ->
-                HomeTile(tile = tile, onClick = { onOpen(tile.route) }, index = index)
-            }
-        }
         }
     }
 }

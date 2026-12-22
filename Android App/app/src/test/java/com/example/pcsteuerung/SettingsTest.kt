@@ -554,16 +554,16 @@ class SettingsTest {
     }
 
     @Test
-    fun `Debug-Build nutzt Polygon ohne gespeicherte Palette nur zur Laufzeit`() {
+    fun `Debug-Build nutzt Material 3 Expressive ohne gespeicherte Palette`() {
         val prefs = InMemoryPrefs()
         val first = AppSettingsStore.load(prefs, debuggable = true)
-        assertEquals(PaletteMode.POLYGON, first.paletteMode)
+        assertEquals(PaletteMode.MATERIAL_YOU, first.paletteMode)
         // Der Default wird nicht gespeichert: kein Schreiben in die Release-Prefs.
         assertFalse(prefs.contains("palette_mode"))
         assertFalse(prefs.contains("polygon_preview_default"))
         assertTrue(prefs.all.isEmpty())
         // Auch beim zweiten Laden bleibt es beim Laufzeit-Default, ohne zu schreiben.
-        assertEquals(PaletteMode.POLYGON, AppSettingsStore.load(prefs, debuggable = true).paletteMode)
+        assertEquals(PaletteMode.MATERIAL_YOU, AppSettingsStore.load(prefs, debuggable = true).paletteMode)
         assertFalse(prefs.contains("palette_mode"))
     }
 
