@@ -12,6 +12,7 @@ Dieser Ordner enthält die technische Dokumentation des Projekts. Für den schne
 | Datei | Zweck |
 |---|---|
 | [`planung-webui.md`](planung-webui.md) | Offene Web-UI-Prüfungen und optionale Verbesserungen |
+| [`planung-marktplus-plugins.md`](planung-marktplus-plugins.md) | Markt+/Plugins offline-fähig machen: Analyse, Zielarchitektur, Phasen; aktive Todo in [`../TODO.md`](../TODO.md) |
 | [`planung.md`](planung.md) | Ursprüngliche Produktspezifikation; ältere Phasen sind Historie |
 | [`planung-kachel-rework.md`](planung-kachel-rework.md) | Abgeschlossene Umsetzung des Kachel-Reworks |
 | [`STATUS.md`](STATUS.md) | Geprüfter Funktions-, Versions- und Dokumentationsstand |
