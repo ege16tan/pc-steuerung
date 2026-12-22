@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -198,6 +199,10 @@ internal fun AppUpdaterPanel(
     onSettingsChange: (AppSettings) -> Unit,
 ) {
     val context = LocalContext.current
+    if (context.packageName.endsWith(".preview")) {
+        Text(stringResource(R.string.preview_update_hint))
+        return
+    }
     val scope = rememberCoroutineScope()
     var release by remember { mutableStateOf<AppRelease?>(null) }
     var apkFile by remember { mutableStateOf<File?>(null) }

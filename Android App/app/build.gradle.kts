@@ -50,6 +50,13 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        create("preview") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "debug"
+        }
         release {
             // R8-Minifikation + ungenutzte Ressourcen entfernen: kleinere APK,
             // weniger Speicher. Regeln in proguard-rules.pro.

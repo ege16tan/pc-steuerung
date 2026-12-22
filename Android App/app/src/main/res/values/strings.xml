@@ -662,4 +662,5 @@
     <string name="timer_custom">Eigene Zeit</string>
     <string name="timer_started">Ausschalten in %1$s geplant</string>
     <string name="timer_duration">Ausschaltzeit</string>
+    <string name="preview_update_hint">Vorschauversion · Updates über eine neue Preview-APK.</string>
 </resources>
