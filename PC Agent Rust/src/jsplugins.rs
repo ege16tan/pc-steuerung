@@ -1751,13 +1751,28 @@ pub fn plugin_update(app: &Arc<App>, id: &str) -> Result<Manifest, String> {
 
 /// Ist der Katalogstand neuer als die Installation? Versuche numerischen
 /// Vergleich, sonst String-Vergleich (Versionsnummern wie "1", "2", "10").
+fn version_parts(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// Vergleicht punktierte Versionen Zahl fuer Zahl ("2.10" > "2.9", "1.2" == "1.2.0").
 fn version_newer(catalog: &str, installed: &str) -> bool {
-    let cat_num = catalog.trim().parse::<u64>();
-    let ins_num = installed.trim().parse::<u64>();
-    match (cat_num, ins_num) {
-        (Ok(c), Ok(i)) => c > i,
-        _ => catalog.trim() > installed.trim(),
+    let cat = version_parts(catalog);
+    let ins = version_parts(installed);
+    let len = cat.len().max(ins.len());
+    for index in 0..len {
+        let left = cat.get(index).copied().unwrap_or(0);
+        let right = ins.get(index).copied().unwrap_or(0);
+        if left != right {
+            return left > right;
+        }
     }
+    false
 }
 
 // ---------------- Laufzeit ----------------
@@ -3225,9 +3240,13 @@ mod tests {
         assert!(!version_newer("1", "2"));
         assert!(!version_newer("1", "1"));
         assert!(!version_newer("0", "1"));
-        // String-Vergleich als Rueckfall.
+        // Punktierte Versionen werden Zahl fuer Zahl verglichen.
         assert!(version_newer("2.0", "1.9"));
         assert!(!version_newer("1.0", "2.0"));
+        assert!(version_newer("2.10", "2.9"));
+        assert!(!version_newer("2.9", "2.10"));
+        assert!(version_newer("1.2.1", "1.2"));
+        assert!(!version_newer("1.2.0", "1.2"));
     }
 
     #[test]

@@ -122,11 +122,29 @@ enum class PluginMarketState { AVAILABLE, INSTALLED, UPDATE }
  * meldet der Agent selbst (`update_available`); aeltere Agenten ohne das Feld
  * werden ueber den Versionsvergleich erkannt.
  */
+/**
+ * Punktierte Versionen Zahl fuer Zahl vergleichen ("2.10" > "2.9", "1.2" == "1.2.0").
+ * Liefert negativ, 0 oder positiv wie [compareTo].
+ */
+fun comparePluginVersions(left: String, right: String): Int {
+    fun parts(version: String): List<Long> = version.trim()
+        .removePrefix("v").removePrefix("V")
+        .split('.')
+        .map { part -> part.takeWhile { it.isDigit() }.toLongOrNull() ?: 0L }
+    val a = parts(left)
+    val b = parts(right)
+    for (index in 0 until maxOf(a.size, b.size)) {
+        val cmp = a.getOrElse(index) { 0L }.compareTo(b.getOrElse(index) { 0L })
+        if (cmp != 0) return cmp
+    }
+    return 0
+}
+
 fun pluginMarketState(entry: PluginCatalogEntry, installedVersion: String?): PluginMarketState {
     val hasInstalled = entry.installed || !installedVersion.isNullOrBlank()
     if (!hasInstalled) return PluginMarketState.AVAILABLE
     val newer = entry.updateAvailable || (!installedVersion.isNullOrBlank() &&
-        (entry.version.toIntOrNull() ?: 0) > (installedVersion.toIntOrNull() ?: 0))
+        comparePluginVersions(entry.version, installedVersion) > 0)
     return if (newer) PluginMarketState.UPDATE else PluginMarketState.INSTALLED
 }
 
