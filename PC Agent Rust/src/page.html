@@ -2,719 +2,603 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PC Steuerung</title>
 <link rel="stylesheet" href="/app.css">
-<script src="/app.js" defer></script>
+<script defer src="/app.js"></script>
 </head>
 <body>
-
-<!-- Einrichtung (nur wenn noch keine Zugangsdaten) -->
-<div id="setup" class="setup" hidden>
-  <div class="tile" style="min-height:0">
-    <h2 id="setupTitle">PC einrichten</h2>
-    <p class="mut">Drei Schritte: Name, Wake-on-LAN (optional), Anmeldung.</p>
-    <div class="steps" aria-hidden="true">
-      <span id="step1" class="on"></span><span id="step2"></span><span id="step3"></span>
-    </div>
-
-    <div id="wiz1">
-      <div class="field">
-        <label for="setupName">Name dieses PCs</label>
-        <input id="setupName" maxlength="64" placeholder="z. B. Wohnzimmer-PC" autocomplete="off">
-      </div>
-      <div class="checkline">
-        <input id="setupWol" type="checkbox">
-        <label for="setupWol">Wake-on-LAN aktivieren (optional)</label>
-      </div>
-      <div id="wolFields" hidden>
-        <div class="field">
-          <label for="setupMac">MAC-Adresse</label>
-          <input id="setupMac" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off">
-        </div>
-        <div class="row">
-          <button type="button" class="ghost" id="btnAdapters">Netzwerkadapter suchen</button>
-        </div>
-        <div class="field" id="adapterField" hidden>
-          <label for="setupAdapter">Gefundene Adapter</label>
-          <select id="setupAdapter"></select>
-        </div>
-      </div>
-    </div>
-
-    <div id="wiz2" hidden>
-      <div class="field">
-        <label for="setupUser">Benutzername</label>
-        <input id="setupUser" autocomplete="username">
-      </div>
-      <div class="field">
-        <label for="setupPass">Passwort (mindestens 8 Zeichen)</label>
-        <input id="setupPass" type="password" autocomplete="new-password">
-      </div>
-      <div class="field">
-        <label for="setupPass2">Passwort wiederholen</label>
-        <input id="setupPass2" type="password" autocomplete="new-password">
-      </div>
-    </div>
-
-    <div id="wiz3" hidden>
-      <p class="mut">Fertig. Scanne diesen Code mit der Android-App.</p>
-      <div class="qrbox">
-        <img id="setupQr" alt="QR-Code für die Android-App">
-        <div>
-          <div id="setupAddress" class="mut"></div>
-          <div class="mut" style="margin-top:6px">
-            Der QR-Code enthält nur Name, Adresse und Port – keine Zugangsdaten.
-          </div>
-          <div class="btns" style="margin-top:10px">
-            <button type="button" class="go" id="btnSetupLoginQr">Login-QR mit Zugangsdaten anzeigen</button>
-          </div>
-        </div>
-      </div>
-      <div id="setupLoginBox" hidden>
-        <div class="qrbox">
-          <img id="setupLoginQr" alt="Login-QR-Code mit Zugangsdaten">
-          <div class="mut" style="flex:1 1 220px;min-width:0">
-            <strong>Dieser QR-Code enthält Benutzername und Passwort im Klartext.</strong>
-            Nicht teilen, nicht abfotografieren und nicht in Chats posten.
-            <p id="setupLoginHint" style="margin:6px 0 0"></p>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <p id="setupMsg" class="setup-msg" role="alert"></p>
-    <div class="btns">
-      <button type="button" class="ghost" id="btnSetupBack" hidden>Zurück</button>
-      <button type="button" class="go" id="btnSetupNext">Weiter</button>
+<section id="setup" hidden aria-labelledby="setupTitle">
+  <span class="eyebrow">Ersteinrichtung</span>
+  <h1 id="setupTitle"><span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10 M6.5 5a9 9 0 1 0 11 0"/></svg></span> PC einrichten</h1>
+  <div class="steps"><span id="step1">1 Gerät</span><span id="step2">2 Konto</span><span id="step3">3 Handy</span></div>
+  <div id="wiz1">
+    <label>PC-Name <input id="setupName" maxlength="64" placeholder="z. B. Wohnzimmer-PC" autocomplete="off"></label>
+    <label class="checkbox-row"><input id="setupWol" type="checkbox"> Wake-on-LAN aktivieren</label>
+    <div id="wolFields" hidden><label>MAC-Adresse <input id="setupMac" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off"></label>
+      <button id="btnAdapters">Netzwerkadapter suchen</button>
+      <label id="adapterField" hidden>Adapter <select id="setupAdapter"></select></label>
     </div>
   </div>
+  <div id="wiz2" hidden>
+    <label>Benutzername <input id="setupUser" autocomplete="username"></label>
+    <label>Passwort (mindestens 8 Zeichen) <input id="setupPass" type="password" autocomplete="new-password"></label>
+    <label>Passwort wiederholen <input id="setupPass2" type="password" autocomplete="new-password"></label>
+  </div>
+  <div id="wiz3" hidden>
+    <p>Scanne den Code mit der Android-App. Er enthält Name, Adresse und Port.</p>
+    <img id="setupQr" alt="QR-Code für die Android-App"><div id="setupAddress"></div>
+    <button id="btnSetupLoginQr">QR-Code mit Zugangsdaten anzeigen</button>
+    <div id="setupLoginBox" hidden><p class="risk callout">Dieser Code enthält dein Passwort im Klartext. Nicht teilen oder fotografieren.</p><img id="setupLoginQr" alt="Login-QR-Code mit Zugangsdaten"><p id="setupLoginHint"></p></div>
+  </div>
+  <p id="setupMsg" role="status"></p>
+  <div class="btns"><button id="btnSetupBack">Zurück</button><button class="go" id="btnSetupNext">Weiter</button></div>
+</section>
+<div id="app" hidden>
+  <aside>
+    <div class="brand-row">
+      <strong class="brand"><span class="brand-mark"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10 M6.5 5a9 9 0 1 0 11 0"/></svg></span> PC Steuerung</strong>
+      <span class="brand-tag">Web-UI</span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Bereiche">
+      <span class="tab-label" role="presentation">Überblick</span>
+      <button class="tab" data-tab="overview" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Übersicht</button>
+      <button class="tab" data-tab="system" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Systemwerte</button>
+      <button class="tab" data-tab="warnings" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 21h4"/></svg>Warnungen</button>
+      <span class="tab-label" role="presentation">Automatisierung</span>
+      <button class="tab" data-tab="routines" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7 M4 5v6h6 M12 8v5l3 2"/></svg>Routinen</button>
+      <button class="tab" data-tab="wake" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 13a5 5 0 1 0-3-3L3 18v3h4v-3h3v-2z M16 7h.1"/></svg>Wake &amp; Login</button>
+      <button class="tab" data-tab="plugins" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg>Plugins</button>
+      <span class="tab-label" role="presentation">System</span>
+      <button class="tab" data-tab="log" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3"/></svg>Protokoll</button>
+      <button class="tab" data-tab="settings" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4 M7 4h4v6H7z M13 14h4v6h-4z"/></svg>Einstellungen</button>
+    </nav>
+    <div class="connection">
+      <span class="conn-label">Verbindung</span>
+      <span id="connPill"><span id="connText">Verbinde …</span></span>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <div class="page-title">
+        <span class="eyebrow">PC Steuerung · Web-UI</span>
+        <h1 id="heading">Übersicht</h1>
+      </div>
+      <div class="head-actions">
+        <button id="themePill" title="Darstellung wechseln">System</button>
+        <button id="btnPhoneLogin" aria-label="Handy verbinden"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1z M11 18h2"/></svg> <span>Handy verbinden</span></button>
+      </div>
+    </header>
+    <div id="banner" role="status" hidden></div>
+
+    <section data-tab="overview" class="dashboard">
+      <div class="hero">
+        <svg id="terrain" aria-hidden="true" viewBox="0 0 900 280" preserveAspectRatio="none"></svg>
+        <div class="hero-main">
+          <div class="presence"><i id="statusGlow"></i><span id="statusBig">Verbinde …</span></div>
+          <h2 id="deviceName">PC</h2>
+          <div id="statusSub"></div>
+        </div>
+        <div id="statusActions" class="btns"></div>
+      </div>
+
+      <article class="load">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg></span>
+            <h2>Auslastung</h2>
+          </div>
+          <small id="livePill" hidden>Live</small>
+        </div>
+        <div class="metrics">
+          <div class="metric"><span class="metric-label">Prozessor</span><strong id="cpuVal">–</strong><span id="cpuSub"></span><svg id="cpuSpark" viewBox="0 0 200 64" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+          <div class="metric"><span class="metric-label">Arbeitsspeicher</span><strong id="ramVal">–</strong><span id="ramSub"></span><svg id="ramSpark" viewBox="0 0 200 64" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+        </div>
+      </article>
+
+      <article class="timer-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"/></svg></span>
+            <h2>Ausschalt-Timer</h2>
+          </div>
+        </div>
+        <div id="timerBody"></div>
+      </article>
+
+      <article class="plan-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg></span>
+            <h2>Energieplan</h2>
+          </div>
+          <span id="planName" class="sr"></span>
+        </div>
+        <p class="card-sub">Leistungsmodus des PCs wechseln.</p>
+        <div id="plans"></div>
+      </article>
+
+      <article class="steam-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg></span>
+            <h2>Steam-Downloads</h2>
+          </div>
+        </div>
+        <div id="steamBody" class="steam-body">Keine Daten</div>
+      </article>
+
+      <article class="wide game-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6z M6 11h4m-2-2v4 M15 12h.2 M18 10h.2"/></svg></span>
+            <div>
+              <h2>Spieloptimierung</h2>
+              <p class="card-sub">Erhöht die Leistung, schließt ausgewählte Apps und gibt Speicher frei. Spiele und Programme verwaltest du unter Plugins.</p>
+            </div>
+          </div>
+          <p id="pluginState" class="state-line"></p>
+        </div>
+        <div class="game-controls">
+          <label class="field-inline grow"><span>Spiel</span><select aria-label="Spiel" id="gameSelect"></select></label>
+          <div class="btns action-bar">
+            <button class="go" id="btnOptimize">Optimieren</button>
+            <button id="btnAuto">Automatisch</button>
+            <button id="btnStopGame" class="stop">Beenden</button>
+            <button id="btnScan">Scannen</button>
+            <button id="btnCleanMem">RAM bereinigen</button>
+          </div>
+        </div>
+        <div id="pluginLog" class="log"></div>
+      </article>
+    </section>
+
+    <section data-tab="wake" hidden class="wake">
+      <div class="section-banner">
+        <span class="eyebrow">Wake &amp; Login</span>
+        <h2>PC wecken und einmalig automatisch anmelden</h2>
+        <p>Der Agent läuft erst nach der Windows-Anmeldung. Merke die Anmeldung am laufenden PC vor, fahre ihn herunter und wecke ihn mit der Android-App.</p>
+      </div>
+
+      <article class="autologon-status">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 13a5 5 0 1 0-3-3L3 18v3h4v-3h3v-2z M16 7h.1"/></svg></span>
+            <h2>Automatische Anmeldung</h2>
+          </div>
+          <button id="btnAutoLogonRefresh" class="ghost small-btn" title="Status aktualisieren" aria-label="Status aktualisieren">↻</button>
+        </div>
+        <strong id="autoLogonState"></strong>
+        <p id="autoLogonSub"></p>
+        <div id="autoLogonFacts"></div>
+        <div id="autoLogonSetupBox" class="callout warn" hidden>
+          <p id="autoLogonSetupHint"></p>
+          <button id="btnAutoLogonSetup">Einmalig als Administrator einrichten</button>
+          <p id="autoLogonSetupError" class="err"></p>
+        </div>
+      </article>
+
+      <article class="wake-flow">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7 M4 5v6h6 M12 8v5l3 2"/></svg></span>
+            <h2>So läuft es ab</h2>
+          </div>
+        </div>
+        <ol class="flow-steps">
+          <li><span class="step-num">1</span><div><strong>Anmeldung vormerken</strong><p>Direkt an diesem PC über localhost – Windows meldet dich beim nächsten Start einmalig an.</p></div></li>
+          <li><span class="step-num">2</span><div><strong>PC herunterfahren</strong><p>Über die Übersicht, den Timer oder eine Routine.</p></div></li>
+          <li><span class="step-num">3</span><div><strong>Mit der Android-App wecken</strong><p>Der PC startet und meldet sich ohne Sperrbildschirm an.</p></div></li>
+        </ol>
+      </article>
+
+      <article class="wake-form">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1z M11 18h2"/></svg></span>
+            <div>
+              <h2>Nächster Start</h2>
+              <p class="card-sub">Merke die Anmeldung direkt an diesem PC über localhost vor. Fahre ihn danach herunter und wecke ihn mit der Android-App. Windows meldet dich einmalig an.</p>
+            </div>
+          </div>
+        </div>
+        <p class="risk callout">Nur auf einem allein genutzten PC verwenden. Das Passwort wird lokal über HTTP im Klartext übertragen und kurz in einer .reg-Datei sowie bis zur Anmeldung in der Registry gespeichert. Aufheben entfernt das Passwort.</p>
+        <div class="form-grid two">
+          <label>Windows-Benutzer <input id="autoLogonUser" autocomplete="off" placeholder="Microsoft-Konto: E-Mail-Adresse, lokal: NAME"></label>
+          <label>Kontopasswort (keine PIN) <input id="autoLogonPass" type="password" autocomplete="off"></label>
+        </div>
+        <div class="switch-row">
+          <button type="button" role="switch" aria-checked="false" id="autoLogonSwitch" aria-label="Auto-Login für den nächsten Start"></button>
+          <div><strong>Einmalig anmelden</strong><span class="sub">Schalter zum Vormerken und Aufheben.</span></div>
+        </div>
+        <div class="btns form-actions">
+          <button class="go" id="btnAutoLogonArm">Vormerken</button>
+          <button id="btnAutoLogonDisarm">Vormerkung aufheben</button>
+        </div>
+        <p id="autoLogonHint"></p>
+      </article>
+    </section>
+
+    <section data-tab="routines" hidden class="routines">
+      <article class="routine-list-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7 M4 5v6h6 M12 8v5l3 2"/></svg></span>
+            <div>
+              <h2>Meine Routinen</h2>
+              <p class="card-sub">Der PC muss wach sein. Verpasste Zeiten werden nicht nachgeholt.</p>
+            </div>
+          </div>
+          <div id="routineTemplates" class="template-bar" hidden><span class="field-label">Vorlagen</span><div id="routineTemplateBtns" class="btns"></div></div>
+        </div>
+        <div id="routineList"></div>
+        <p id="routineLastRun" class="result-line"></p>
+      </article>
+
+      <article id="routineForm" class="routine-form">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg></span>
+            <div>
+              <h2>Neue Routine</h2>
+              <p class="card-sub">Auslöser wählen, optional Bedingungen setzen und 1–3 Schritte anlegen.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h3>Auslöser</h3>
+          <div class="form-grid two">
+            <label>Name <input id="routineName" placeholder="Name (z. B. Abend)" maxlength="64" autocomplete="off" aria-label="Name der Routine"></label>
+            <label>Auslöser <select id="routineTrigger" aria-label="Auslöser der Routine"><option value="time">Uhrzeit</option><option value="manual">Manuell</option><option value="event">Ereignis</option></select></label>
+          </div>
+          <div id="routineTimeBox" class="sub-block">
+            <div class="form-grid two">
+              <label>Uhrzeit <input id="routineTime" type="time" value="23:30" aria-label="Uhrzeit der Routine"></label>
+              <div>
+                <span class="field-label">Wochentage</span>
+                <div class="btns day-picker" id="routineDays"><button data-day="1" aria-pressed="false">Mo</button><button data-day="2" aria-pressed="false">Di</button><button data-day="3" aria-pressed="false">Mi</button><button data-day="4" aria-pressed="false">Do</button><button data-day="5" aria-pressed="false">Fr</button><button data-day="6" aria-pressed="false">Sa</button><button data-day="7" aria-pressed="false">So</button></div>
+                <p class="hint">Ohne Auswahl täglich</p>
+              </div>
+            </div>
+          </div>
+          <div id="routineEventBox" class="sub-block" hidden>
+            <div class="form-grid two">
+              <label>Ereignis <select id="routineEvent" aria-label="Ereignis der Routine"><option value="game_stopped">Spiel beendet</option><option value="download_done">Download fertig</option><option value="idle">PC inaktiv</option></select></label>
+              <label>Minuten ohne Eingabe <input id="routineIdle" type="number" min="1" max="1440" step="1" value="30" aria-label="Minuten ohne Eingabe"></label>
+            </div>
+            <p class="hint">Inaktivität in Minuten ohne Tastatur oder Maus</p>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h3>Bedingungen <small>optional</small></h3>
+          <div class="form-grid two">
+            <div>
+              <span class="field-label">Wochentage</span>
+              <div class="btns day-picker" id="routineCondDays"><button data-day="1" aria-pressed="false">Mo</button><button data-day="2" aria-pressed="false">Di</button><button data-day="3" aria-pressed="false">Mi</button><button data-day="4" aria-pressed="false">Do</button><button data-day="5" aria-pressed="false">Fr</button><button data-day="6" aria-pressed="false">Sa</button><button data-day="7" aria-pressed="false">So</button></div>
+            </div>
+            <div class="form-grid two">
+              <label>Plugin läuft <select id="routineCondPlugin" aria-label="Bedingung: Plugin läuft"></select></label>
+              <label>Energieplan <select id="routineCondPlan" aria-label="Bedingung: Energieplan"></select></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h3>Schritte <small>1–3</small></h3>
+          <div id="routineSteps"></div>
+          <div class="btns form-actions">
+            <button id="btnAddStep" class="ghost">Schritt hinzufügen</button>
+            <button id="btnAddRoutine" class="go">Routine speichern</button>
+          </div>
+          <p id="routineHint"></p>
+        </div>
+      </article>
+    </section>
+
+    <section data-tab="plugins" hidden class="plugins">
+      <article id="pluginOverview">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg></span>
+            <div>
+              <h2>Installiert</h2>
+              <p class="card-sub">Erweiterungen für deinen PC – sie laufen nur auf Anforderung.</p>
+            </div>
+          </div>
+        </div>
+        <div id="pluginTiles" class="tiles"></div>
+        <p id="pluginHint"></p>
+      </article>
+
+      <article id="pluginMarket">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg></span>
+            <div>
+              <h2>Marktplatz</h2>
+              <p class="card-sub">Verfügbare Pakete aus dem lokalen Plugin-Store.</p>
+            </div>
+          </div>
+          <button id="btnCatalogRefresh" class="ghost">Katalog aktualisieren</button>
+        </div>
+        <div id="catalogList" class="market-list"></div>
+        <p id="catalogHint"></p>
+      </article>
+
+      <article id="pluginDetail" class="plugin-detail" hidden>
+        <div class="detail-head">
+          <button id="btnPluginBack" class="back-btn">← Zurück</button>
+          <div class="grow">
+            <span id="detailKind" class="eyebrow"></span>
+            <h2 id="detailTitle"></h2>
+          </div>
+        </div>
+        <div class="detail-status"><span id="detailState"></span></div>
+        <div id="detailActions" class="btns action-bar"></div>
+        <p id="detailIdleInfo" class="hint" hidden>Ohne Abruf der Ausgabe endet das Plugin nach der im Manifest festgelegten Zeit. Die Spieloptimierung hat kein Zeitlimit.</p>
+
+        <div id="detailOutputBox" class="detail-block" hidden>
+          <div class="block-head"><h3>Ausgabe</h3><span class="live-note">Live, solange die Ansicht offen ist</span></div>
+          <div id="detailOutput" class="log"></div>
+        </div>
+
+        <div id="detailSettings" class="detail-block" hidden>
+          <div class="block-head"><h3>Einstellungen</h3></div>
+          <div id="detailSettingsFields" class="settings-grid"></div>
+          <div class="btns form-actions"><button class="go" id="btnSaveSettings">Speichern</button></div>
+          <p id="detailSettingsHint"></p>
+        </div>
+
+        <div id="detailSteam" class="detail-block" hidden>
+          <div class="block-head"><h3>Steam-Status</h3></div>
+          <p id="steamStateLine" class="hint"></p>
+          <div id="steamDownloads" class="list"></div>
+        </div>
+
+        <div id="detailGames" class="games-manage" hidden>
+          <div class="manage-grid">
+            <section class="manage-section">
+              <div class="block-head">
+                <h3>Gefundene Spiele</h3>
+                <div class="btns"><button id="btnScanDetail" class="go small-btn">Spiele suchen</button><button id="btnRefreshGames" class="small-btn">Aktualisieren</button></div>
+              </div>
+              <p id="gamesHint" class="hint"></p>
+              <div id="gamesList" class="list"></div>
+              <h4>Ausgeblendet</h4>
+              <div id="gamesHidden" class="list"></div>
+            </section>
+
+            <section class="manage-section">
+              <div class="block-head"><h3>Suchordner</h3></div>
+              <div id="scanPaths" class="list"></div>
+              <div class="row"><input id="scanPathInput" placeholder="D:\Spiele" autocomplete="off" aria-label="Eigener Suchordner"><button id="btnAddScanPath">Hinzufügen</button></div>
+              <p id="scanPathHint"></p>
+              <div class="checkline switch-row">
+                <button type="button" role="switch" aria-checked="false" id="gameAutoSwitch" aria-label="Laufendes Spiel automatisch erkennen"></button>
+                <span>Laufendes Spiel beim Start der Optimierung automatisch erkennen</span>
+              </div>
+              <h4>Eigene Spiele</h4>
+              <div id="customGames" class="list"></div>
+              <div class="row"><input id="customName" placeholder="Name" autocomplete="off" aria-label="Name des eigenen Spiels"><input id="customExe" placeholder="D:\Pfad\Spiel.exe" autocomplete="off" aria-label="EXE-Pfad des eigenen Spiels"><button id="btnAddCustom">Hinzufügen</button></div>
+              <p id="gameConfigHint"></p>
+            </section>
+
+            <section class="manage-section wide">
+              <div class="block-head"><h3>Kill-Liste</h3><p class="hint">Diese Programme werden beim Optimieren geschlossen.</p></div>
+              <div id="killList" class="list"></div>
+              <div class="row"><input id="killInput" placeholder="oder manuell: z. B. Discord.exe" autocomplete="off" aria-label="Prozess für die Kill-Liste"><button id="btnAddKill">Hinzufügen</button></div>
+              <div class="manage-sub">
+                <h4>Apps zur Kill-Liste hinzufügen</h4>
+                <div class="row"><input id="killAppSearch" type="search" placeholder="App oder Autostart suchen" autocomplete="off" aria-label="Apps und Autostart durchsuchen"><button id="btnRefreshKillApps">Neu scannen</button><button id="btnOpenAppsPage">Prozessübersicht öffnen ↗</button></div>
+                <div class="two-col">
+                  <div><h4>Laufende Apps</h4><p id="killAppsHint" class="hint"></p><div id="killRunningApps" class="list"></div></div>
+                  <div><h4>Autostart</h4><p id="killAutostartHint" class="hint"></p><div id="killAutostartList" class="list"></div></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section data-tab="settings" hidden class="settings">
+      <article id="phoneLoginCard" class="phone-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1z M11 18h2"/></svg></span>
+            <div>
+              <h2>Handy verbinden</h2>
+              <p class="card-sub">Scanne den QR-Code mit der Android-App. Lass beide Felder leer, wenn du nur die Gerätedaten übertragen möchtest.</p>
+            </div>
+          </div>
+        </div>
+        <div class="form-grid phone-form">
+          <label>Benutzername <input id="phoneLoginUser" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder="Benutzername (optional)"></label>
+          <label>Passwort <input id="phoneLoginPass" type="password" autocomplete="off" spellcheck="false" maxlength="256" placeholder="Passwort (optional)"></label>
+          <button class="go" id="btnPhoneLoginQr">QR-Code anzeigen</button>
+        </div>
+        <p id="phoneLoginHint" class="hint"></p><p id="phoneLoginError" class="err"></p>
+        <div id="phoneLoginResult" class="qr-result" hidden>
+          <p class="risk callout">Eingegebene Zugangsdaten stehen im Klartext im Code. Nicht teilen oder fotografieren.</p>
+          <div class="qr-grid">
+            <img id="phoneLoginQr" alt="Login-QR-Code für die Android-App">
+            <div>
+              <div id="phoneLoginSummary"></div>
+              <button id="btnPhoneLoginHide">Code ausblenden und Passwort löschen</button>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="devices-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h20v13H2z M12 17v4 M8 21h8"/></svg></span>
+            <div>
+              <h2>Geräte</h2>
+              <p class="card-sub">Weitere PCs müssen diese Seite über PC_AGENT_CORS freigeben.</p>
+            </div>
+          </div>
+        </div>
+        <div id="deviceList" class="list"></div>
+        <div class="row"><input id="deviceUrl" placeholder="http://192.168.1.20:8000" aria-label="Adresse des PCs" autocomplete="off"><input id="deviceLabel" placeholder="Name (optional)" aria-label="Anzeigename des PCs" autocomplete="off"><button id="btnAddDevice">Hinzufügen</button></div>
+        <p id="deviceHint"></p>
+      </article>
+
+      <article class="users-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2 M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7 M21 20v-2a4 4 0 0 0-3-3.87 M16.5 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+            <div>
+              <h2>Benutzer und Rechte</h2>
+              <p class="card-sub">Admins können den PC steuern. Viewer haben Lesezugriff.</p>
+            </div>
+          </div>
+        </div>
+        <div id="userList" class="list"></div>
+        <div id="userForm" class="row"><input id="newUserName" placeholder="Benutzername" autocomplete="off" aria-label="Neuer Benutzername"><input id="newUserPass" type="password" placeholder="Passwort (min. 8)" autocomplete="new-password" aria-label="Passwort für den neuen Benutzer"><select id="newUserRole" aria-label="Rolle des neuen Benutzers"><option value="viewer">Viewer</option><option value="admin">Admin</option></select><button id="btnAddUser">Anlegen</button></div>
+        <p id="usersHint"></p>
+      </article>
+    </section>
+
+    <section data-tab="system" hidden class="sensors">
+      <div class="section-head">
+        <div><span class="eyebrow">Live</span><h2>Aktueller Stand</h2></div>
+        <p id="sensUpdated" class="live-stamp"></p>
+      </div>
+      <article class="sensor cpu">
+        <div class="sensor-head"><span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg></span><h2>Prozessor</h2></div>
+        <strong id="sysCpuVal"></strong><p id="sysCpuSub" class="sub"></p>
+      </article>
+      <article class="sensor ram">
+        <div class="sensor-head"><span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18v12H3z M7 10v4 M11 10v4 M15 10v4 M19 10v4"/></svg></span><h2>Arbeitsspeicher</h2></div>
+        <strong id="sysRamVal"></strong><p id="sysRamSub" class="sub"></p><div class="meter"><span id="sysRamBar"></span></div>
+      </article>
+      <article class="sensor gpu">
+        <div class="sensor-head"><span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 6h20v12H2z M6 10h4v4H6z M14 9h4 M14 13h4"/></svg></span><h2>Grafikkarte</h2></div>
+        <strong id="sysGpuVal"></strong><p id="sysGpuName" class="sensor-name"></p><p id="sysGpuSub" class="sub"></p>
+      </article>
+      <article class="sensor net">
+        <div class="sensor-head"><span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0 M8 16a5.5 5.5 0 0 1 8 0 M12 19h.1 M2 9a14 14 0 0 1 20 0"/></svg></span><h2>Netzwerk</h2></div>
+        <strong id="sysNetName"></strong><div class="kv"><p id="sysNetRx"></p><p id="sysNetTx"></p></div>
+      </article>
+      <article class="sensor disks">
+        <div class="sensor-head"><span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3z M7 9h10 M7 15h.1 M11 15h.1"/></svg></span><h2>Datenträger</h2></div>
+        <div id="sysDisks" class="list"></div>
+      </article>
+      <article class="sensor temps">
+        <div class="sensor-head"><span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 14V5a2 2 0 1 1 4 0v9a4 4 0 1 1-4 0z M12 9v7"/></svg></span><h2>Temperaturen</h2></div>
+        <strong id="sysTempVal"></strong><p id="sysTempSub" class="sub"></p>
+      </article>
+      <article class="sensor fans">
+        <div class="sensor-head"><span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 12a2 2 0 1 0 .01 0 M12 10c0-5 5-7 7-4s-2 6-7 4 M14 12c5 0 7 5 4 7s-6-2-4-7 M12 14c0 5-5 7-7 4s2-6 7-4 M10 12c-5 0-7-5-4-7s6 2 4 7"/></svg></span><h2>Lüfter</h2></div>
+        <strong id="sysFansVal"></strong><p id="sysFansSub" class="sub"></p>
+      </article>
+    </section>
+
+    <section data-tab="warnings" hidden class="warnings">
+      <article class="warn-active">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 21h4"/></svg></span>
+            <h2>Aktive Warnungen</h2>
+          </div>
+        </div>
+        <div id="warnActive"></div>
+      </article>
+
+      <article class="warn-rules">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg></span>
+            <div>
+              <h2>Regeln</h2>
+              <p class="card-sub">Der Agent prüft die Werte auch bei geschlossener App.</p>
+            </div>
+          </div>
+        </div>
+        <div id="warnRules" class="list"></div>
+        <p id="warnRulesHint"></p>
+      </article>
+
+      <article id="warnEditor" class="warn-editor">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg></span>
+            <h2>Neue Regel</h2>
+          </div>
+        </div>
+        <div class="form-grid two">
+          <label>Messwert <select id="warnMetric" aria-label="Messwert der neuen Regel"><option value="cpu_percent">CPU-Auslastung</option><option value="ram_percent">Arbeitsspeicher</option><option value="gpu_percent">GPU-Auslastung</option><option value="disk_free_percent">Freier Speicher</option></select></label>
+          <label>Vergleich <select id="warnOp" aria-label="Vergleich der neuen Regel"><option value="&gt;">größer als</option><option value="&lt;">kleiner als</option></select></label>
+          <label>Schwelle (%) <input id="warnThreshold" type="number" min="0" max="100" step="1" value="90" aria-label="Schwelle in Prozent"></label>
+          <label>Dauer (Sekunden) <input id="warnDuration" type="number" min="0" max="3600" step="5" value="30" aria-label="Dauer in Sekunden"></label>
+        </div>
+        <label class="checkbox-row"><input id="warnEnabled" type="checkbox" checked> Regel sofort aktivieren</label>
+        <button id="btnAddWarning" class="go">Regel anlegen</button>
+        <p id="warnFormHint" class="hint"></p>
+      </article>
+
+      <article class="warn-history">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3"/></svg></span>
+            <h2>Verlauf</h2>
+          </div>
+        </div>
+        <div id="warnHistory" class="list"></div>
+      </article>
+    </section>
+
+    <section data-tab="log" hidden class="logtab">
+      <article class="events-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3"/></svg></span>
+            <div>
+              <h2>Ereignisse</h2>
+              <p class="card-sub">Die letzten Aktionen des Agenten, gefiltert im Browser.</p>
+            </div>
+          </div>
+        </div>
+        <div class="log-toolbar">
+          <div class="btns chip-row" id="logFilterChips">
+            <button data-filter="all">Alle</button><button data-filter="control">Steuerung</button><button data-filter="routine">Routinen</button><button data-filter="plugin">Plugins</button><button data-filter="warning">Warnungen</button><button data-filter="error">Fehler</button>
+          </div>
+          <div class="row log-actions">
+            <input id="logSearch" type="search" placeholder="Suchen (Aktion oder Text)" aria-label="Ereignisse durchsuchen" autocomplete="off">
+            <button id="btnLogRefresh">Aktualisieren</button><button id="btnLogExport">Exportieren</button><button id="btnLogCopy">Kopieren</button>
+          </div>
+        </div>
+        <p id="logCount" class="hint"></p>
+        <div id="events" class="events-list"></div>
+      </article>
+
+      <article class="logfile-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6"/></svg></span>
+            <div>
+              <h2>Logdatei</h2>
+              <p class="card-sub">Rohe Ausgabe aus agent.log.</p>
+            </div>
+          </div>
+        </div>
+        <div class="row logfile-tools">
+          <label class="inline-label">Umfang <select id="logLines"><option value="200">200 Zeilen</option><option value="500">500 Zeilen</option><option value="1000">1000 Zeilen</option></select></label>
+          <button id="btnFileLogCopy" class="ghost">Kopieren</button>
+        </div>
+        <pre id="fileLog"></pre>
+      </article>
+    </section>
+  </main>
 </div>
-
-<!-- Dashboard -->
-<main id="app" hidden>
-  <header class="top">
-    <div class="brand"><i aria-hidden="true">⏻</i><span>PC Steuerung</span></div>
-    <div class="devline">
-      <h1 id="deviceName">PC</h1>
-      <span class="pill" id="connPill"><span id="connText">Verbinde …</span></span>
-      <span class="pill" id="livePill" hidden title="Live-Verbindung (SSE)">⚡ Live</span>
-      <button type="button" class="pill" id="themePill" title="Darstellung wechseln">◐ System</button>
-      <button type="button" class="pill" id="btnPhoneLogin"
-              title="Mit dem Handy verbinden – Login per QR-Code">📱 Handy-Login</button>
-    </div>
-  </header>
-
-  <div class="banner" id="banner" role="status" hidden></div>
-
-  <!-- Tab-Navigation -->
-  <nav class="tabs" role="tablist" aria-label="Bereiche">
-    <button type="button" class="tab on" data-tab="overview" role="tab" aria-selected="true">Übersicht</button>
-    <button type="button" class="tab" data-tab="wake" role="tab" aria-selected="false">Wake &amp; Login</button>
-    <button type="button" class="tab" data-tab="system" role="tab" aria-selected="false">Systemwerte</button>
-    <button type="button" class="tab" data-tab="warnings" role="tab" aria-selected="false">Warnungen</button>
-    <button type="button" class="tab" data-tab="routines" role="tab" aria-selected="false">Routinen</button>
-    <button type="button" class="tab" data-tab="plugins" role="tab" aria-selected="false">Plugins</button>
-    <button type="button" class="tab" data-tab="log" role="tab" aria-selected="false">Log</button>
-    <button type="button" class="tab" data-tab="settings" role="tab" aria-selected="false">Einstellungen</button>
-  </nav>
-
-  <div class="grid">
-    <div class="tile w2 h2" data-tab="overview">
-      <div class="glow" id="statusGlow"></div>
-      <div class="lab">Status</div>
-      <div class="big" id="statusBig">…</div>
-      <div class="mut" id="statusSub"></div>
-      <div class="btns" id="statusActions"></div>
-    </div>
-
-    <div class="tile" data-tab="overview">
-      <div class="lab">CPU</div>
-      <div class="big" id="cpuVal">–</div>
-      <div class="mut" id="cpuSub">Messwert wird geladen …</div>
-      <svg class="spark" id="cpuSpark" viewBox="0 0 200 64" preserveAspectRatio="none" aria-hidden="true"></svg>
-    </div>
-
-    <div class="tile" data-tab="overview">
-      <div class="lab">RAM</div>
-      <div class="big" id="ramVal">–</div>
-      <div class="mut" id="ramSub">Messwert wird geladen …</div>
-      <svg class="spark" id="ramSpark" viewBox="0 0 200 64" preserveAspectRatio="none" aria-hidden="true"></svg>
-    </div>
-
-    <div class="tile" data-tab="overview">
-      <div class="lab">Timer</div>
-      <div id="timerBody"></div>
-    </div>
-
-    <div class="tile plan-tile" data-tab="overview">
-      <div class="lab">Energieplan</div>
-      <div class="big" id="planName">…</div>
-      <div class="plans" id="plans"></div>
-    </div>
-
-    <!-- Wake & Auto-Login (ADR-002): erst vormerken, dann wecken. Windows
-         meldet sich beim naechsten Hochfahren genau einmal selbst an
-         (AutoLogonCount = 1) und setzt den Zaehler danach zurueck. -->
-    <div class="tile w2 h2" data-tab="wake">
-      <div class="lab">Auto-Login</div>
-      <div class="big txt" id="autoLogonState">…</div>
-      <div class="mut" id="autoLogonSub">Status wird geladen …</div>
-      <div class="devlist" id="autoLogonFacts"></div>
-      <!-- Einmalige Admin-Einrichtung (UAC) fuer den Import-Task; sichtbar
-           nur wenn task_ready=false. Viewer sehen den Hinweis ohne Knopf. -->
-      <div id="autoLogonSetupBox" hidden>
-        <p class="mut" id="autoLogonSetupHint" style="margin:10px 0 0"></p>
-        <div class="btns" style="margin-top:8px">
-          <button type="button" class="go" id="btnAutoLogonSetup">Einmalig als Administrator einrichten</button>
-        </div>
-        <p class="mut err" id="autoLogonSetupError" role="alert" hidden style="margin:8px 0 0"></p>
-      </div>
-      <div class="btns" style="margin-top:10px">
-        <button type="button" class="ghost" id="btnAutoLogonRefresh">Status neu lesen</button>
-      </div>
-      <div class="lab" style="margin-top:16px">Technik</div>
-      <div class="mut"><code>AutoAdminLogon=1</code>, <code>AutoLogonCount=1</code>,
-        <code>DefaultUserName</code> und <code>DefaultPassword</code> unter
-        <code>HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon</code>.
-        Der Task <code>\PC Agent WoL</code> importiert die <code>.reg</code> und
-        löscht sie sofort wieder; das Kennwort steht nur bis zu diesem Import in
-        der Datei. Windows zählt den One-Shot-Zähler beim Anmelden herunter und
-        ist danach wieder im normalen Sperrbildschirm.</div>
-    </div>
-
-    <div class="tile w2" data-tab="wake">
-      <div class="lab">Für den nächsten Start vormerken</div>
-      <div class="mut">Der PC muss dabei laufen: Windows liest die Anmeldung beim
-        Hochfahren aus der Registry, deshalb muss sie <em>vor</em> dem
-        Herunterfahren gesetzt sein. Nach dem Wecken ist der Agent erst wieder
-        erreichbar, wenn Windows schon angemeldet ist. Vormerken geht nur direkt
-        am PC über localhost (<code>127.0.0.1</code>); Aufrufe aus dem LAN lehnt
-        der Agent mit 403 ab.</div>
-      <div class="field">
-        <label for="autoLogonUser">Windows-Benutzer</label>
-        <input id="autoLogonUser" autocomplete="off" placeholder="Microsoft-Konto: E-Mail-Adresse, lokal: NAME">
-      </div>
-      <div class="field">
-        <label for="autoLogonPass">Windows-Passwort</label>
-        <input id="autoLogonPass" type="password" autocomplete="off">
-        <div class="mut" style="margin-top:4px">Echtes Kontopasswort (bei Microsoft-Konten das
-          Microsoft-Passwort) – <strong>nicht</strong> die Windows-Hello-PIN.</div>
-      </div>
-      <div class="checkline">
-        <button type="button" class="switch" role="switch" aria-checked="false"
-                id="autoLogonSwitch" aria-label="Auto-Login für den nächsten Start"></button>
-        <label for="autoLogonSwitch">Beim nächsten Hochfahren einmalig anmelden</label>
-      </div>
-      <div class="btns" style="margin-top:10px">
-        <button type="button" class="go" id="btnAutoLogonArm">Vormerken</button>
-        <button type="button" class="ghost" id="btnAutoLogonDisarm">Vormerkung aufheben</button>
-      </div>
-      <p class="mut" id="autoLogonHint" style="margin:8px 0 0"></p>
-    </div>
-
-    <div class="tile w4" data-tab="wake">
-      <div class="lab">Ablauf und Risiko</div>
-      <div class="mut"><strong>Vormerken</strong> (PC läuft) → herunterfahren →
-        <strong>wecken</strong> → Windows meldet sich einmalig selbst an. Danach ist
-        wieder der Sperrbildschirm dran. Das Wecken übernimmt die Android-App; diese
-        Seite braucht dafür einen laufenden Agenten.</div>
-      <p class="mut" style="margin:10px 0 0"><strong>Risiko:</strong> Das
-        Windows-Kennwort geht per HTTP im Klartext (<code>http</code>, kein TLS)
-        lokal an den Agenten auf diesem PC und liegt bis zum Import kurz in einer
-        <code>.reg</code>-Datei. Vormerken und Task-Einrichtung funktionieren nur
-        direkt am PC über localhost (<code>127.0.0.1</code>); Aufrufe aus dem LAN
-        lehnt der Agent mit 403 ab. Nur auf einem PC benutzen, den du allein
-        nutzt. „Vormerkung aufheben“ löscht das Kennwort wieder aus der Registry.</p>
-    </div>
-
-    <!-- Routinen (Phase 4 + Phase E): Liste mit Verlauf, Vorlagen, erweitertes Formular -->
-    <div class="tile w2" data-tab="routines">
-      <div class="lab">Routinen</div>
-      <div class="mut">Uhrzeit, Ereignis oder Knopf. Der PC muss wach sein – verpasste Zeiten werden nicht nachgeholt.</div>
-      <div class="devlist" id="routineList"></div>
-      <p class="mut" id="routineLastRun" style="margin:8px 0 0"></p>
-
-      <!-- Vorlagen aus GET /routine-templates; fehlt der Endpunkt, bleibt der Abschnitt aus -->
-      <div id="routineTemplates" hidden>
-        <div class="lab" style="margin-top:14px">Vorlagen</div>
-        <div class="mut">Fertige Routine anlegen – Name und Schritte bleiben danach frei änderbar.</div>
-        <div class="btns" id="routineTemplateBtns" style="margin-top:8px"></div>
-      </div>
-
-      <div id="routineForm" hidden>
-        <div class="lab" style="margin-top:14px">Neue Routine</div>
-        <div class="row">
-          <input id="routineName" placeholder="Name (z. B. Abend)" maxlength="64"
-                 autocomplete="off" aria-label="Name der Routine">
-          <select id="routineTrigger" aria-label="Auslöser der Routine">
-            <option value="time">Uhrzeit</option>
-            <option value="manual">Nur manuell</option>
-            <option value="event">Ereignis</option>
-          </select>
-        </div>
-
-        <div id="routineTimeBox">
-          <div class="row">
-            <input id="routineTime" type="time" value="23:30" aria-label="Uhrzeit der Routine">
-          </div>
-          <div class="days" id="routineDays" role="group" aria-label="Wochentage">
-            <button type="button" data-day="1" aria-pressed="false">Mo</button>
-            <button type="button" data-day="2" aria-pressed="false">Di</button>
-            <button type="button" data-day="3" aria-pressed="false">Mi</button>
-            <button type="button" data-day="4" aria-pressed="false">Do</button>
-            <button type="button" data-day="5" aria-pressed="false">Fr</button>
-            <button type="button" data-day="6" aria-pressed="false">Sa</button>
-            <button type="button" data-day="7" aria-pressed="false">So</button>
-          </div>
-          <p class="mut" style="margin:6px 0 0">Kein Tag ausgewählt = täglich.</p>
-        </div>
-
-        <div id="routineEventBox" hidden>
-          <div class="row">
-            <select id="routineEvent" aria-label="Ereignis der Routine">
-              <option value="game_stopped">Spiel beendet</option>
-              <option value="download_done">Download fertig</option>
-              <option value="idle">PC inaktiv</option>
-            </select>
-            <input id="routineIdle" type="number" min="1" max="1440" step="1" value="30"
-                   aria-label="Minuten ohne Eingabe">
-          </div>
-          <p class="mut" style="margin:6px 0 0">„PC inaktiv“ zählt Minuten ohne Tastatur- oder Mausbenutzung.</p>
-        </div>
-
-        <div class="lab" style="margin-top:14px">Bedingungen (optional)</div>
-        <div class="days" id="routineCondDays" role="group" aria-label="Bedingung: Wochentage">
-          <button type="button" data-day="1" aria-pressed="false">Mo</button>
-          <button type="button" data-day="2" aria-pressed="false">Di</button>
-          <button type="button" data-day="3" aria-pressed="false">Mi</button>
-          <button type="button" data-day="4" aria-pressed="false">Do</button>
-          <button type="button" data-day="5" aria-pressed="false">Fr</button>
-          <button type="button" data-day="6" aria-pressed="false">Sa</button>
-          <button type="button" data-day="7" aria-pressed="false">So</button>
-        </div>
-        <div class="row">
-          <select id="routineCondPlugin" aria-label="Bedingung: Plugin läuft">
-            <option value="">Plugin: egal</option>
-          </select>
-          <select id="routineCondPlan" aria-label="Bedingung: Energieplan">
-            <option value="">Energieplan: egal</option>
-          </select>
-        </div>
-        <p class="mut" style="margin:6px 0 0">Keine Bedingung ausgewählt = die Routine läuft immer.</p>
-
-        <div class="lab" style="margin-top:14px">Schritte (1–3)</div>
-        <div class="devlist" id="routineSteps"></div>
-        <div class="btns" style="margin-top:8px">
-          <button type="button" class="ghost" id="btnAddStep">Schritt hinzufügen</button>
-        </div>
-        <div class="btns" style="margin-top:10px">
-          <button type="button" class="go" id="btnAddRoutine">Hinzufügen</button>
-        </div>
-      </div>
-      <p class="mut" id="routineHint" style="margin:8px 0 0"></p>
-    </div>
-
-    <div class="tile w2" data-tab="overview">
-      <div class="lab">Steam-Downloads</div>
-      <div id="steamBody" class="mut">Keine Daten</div>
-    </div>
-    <div class="tile w2" data-tab="overview">
-      <div class="lab">Game Optimization</div>
-      <div class="mut">Energieplan hoch, Hintergrund-Apps zu, RAM frei – nur auf Knopfdruck.
-        Spiele und Kill-Liste verwaltest du im Tab „Plugins“.</div>
-      <div class="field" style="margin-top:10px">
-        <label class="sr-only" for="gameSelect">Spiel wählen</label>
-        <select id="gameSelect"></select>
-      </div>
-      <div class="btns" style="margin-top:8px">
-        <button type="button" class="go" id="btnOptimize">Optimieren</button>
-        <button type="button" class="ghost" id="btnAuto">Automatisch</button>
-        <button type="button" class="ghost" id="btnStopGame">Beenden</button>
-        <button type="button" class="ghost" id="btnScan">Scannen</button>
-        <button type="button" class="ghost" id="btnCleanMem">RAM bereinigen</button>
-      </div>
-      <div class="mut" id="pluginState" style="margin-top:8px">Plugin wird geladen …</div>
-      <div class="gamestate" id="pluginLog"></div>
-    </div>
-
-    <!-- Plugins (Phasen B1/B2/B4): Raster der installierten Plugins + ein-/ausgeblendete Detailansicht -->
-    <div class="tile w4" data-tab="plugins" id="pluginOverview">
-      <div class="lab">Plugins</div>
-      <div class="mut">JavaScript-Plugins laufen direkt im Agenten. Nur was du startest, läuft auch.</div>
-      <div class="ptiles" id="pluginTiles"></div>
-      <p class="mut" id="pluginHint" style="margin:8px 0 0"></p>
-    </div>
-
-    <!-- Marktplatz (Phase W1): Katalog aus GET /plugin-catalog. Geladen wird nur
-         bei offenem Plugins-Tab (Tabwechsel, Aktionen, „Aktualisieren“) – kein Takt. -->
-    <div class="tile w4" data-tab="plugins" id="pluginMarket">
-      <div class="row" style="margin-top:0">
-        <div style="flex:1 1 auto;min-width:0">
-          <div class="lab">Marktplatz</div>
-          <div class="mut">Plugins aus dem Katalog des Agenten. „Installieren“ schreibt das
-            Paket in den Datenordner – gestartet wird weiterhin nur auf Knopfdruck.</div>
-        </div>
-        <button type="button" class="ghost" id="btnCatalogRefresh"
-                style="flex:0 0 auto">Aktualisieren</button>
-      </div>
-      <div class="devlist" id="catalogList" style="max-height:320px;overflow:auto"></div>
-      <p class="mut" id="catalogHint" style="margin:8px 0 0">Marktplatz wird geladen …</p>
-    </div>
-
-    <!-- Detailansicht: Plugin (Ausgabe + Einstellungen), Steam oder Spiel-Optimierung -->
-    <div class="tile w4" data-tab="plugins" id="pluginDetail" hidden>
-      <div class="row" style="margin-top:0">
-        <button type="button" class="ghost" id="btnPluginBack" style="flex:0 0 auto">Zurück</button>
-        <div class="grow" style="min-width:0">
-          <div class="lab" id="detailKind">Plugin</div>
-          <strong id="detailTitle">…</strong>
-        </div>
-      </div>
-      <div class="mut" id="detailState"></div>
-      <!-- Nur bei einem Plugin: Hinweis auf den Idle-Timeout (rein informativ,
-           kein zusaetzlicher Abruf – der Text gilt fuer alle JS-Plugins). -->
-      <p class="mut" id="detailIdleInfo" hidden>Ohne Abruf der Ausgabe stoppt der Agent das
-        Plugin nach der Idle-Zeit aus dem Manifest; <code>game-optimizer</code> läuft bewusst
-        ohne Timeout.</p>
-      <div class="btns" id="detailActions"></div>
-
-      <!-- Ausgabe: Takt 3 s, nur solange diese Detailansicht offen ist -->
-      <div id="detailOutputBox" hidden>
-        <div class="lab" style="margin-top:12px">Ausgabe (letzte 40 Zeilen)</div>
-        <div class="gamestate" id="detailOutput" style="max-height:200px"></div>
-      </div>
-
-      <!-- Einstellungen aus dem Manifest-Schema; ohne Schema bleibt der Abschnitt aus -->
-      <div id="detailSettings" hidden>
-        <div class="lab" style="margin-top:14px">Einstellungen</div>
-        <div id="detailSettingsFields"></div>
-        <div class="btns" style="margin-top:10px">
-          <button type="button" class="go" id="btnSaveSettings">Speichern</button>
-        </div>
-        <p class="mut" id="detailSettingsHint" style="margin:8px 0 0"></p>
-      </div>
-
-      <!-- Steam (nur bei der Steam-Kachel) -->
-      <div id="detailSteam" hidden>
-        <div class="lab" style="margin-top:14px">Steam</div>
-        <div class="mut" id="steamStateLine"></div>
-        <div class="lab" style="margin-top:12px">Downloads</div>
-        <div class="devlist" id="steamDownloads"></div>
-      </div>
-
-      <!-- Spiel-Optimierung (nur bei dieser Kachel): Spiele, Ausblenden, Kill-Liste -->
-      <div id="detailGames" hidden>
-        <div class="btns" style="margin-top:12px">
-          <button type="button" class="go" id="btnScanDetail">Spiele suchen</button>
-          <button type="button" class="ghost" id="btnRefreshGames">Aktualisieren</button>
-        </div>
-        <p class="mut" id="gamesHint" style="margin:8px 0 0"></p>
-
-        <div class="lab" style="margin-top:12px">Gefundene Spiele</div>
-        <div class="devlist" id="gamesList" style="max-height:260px;overflow:auto"></div>
-
-        <div class="lab" style="margin-top:12px">Ausgeblendet</div>
-        <div class="devlist" id="gamesHidden"></div>
-
-        <div class="lab" style="margin-top:14px">Eigene Suchordner</div>
-        <div class="mut">Zusätzliche Ordner für „Spiele suchen“ (z. B. <code>D:\Spiele</code>).
-          Neue Ordner wirken erst beim nächsten Scan.</div>
-        <div class="devlist" id="scanPaths"></div>
-        <div class="row">
-          <input id="scanPathInput" placeholder="D:\Spiele" autocomplete="off"
-                 aria-label="Eigener Suchordner">
-          <button type="button" class="ghost" id="btnAddScanPath" style="flex:0 0 auto">Hinzufügen</button>
-        </div>
-        <p class="mut" id="scanPathHint" style="margin:8px 0 0"></p>
-
-        <div class="lab" style="margin-top:14px">Automatik</div>
-        <div class="checkline">
-          <button type="button" class="switch" role="switch" aria-checked="false"
-                  id="gameAutoSwitch" aria-label="Laufendes Spiel automatisch erkennen"></button>
-          <label for="gameAutoSwitch">Laufendes Spiel automatisch erkennen</label>
-        </div>
-        <p class="mut" style="margin:6px 0 0">Nur beim Start der Optimierung – kein
-          Hintergrund-Wächter.</p>
-
-        <div class="lab" style="margin-top:14px">Kill-Liste (Spiel-Optimierung)</div>
-        <div class="mut">Diese Programme werden beim Optimieren geschlossen. Wähle sie unten
-          aus den laufenden Apps oder dem Autostart aus – manuell eintragen geht weiterhin.</div>
-        <div class="devlist" id="killList"></div>
-        <div class="row">
-          <input id="killInput" placeholder="oder manuell: z. B. Discord.exe" autocomplete="off"
-                 aria-label="Prozess für die Kill-Liste">
-          <button type="button" class="ghost" id="btnAddKill" style="flex:0 0 auto">Hinzufügen</button>
-        </div>
-
-        <div class="lab" style="margin-top:16px">Apps &amp; Autostart für die Kill-Liste</div>
-        <div class="mut">„Hinzufügen“ übernimmt die App in die Kill-Liste oben – sie wird dann
-          beim Optimieren geschlossen. Der Scan ist Teil der Spiel-Optimierung, kein eigenes Plugin.</div>
-        <div class="row" style="margin-top:8px">
-          <input id="killAppSearch" type="search" placeholder="App oder Autostart suchen"
-                 autocomplete="off" aria-label="Apps und Autostart durchsuchen">
-          <button type="button" class="ghost" id="btnRefreshKillApps" style="flex:0 0 auto">Neu scannen</button>
-          <button type="button" class="go" id="btnOpenAppsPage" style="flex:0 0 auto">Prozess-Übersicht öffnen ↗</button>
-        </div>
-        <div class="row" style="align-items:flex-start;gap:14px;margin-top:10px">
-          <div style="flex:1 1 300px;min-width:0">
-            <div class="lab">Laufende Apps</div>
-            <p class="mut" id="killAppsHint" style="margin:4px 0 0">Apps werden geladen …</p>
-            <div class="devlist" id="killRunningApps" style="max-height:320px;overflow:auto"></div>
-          </div>
-          <div style="flex:1 1 300px;min-width:0">
-            <div class="lab">Autostart</div>
-            <p class="mut" id="killAutostartHint" style="margin:4px 0 0">Autostart wird geladen …</p>
-            <div class="devlist" id="killAutostartList" style="max-height:320px;overflow:auto"></div>
-          </div>
-        </div>
-
-        <div class="lab" style="margin-top:14px">Eigene Spiele</div>
-        <div class="mut">Manuell hinzugefügt, wenn der Scan ein Spiel nicht findet.</div>
-        <div class="devlist" id="customGames"></div>
-        <div class="row">
-          <input id="customName" placeholder="Name" autocomplete="off" aria-label="Name des eigenen Spiels">
-          <input id="customExe" placeholder="D:\Pfad\Spiel.exe" autocomplete="off"
-                 aria-label="EXE-Pfad des eigenen Spiels">
-          <button type="button" class="ghost" id="btnAddCustom" style="flex:0 0 auto">Hinzufügen</button>
-        </div>
-        <p class="mut" id="gameConfigHint" style="margin:8px 0 0"></p>
-      </div>
-    </div>
-
-    <!-- Login per QR-Code: Der Agent kennt das Passwort nicht (nur PBKDF2-Hash),
-         deshalb wird es hier nur fuer das QR-Bild eingegeben und nirgends gespeichert. -->
-    <div class="tile w4" data-tab="settings" id="phoneLoginCard">
-      <div class="lab">Mit dem Handy verbinden</div>
-      <div class="big txt" style="font-size:22px">Handy-Anmeldung per QR-Code</div>
-      <p class="mut" style="margin:0">In der Android-App beim Einrichten scannen – IP, Port und
-        Zugangsdaten werden übernommen. Ohne Zugangsdaten (Felder leer lassen) enthält der
-        QR-Code nur Name, IP, Port und optional die WoL-MAC.</p>
-      <div class="row">
-        <div class="field" style="margin-top:0;flex:1 1 180px">
-          <label for="phoneLoginUser">Benutzername</label>
-          <input id="phoneLoginUser" autocomplete="off" autocapitalize="off" spellcheck="false"
-                 maxlength="128" placeholder="Benutzername (optional)">
-        </div>
-        <div class="field" style="margin-top:0;flex:1 1 180px">
-          <label for="phoneLoginPass">Passwort</label>
-          <input id="phoneLoginPass" type="password" autocomplete="off" spellcheck="false"
-                 maxlength="256" placeholder="Passwort (optional)">
-        </div>
-        <div class="field" style="margin-top:0;flex:0 0 auto;justify-content:flex-end">
-          <label for="btnPhoneLoginQr" class="sr-only">QR-Code anzeigen</label>
-          <button type="button" class="go" id="btnPhoneLoginQr">QR-Code anzeigen</button>
-        </div>
-      </div>
-      <p class="mut" id="phoneLoginHint" style="margin:8px 0 0"></p>
-      <p class="mut err" id="phoneLoginError" role="alert" style="margin:6px 0 0"></p>
-      <div id="phoneLoginResult" class="qrbox" hidden>
-        <img id="phoneLoginQr" alt="Login-QR-Code für die Android-App">
-        <div style="flex:1 1 220px;min-width:0">
-          <div class="mut" id="phoneLoginSummary"></div>
-          <p class="mut" style="margin:6px 0 0"><strong>Dieser QR-Code enthält Zugangsdaten im
-            Klartext.</strong> Nicht teilen, nicht abfotografieren, nicht in Chats posten. Das
-            Passwort wird nur für dieses Bild verwendet und weder gespeichert noch geloggt.</p>
-          <div class="btns" style="margin-top:10px">
-            <button type="button" class="ghost" id="btnPhoneLoginHide">QR-Code ausblenden und Passwort löschen</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="tile w2" data-tab="settings">
-      <div class="lab">Geräte</div>
-      <div class="mut">Mehrere PCs in einer Oberfläche – der andere Agent muss diese Seite per
-        <code>PC_AGENT_CORS</code> freischalten.</div>
-      <div class="devlist" id="deviceList"></div>
-      <div class="row" style="margin-top:10px">
-        <input id="deviceUrl" placeholder="http://192.168.1.20:8000"
-               aria-label="Adresse des PCs" autocomplete="off">
-        <input id="deviceLabel" placeholder="Name (optional)"
-               aria-label="Anzeigename des PCs" autocomplete="off">
-        <button type="button" class="ghost" id="btnAddDevice" style="flex:0 0 auto">Hinzufügen</button>
-      </div>
-      <p class="mut" id="deviceHint" style="margin:8px 0 0"></p>
-    </div>
-
-    <div class="tile w2" data-tab="settings">
-      <div class="lab">Benutzer &amp; Rechte</div>
-      <div class="mut"><strong>admin</strong> darf alles, <strong>viewer</strong> nur lesen.</div>
-      <div class="devlist" id="userList"></div>
-      <div class="row" id="userForm" style="margin-top:10px" hidden>
-        <input id="newUserName" placeholder="Benutzername" autocomplete="off"
-               aria-label="Neuer Benutzername">
-        <input id="newUserPass" type="password" placeholder="Passwort (min. 8)"
-               autocomplete="new-password" aria-label="Passwort für den neuen Benutzer">
-        <select id="newUserRole" aria-label="Rolle des neuen Benutzers">
-          <option value="viewer">viewer</option>
-          <option value="admin">admin</option>
-        </select>
-        <button type="button" class="ghost" id="btnAddUser" style="flex:0 0 auto">Anlegen</button>
-      </div>
-      <p class="mut" id="usersHint" style="margin:8px 0 0"></p>
-    </div>
-
-    <!-- Systemwerte (Phase A2): Takt 5 s, nur solange der Tab offen ist -->
-    <div class="tile" data-tab="system">
-      <div class="lab">CPU</div>
-      <div class="big" id="sysCpuVal">…</div>
-      <div class="mut" id="sysCpuSub">wird geladen …</div>
-    </div>
-
-    <div class="tile" data-tab="system">
-      <div class="lab">Arbeitsspeicher</div>
-      <div class="big" id="sysRamVal">…</div>
-      <div class="mut" id="sysRamSub">wird geladen …</div>
-      <div class="meter" aria-hidden="true"><span id="sysRamBar" class=""></span></div>
-    </div>
-
-    <div class="tile" data-tab="system">
-      <div class="lab">Grafikkarte</div>
-      <div class="big" id="sysGpuVal">…</div>
-      <div class="mut" id="sysGpuName"></div>
-      <div class="mut" id="sysGpuSub"></div>
-    </div>
-
-    <div class="tile" data-tab="system">
-      <div class="lab">Netzwerk</div>
-      <div class="big txt" id="sysNetName">…</div>
-      <div class="mut" id="sysNetRx">Empfang –</div>
-      <div class="mut" id="sysNetTx">Senden –</div>
-    </div>
-
-    <div class="tile w2" data-tab="system">
-      <div class="lab">Datenträger</div>
-      <div class="devlist" id="sysDisks" style="max-height:220px;overflow:auto"></div>
-    </div>
-
-    <div class="tile" data-tab="system">
-      <div class="lab">Lüfter</div>
-      <div class="big txt" id="sysFansVal">…</div>
-      <div class="mut" id="sysFansSub"></div>
-    </div>
-
-    <div class="tile" data-tab="system">
-      <div class="lab">Temperaturen</div>
-      <div class="big txt" id="sysTempVal">…</div>
-      <div class="mut" id="sysTempSub"></div>
-    </div>
-
-    <!-- Warnungen (Phase C): Regeln, aktive Warnungen, Verlauf; Takt 30 s -->
-    <div class="tile w2" data-tab="warnings">
-      <div class="lab">Warnregeln</div>
-      <div class="mut">Geprüft wird im Agenten, auch bei geschlossener App.</div>
-      <div class="devlist" id="warnRules"></div>
-      <p class="mut" id="warnRulesHint" style="margin:8px 0 0"></p>
-    </div>
-
-    <div class="tile w2" data-tab="warnings">
-      <div class="lab">Aktuell ausgelöst</div>
-      <div class="devlist" id="warnActive"></div>
-    </div>
-
-    <div class="tile w2" data-tab="warnings">
-      <div class="lab">Neue Regel</div>
-      <div id="warnEditor">
-        <div class="row">
-          <select id="warnMetric" aria-label="Messwert der neuen Regel">
-            <option value="cpu_percent">CPU-Auslastung</option>
-            <option value="ram_percent">Arbeitsspeicher</option>
-            <option value="gpu_percent">GPU-Auslastung</option>
-            <option value="disk_free_percent">Freier Speicher</option>
-          </select>
-          <select id="warnOp" aria-label="Vergleich der neuen Regel">
-            <option value="&gt;">größer als (&gt;)</option>
-            <option value="&lt;">kleiner als (&lt;)</option>
-          </select>
-        </div>
-        <div class="row">
-          <input id="warnThreshold" type="number" min="0" max="100" step="1" value="90"
-                 aria-label="Schwelle in Prozent">
-          <input id="warnDuration" type="number" min="0" max="3600" step="5" value="30"
-                 aria-label="Dauer in Sekunden">
-        </div>
-        <div class="checkline">
-          <input id="warnEnabled" type="checkbox" checked>
-          <label for="warnEnabled">Regel sofort aktiv</label>
-        </div>
-        <div class="btns" style="margin-top:10px">
-          <button type="button" class="ghost" id="btnAddWarning">Regel anlegen</button>
-        </div>
-      </div>
-      <p class="mut" id="warnFormHint" style="margin:8px 0 0"></p>
-    </div>
-
-    <div class="tile w2" data-tab="warnings">
-      <div class="lab">Verlauf</div>
-      <div class="log" id="warnHistory"></div>
-    </div>
-
-    <!-- Log/Verlauf (Phase W2): Ereignisliste mit Filter-Chips, Suche,
-         Zeitgruppen und Export. Geladen wird nur bei offenem Log-Tab. -->
-    <div class="tile w4" data-tab="log">
-      <div class="lab">Ereignisse</div>
-      <div class="mut">Neueste zuerst. Filter, Suche und Export beziehen sich immer
-        auf die angezeigte Liste.</div>
-
-      <div class="filchips" id="logFilterChips" role="group" aria-label="Ereignisse filtern">
-        <button type="button" data-filter="all" aria-pressed="true" class="on">Alle</button>
-        <button type="button" data-filter="control" aria-pressed="false">Steuerung</button>
-        <button type="button" data-filter="routine" aria-pressed="false">Routine</button>
-        <button type="button" data-filter="plugin" aria-pressed="false">Plugin</button>
-        <button type="button" data-filter="warning" aria-pressed="false">Warnung</button>
-        <button type="button" data-filter="error" aria-pressed="false">Fehler</button>
-      </div>
-
-      <div class="row">
-        <input id="logSearch" type="search" placeholder="Suchen (Aktion oder Text)"
-               aria-label="Ereignisse durchsuchen" autocomplete="off">
-        <button type="button" class="ghost" id="btnLogRefresh"
-                style="flex:0 0 auto">Aktualisieren</button>
-      </div>
-
-      <div class="btns" style="margin-top:10px">
-        <button type="button" class="ghost" id="btnLogExport">Exportieren</button>
-        <button type="button" class="ghost" id="btnLogCopy">Kopieren</button>
-      </div>
-
-      <p class="mut" id="logCount" style="margin:8px 0 0">Ereignisse werden geladen …</p>
-      <div class="log logrev" id="events" aria-live="polite"></div>
-    </div>
-
-    <div class="tile w4" data-tab="log">
-      <div class="lab">Verlauf (Logdatei)</div>
-      <div class="row" style="margin-top:10px">
-        <label class="sr-only" for="logLines">Anzahl der Zeilen</label>
-        <select id="logLines" style="flex:0 0 160px">
-          <option value="200">200 Zeilen</option>
-          <option value="500">500 Zeilen</option>
-          <option value="1000">1000 Zeilen</option>
-        </select>
-      </div>
-      <p class="mut" style="margin:8px 0 0">Der Agent rotiert <code>agent.log</code> selbst
-        (<code>agent.log</code> → <code>agent.log.1</code>).</p>
-      <pre class="log" id="fileLog">Wird geladen …</pre>
-      <div class="btns" style="margin-top:10px">
-        <button type="button" class="ghost" id="btnFileLogCopy">Kopieren</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Stand der Systemwerte (nur im Tab „Systemwerte“ sichtbar) -->
-  <p class="mut" id="sensUpdated" data-tab="system" style="margin:0 0 14px">Systemwerte werden geladen …</p>
-
-  <p class="foot">PC Steuerung · Dashboard</p>
-</main>
-
-<dialog id="dialog" class="dlg" aria-labelledby="dlgTitle">
-  <h2 id="dlgTitle">Bestätigen</h2>
-  <p id="dlgText"></p>
-  <div class="btns">
-    <button type="button" class="ghost" id="dlgCancel">Abbrechen</button>
-    <button type="button" class="go" id="dlgOk">OK</button>
-  </div>
+<dialog id="dialog" aria-labelledby="dlgTitle" aria-describedby="dlgText">
+  <span class="eyebrow">Bestätigung</span>
+  <h2 id="dlgTitle"></h2><p id="dlgText"></p>
+  <div class="btns"><button id="dlgCancel">Abbrechen</button><button id="dlgOk">Bestätigen</button></div>
 </dialog>
-
 </body>
 </html>

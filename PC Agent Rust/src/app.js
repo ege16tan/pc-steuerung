@@ -63,6 +63,7 @@ const state = {
   phoneLoginBusy: false,
   connected: false,
   pendingTotal: null,
+  timerDraft: { h: 1, m: 0, s: 0 },
   selectedGame: '',
   gameSignature: '',
   timerSignature: '',
@@ -330,7 +331,7 @@ function showSetup(step) {
   $('btnSetupNext').textContent = step === 3 ? 'Fertig' : (step === 2 ? 'Einrichten' : 'Weiter');
   $('setupTitle').textContent = step === 3
     ? 'Mit dem Handy verbinden'
-    : 'PC einrichten · Schritt ' + step + ' von 2';
+    : 'PC einrichten';
   $('setupMsg').textContent = '';
 }
 
@@ -603,7 +604,20 @@ async function findAdapters() {
 
 /* ---------------- Darstellung ---------------- */
 
+// Dekoratives Höhenprofil, unabhängig von den echten Messkurven.
+function drawTerrain() {
+  const paths = [];
+  for (let i = 0; i < 56; i++) {
+    const t = i / 55;
+    paths.push(`<path opacity="${0.94 - t * 0.65}" d="M0 235
+      C260 260 295 ${45 + 300*t} 460 ${128 + 135*t}
+      S${655 + 145*t} ${-130 + 490*t} 930 ${140 - 75*t}"/>`);
+  }
+  $('terrain').innerHTML = paths.join('');
+}
+
 function mount() {
+  drawTerrain();
   const plans = $('plans');
   plans.innerHTML = Object.keys(PLANS).map((key) =>
     '<button type="button" class="plan" data-plan="' + key + '">' + PLANS[key] + '</button>'
@@ -841,7 +855,7 @@ function render() {
   const connected = state.connected;
 
   $('connPill').className = 'pill ' + (connected ? 'ok' : 'off');
-  $('connText').textContent = connected ? '● Online' : '○ Keine Verbindung';
+  $('connText').textContent = connected ? 'Verbunden' : 'Keine Verbindung';
   const livePill = $('livePill');
   if (livePill) livePill.hidden = !state.live;
 
@@ -849,9 +863,9 @@ function render() {
     (status && status.host) || 'PC';
   $('deviceName').textContent = name + (isOwnOrigin() ? '' : ' · ' + state.base.replace(/^https?:\/\//, ''));
 
-  $('statusBig').textContent = connected ? 'Online' : 'Unbekannt';
+  $('statusBig').textContent = connected ? 'Online' : 'Nicht erreichbar';
   $('statusSub').textContent = connected
-    ? 'Agent läuft · Plan: ' + (PLANS[status.power_plan] || status.power_plan || 'unbekannt') +
+    ? 'Energieplan · ' + (PLANS[status.power_plan] || status.power_plan || 'unbekannt') +
       (canWrite() ? '' : ' · nur Lesen')
     : 'Kein Kontakt zum Agenten';
   $('statusGlow').style.background = connected ? 'var(--grn)' : 'var(--red)';
@@ -859,7 +873,9 @@ function render() {
   $('planName').textContent =
     (status && (PLANS[status.power_plan] || status.power_plan)) || '–';
   document.querySelectorAll('#plans button[data-plan]').forEach((button) => {
-    button.classList.toggle('on', !!status && button.dataset.plan === status.power_plan);
+    const active = !!status && button.dataset.plan === status.power_plan;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
     button.disabled = !canWrite();
   });
 
@@ -883,23 +899,28 @@ function renderSteam() {
   if (!host) return;
   const s = state.steam;
   if (!s || !s.detected) {
-    host.textContent = 'Steam nicht gefunden.';
+    host.innerHTML = '<div class="steam-state"><span class="dot" aria-hidden="true"></span>' +
+      '<div><strong>Steam nicht gefunden</strong><span class="sub">Auf diesem PC wurde keine Steam-Installation erkannt.</span></div></div>';
     return;
   }
   if (!s.downloading) {
-    host.innerHTML = '<div class="mut">Kein Download aktiv' + (s.running ? ' · Steam läuft' : '') + '.</div>';
+    host.innerHTML = '<div class="steam-state"><span class="dot ok" aria-hidden="true"></span>' +
+      '<div><strong>Kein Download aktiv</strong><span class="sub">' +
+      (s.running ? 'Steam läuft.' : 'Steam ist nicht gestartet.') + '</span></div></div>';
     return;
   }
   const name = s.app_name || 'Download';
   const count = Array.isArray(s.downloads) ? s.downloads.length : 0;
-  const title = count > 1 ? count + ' Downloads' : 'Steam lädt ' + name + ' herunter';
-  host.innerHTML = '<div>' + esc(title) + '</div>';
+  const title = count > 1 ? count + ' Downloads aktiv' : 'Steam lädt ' + name + ' herunter';
+  host.innerHTML = '<div class="steam-state"><span class="dot download" aria-hidden="true"></span>' +
+    '<div><strong>' + esc(title) + '</strong><span class="sub">' +
+    (s.running ? 'Steam läuft.' : 'Steam ist nicht gestartet.') + '</span></div></div>';
 }
 
 function renderStatusActions() {
   const pending = state.status ? (state.status.pending_shutdown || 0) : 0;
   const wol = !!(state.status && state.status.wol_enabled);
-  const signature = (state.connected ? 'on' : 'off') + '|' + (pending > 0 ? 'pending' : 'idle') + '|' + (wol ? 'wol' : '-');
+  const signature = state.role + '|' + (state.connected ? 'on' : 'off') + '|' + (pending > 0 ? 'pending' : 'idle') + '|' + (wol ? 'wol' : '-');
   if (signature === statusSignature) return;
   statusSignature = signature;
 
@@ -908,8 +929,8 @@ function renderStatusActions() {
     box.innerHTML = '<button type="button" class="ghost" data-act="retry">Erneut versuchen</button>';
   } else {
     box.innerHTML =
-      '<button type="button" class="stop" data-act="shutdown">Herunterfahren</button>' +
-      '<button type="button" class="ghost" data-act="hibernate">Ruhezustand</button>' +
+      '<button type="button" class="stop" data-act="shutdown"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10 M6.5 5a9 9 0 1 0 11 0"/></svg>Herunterfahren</button>' +
+      '<button type="button" class="ghost" data-act="hibernate"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg>Ruhezustand</button>' +
       (pending > 0 ? '<button type="button" class="ghost" data-act="abort">Abbrechen</button>' : '');
   }
 
@@ -1032,9 +1053,10 @@ function logRow(event) {
   const text = eventText(event);
   const failed = !!(event && event.ok === false);
   return '<div class="logrow' + (failed ? ' err' : '') + '">' +
-    '<span class="lt">' + esc(clock) + '</span> · <strong>' + esc(action) + '</strong>' +
-    (text ? ' · ' + esc(text) : '') +
-    (failed ? ' <span class="lbadge">Fehler</span>' : '') +
+    '<span class="lt">' + esc(clock) + '</span>' +
+    '<span class="laction">' + esc(action) + '</span>' +
+    '<span class="ltext">' + esc(text || '–') + '</span>' +
+    (failed ? '<span class="lbadge">Fehler</span>' : '') +
     '</div>';
 }
 
@@ -1069,10 +1091,10 @@ function renderEvents() {
   if (signature !== eventsSignature) {
     eventsSignature = signature;
     if (!filtered.length) {
-      box.innerHTML = '';
-      box.textContent = (state.logFilter === 'all' && !normalizeLogQuery(state.logQuery))
-        ? 'Noch keine Ereignisse.'
-        : 'Keine Einträge für diesen Filter.';
+      box.innerHTML = '<div class="empty-state">' +
+        ((state.logFilter === 'all' && !normalizeLogQuery(state.logQuery))
+          ? 'Noch keine Ereignisse.'
+          : 'Keine Einträge für diesen Filter.') + '</div>';
     } else {
       const now = new Date();
       const todayKey = logDateKey(now);
@@ -1236,7 +1258,10 @@ function renderSpark(id, values, color) {
     svg.innerHTML = '';
     return;
   }
-  svg.innerHTML = '<polyline points="' + sparkPoints(values) + '" style="stroke:' + color + '"/>';
+  const points = sparkPoints(values);
+  svg.style.color = color;
+  svg.innerHTML = `<polygon points="0,64 ${points} 200,64" fill="currentColor" opacity=".10"/>
+    <polyline points="${points}" stroke="currentColor" vector-effect="non-scaling-stroke" fill="none"/>`;
 }
 
 function renderMetrics() {
@@ -1276,6 +1301,92 @@ function ringSvg(total, remaining) {
     (circumference * (1 - ratio)).toFixed(1) + '"/></svg>';
 }
 
+const TIMER_MIN_S = 10;
+const TIMER_MAX_S = 86400;
+const TIMER_PRESETS = [1800, 3600, 7200, 14400];
+
+function timerDraftFromSeconds(seconds) {
+  const total = Math.max(0, Math.min(TIMER_MAX_S, Math.round(Number(seconds) || 0)));
+  return { h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60), s: total % 60 };
+}
+
+function timerDurationText(seconds) {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const parts = [];
+  if (h) parts.push(h + ' Std.');
+  if (m) parts.push(m + ' Min.');
+  if (s || !parts.length) parts.push(s + ' Sek.');
+  return parts.join(' ');
+}
+
+function timerClockText(seconds) {
+  const end = new Date(Date.now() + Math.max(0, seconds) * 1000);
+  return end.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
+}
+
+function timerFieldNumber(id) {
+  const field = $(id);
+  if (!field) return NaN;
+  const text = String(field.value === undefined || field.value === null ? '' : field.value).trim();
+  if (!text) return 0;
+  if (!/^\d+$/.test(text)) return NaN;
+  return Number(text);
+}
+
+function timerValidationMessage(h, m, s) {
+  if (!isFinite(h) || !isFinite(m) || !isFinite(s) || h < 0 || h > 24 ||
+      m < 0 || m > 59 || s < 0 || s > 59) {
+    return 'Bitte ganze Zahlen eingeben: Stunden 0–24, Minuten und Sekunden 0–59.';
+  }
+  const total = h * 3600 + m * 60 + s;
+  if (total < TIMER_MIN_S) return 'Mindestens 10 Sekunden.';
+  if (total > TIMER_MAX_S) return 'Höchstens 24 Stunden.';
+  return '';
+}
+
+function updateTimerDraftUI() {
+  const box = $('timerBody');
+  if (!box || box.dataset.mode !== 'idle') return;
+  const h = timerFieldNumber('timerHours');
+  const m = timerFieldNumber('timerMinutes');
+  const s = timerFieldNumber('timerSeconds');
+  if (isFinite(h) && isFinite(m) && isFinite(s)) state.timerDraft = { h: h, m: m, s: s };
+  const error = timerValidationMessage(h, m, s);
+  const total = h * 3600 + m * 60 + s;
+  const numbersOk = isFinite(h) && isFinite(m) && isFinite(s);
+  const duration = $('durationText');
+  if (duration) duration.textContent = numbersOk ? timerDurationText(total) : '–';
+  const end = $('timerEnd');
+  if (end) {
+    end.textContent = error ? 'Bitte gültige Dauer eingeben' : 'Geschätzter Ablauf: ' + timerClockText(total);
+  }
+  const errorBox = $('timerError');
+  if (errorBox) {
+    errorBox.textContent = error;
+    errorBox.hidden = !error;
+  }
+  const start = box.querySelector('[data-act="schedule"]');
+  if (start) start.disabled = !canWrite() || !!error;
+  box.querySelectorAll('button[data-preset]').forEach((button) => {
+    const active = !error && Number(button.dataset.preset) === total;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
+function applyTimerDraft(next) {
+  state.timerDraft = timerDraftFromSeconds(next);
+  const values = [state.timerDraft.h, state.timerDraft.m, state.timerDraft.s];
+  ['timerHours', 'timerMinutes', 'timerSeconds'].forEach((id, index) => {
+    const field = $(id);
+    if (field) field.value = String(values[index]);
+  });
+  updateTimerDraftUI();
+}
+
 function renderTimer() {
   const pending = state.status ? (state.status.pending_shutdown || 0) : 0;
   if (pending === 0) state.pendingTotal = null;
@@ -1284,7 +1395,7 @@ function renderTimer() {
     ? state.status.pending_seconds
     : null;
   const total = pending > 0 ? (serverTotal || state.pendingTotal) : null;
-  const signature = pending > 0 ? 'run:' + (total === null ? 'unknown' : 'known') : 'idle';
+  const signature = state.role + (pending > 0 ? 'run:' + (total === null ? 'unknown' : 'known') : 'idle');
   if (signature === state.timerSignature) {
     updateTimerText();
     return;
@@ -1293,38 +1404,75 @@ function renderTimer() {
 
   const box = $('timerBody');
   if (pending > 0) {
+    box.dataset.mode = 'running';
     box.innerHTML =
-      (total ? ringSvg(total, pending) : '') +
-      '<div class="mut" id="timerText" style="text-align:center;margin-top:8px"></div>' +
-      '<div class="btns" style="margin-top:10px">' +
-      '<button type="button" class="ghost" data-act="abort">Abbrechen</button></div>';
+      '<div class="timer-running">' +
+        (total ? ringSvg(total, pending) : '') +
+        '<div class="timer-running-text">' +
+          '<span class="timer-cap">PC fährt herunter in</span>' +
+          '<div id="timerText" class="timer-value"></div>' +
+          '<div id="timerEnd" class="timer-end"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="btns timer-footer">' +
+        '<button type="button" class="ghost" data-act="abort">Timer abbrechen</button>' +
+      '</div>';
     box.querySelector('[data-act="abort"]').disabled = !canWrite();
     box.querySelector('[data-act="abort"]').onclick = () => runAction(abortShutdown);
   } else {
+    box.dataset.mode = 'idle';
+    const draft = state.timerDraft || { h: 1, m: 0, s: 0 };
     box.innerHTML =
-      '<div class="mut">Kein Herunterfahren geplant</div>' +
-      '<div class="row" style="margin-top:10px">' +
-      '<input id="timerInput" type="number" min="0" max="86400" step="60" value="3600" ' +
-      'aria-label="Sekunden bis zum Herunterfahren">' +
-      '<button type="button" data-act="schedule" style="flex:0 0 auto">Planen</button>' +
+      '<div class="timer-readout">' +
+        '<span class="timer-cap">PC fährt herunter in</span>' +
+        '<b id="durationText" class="timer-value"></b>' +
+        '<span id="timerEnd" class="timer-end"></span>' +
       '</div>' +
-      '<div class="btns" style="margin-top:8px">' +
-      '<button type="button" class="ghost" data-act="3600">1 h</button>' +
-      '<button type="button" class="ghost" data-act="7200">2 h</button></div>';
+      '<div class="timer-fields" role="group" aria-label="Dauer eingeben">' +
+        '<label class="time-field">Stunden<input id="timerHours" type="number" inputmode="numeric" min="0" max="24" step="1" value="' + draft.h + '" aria-label="Stunden"></label>' +
+        '<label class="time-field">Minuten<input id="timerMinutes" type="number" inputmode="numeric" min="0" max="59" step="1" value="' + draft.m + '" aria-label="Minuten"></label>' +
+        '<label class="time-field">Sekunden<input id="timerSeconds" type="number" inputmode="numeric" min="0" max="59" step="1" value="' + draft.s + '" aria-label="Sekunden"></label>' +
+      '</div>' +
+      '<div class="timer-presets" role="group" aria-label="Schnellwahl">' +
+        TIMER_PRESETS.map((value) =>
+          '<button type="button" data-preset="' + value + '" aria-pressed="false">' + timerDurationText(value) + '</button>'
+        ).join('') +
+      '</div>' +
+      '<p id="timerError" class="field-error" role="alert" hidden></p>' +
+      '<div class="timer-footer">' +
+        '<p class="card-sub">Erlaubt: 10 s bis 24 h.</p>' +
+        '<button type="button" class="go" data-act="schedule">Timer starten</button>' +
+      '</div>';
 
-    box.querySelector('[data-act="schedule"]').disabled = !canWrite();
-    box.querySelector('[data-act="schedule"]').onclick = () => {
-      const raw = parseInt($('timerInput').value || '0', 10);
-      const seconds = Math.max(0, Math.min(86400, isNaN(raw) ? 0 : raw));
-      if (!seconds) return;
-      runAction(() => scheduleShutdown(seconds));
-    };
-    box.querySelectorAll('button[data-act]').forEach((button) => {
-      const value = Number(button.dataset.act);
-      if (isNaN(value)) return;
-      button.disabled = !canWrite();
-      button.onclick = () => runAction(() => scheduleShutdown(value));
+    ['timerHours', 'timerMinutes', 'timerSeconds'].forEach((id) => {
+      const field = $(id);
+      field.addEventListener('input', updateTimerDraftUI);
     });
+    box.querySelectorAll('button[data-preset]').forEach((button) => {
+      button.disabled = !canWrite();
+      button.onclick = () => applyTimerDraft(Number(button.dataset.preset));
+    });
+    box.querySelector('[data-act="schedule"]').onclick = () => {
+      const h = timerFieldNumber('timerHours');
+      const m = timerFieldNumber('timerMinutes');
+      const s = timerFieldNumber('timerSeconds');
+      if (timerValidationMessage(h, m, s)) {
+        updateTimerDraftUI();
+        return;
+      }
+      const seconds = h * 3600 + m * 60 + s;
+      if (!guardWrite()) return;
+      askConfirm({
+        title: 'Timer starten',
+        text: 'PC in ' + timerDurationText(seconds) + ' herunterfahren?\n' +
+          'Geschätzter Ablauf: ' + timerClockText(seconds) + '.',
+        ok: 'Timer starten',
+        danger: true,
+      }).then((ok) => {
+        if (ok) runAction(() => scheduleShutdown(seconds));
+      });
+    };
+    updateTimerDraftUI();
   }
   updateTimerText();
 }
@@ -1333,7 +1481,11 @@ function updateTimerText() {
   const pending = state.status ? (state.status.pending_shutdown || 0) : 0;
   const text = $('timerText');
   if (text) {
-    text.textContent = pending > 0 ? 'Herunterfahren in ' + fmtTime(pending) : '';
+    text.textContent = pending > 0 ? fmtTime(pending) : '';
+  }
+  const endText = $('timerEnd');
+  if (endText && pending > 0) {
+    endText.textContent = 'Geschätzter Ablauf: ' + timerClockText(pending);
   }
   const total = (state.status && state.status.pending_seconds > 0)
     ? state.status.pending_seconds
@@ -1377,7 +1529,7 @@ function renderPlugin() {
 
   const line = $('pluginState');
   if (!plugin) {
-    line.textContent = 'Plugin wird geladen …';
+    line.textContent = state.connected ? 'Plugin ist nicht installiert.' : 'Plugin wird geladen …';
   } else if (!plugin.available) {
     line.textContent = 'Plugin ist nicht installiert.';
   } else if (running) {
@@ -1448,7 +1600,7 @@ function pluginTiles() {
     id: '',
     kindText: 'Spiele · Kill-Liste',
     name: 'Spiel-Optimierung',
-    stateText: optimizer ? pluginStateText(optimizer) : 'wird geladen …',
+    stateText: optimizer ? pluginStateText(optimizer) : (state.connected ? 'nicht installiert' : 'wird geladen …'),
     active: !!(optimizer && optimizer.running),
   });
   return tiles;
@@ -1463,14 +1615,20 @@ function renderPluginTiles() {
   if (signature === state.pluginTileSignature) return;
   state.pluginTileSignature = signature;
 
+  const tileIcons = {
+    steam: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg>',
+    game: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6z M6 11h4m-2-2v4 M15 12h.2 M18 10h.2"/></svg>',
+    plugin: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg>',
+  };
   host.innerHTML = tiles.map((tile) =>
-    '<div class="tile">' +
-    '<div class="lab">' + esc(tile.kindText) + '</div>' +
-    '<strong>' + esc(tile.name) + '</strong>' +
+    '<div class="tile' + (tile.active ? ' active' : '') + '">' +
+    '<div class="tile-head"><span class="tile-icon">' + (tileIcons[tile.kind] || tileIcons.plugin) + '</span>' +
     (tile.active ? '<span class="chip">' + esc(tile.stateText) + '</span>'
-      : '<span class="mut">' + esc(tile.stateText) + '</span>') +
-    '<div class="btns"><button type="button" class="ghost" data-open="' +
-    esc(tile.key) + '">Öffnen</button></div>' +
+      : '<span class="pill-soft">' + esc(tile.stateText) + '</span>') + '</div>' +
+    '<div class="tile-body"><div class="lab">' + esc(tile.kindText) + '</div>' +
+    '<strong>' + esc(tile.name) + '</strong></div>' +
+    '<div class="btns"><button type="button" class="ghost tile-open" data-open="' +
+    esc(tile.key) + '">Öffnen <span aria-hidden="true">→</span></button></div>' +
     '</div>'
   ).join('');
 
@@ -1724,10 +1882,11 @@ function catalogRow(entry) {
   } else {
     action = '<span class="mut">nicht installiert</span>';
   }
-  return '<div class="devrow cols">' +
-    '<div class="grow wrap">' + esc(entry.name || id) +
+  return '<div class="market-card">' +
+    '<span class="market-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg></span>' +
+    '<div class="grow"><div class="market-title">' + esc(entry.name || id) + '</div>' +
     '<div class="sub">' + esc(catalogSubText(entry)) + '</div></div>' +
-    action +
+    '<div class="market-action">' + action + '</div>' +
     '</div>';
 }
 
@@ -2089,8 +2248,11 @@ async function refreshSteamDetail() {
 }
 
 function steamDownloadRow(download) {
-  return '<div class="devrow cols">' +
-    '<div class="grow">' + esc(download.name || 'Download') + '</div>' +
+  return '<div class="devrow">' +
+    '<span class="dot download" aria-hidden="true"></span>' +
+    '<div class="grow"><strong>' + esc(download.name || 'Download') + '</strong>' +
+    '<div class="sub">Steam-Download</div></div>' +
+    '<span class="chip">lädt</span>' +
     '</div>';
 }
 
@@ -2106,7 +2268,7 @@ function renderSteamDetail() {
   steamDetailSignature = signature;
   if (!steam) {
     line.textContent = 'Steam-Status wird geladen …';
-    box.innerHTML = '<div class="mut">Keine Downloads</div>';
+    box.innerHTML = '<div class="empty-state">Keine Downloads</div>';
     return;
   }
   line.textContent = steam.detected
@@ -2117,7 +2279,7 @@ function renderSteamDetail() {
   const list = (steam.detected && Array.isArray(steam.downloads)) ? steam.downloads : [];
   box.innerHTML = list.length
     ? list.map(steamDownloadRow).join('')
-    : '<div class="mut">Keine Downloads</div>';
+    : '<div class="empty-state">Keine Downloads</div>';
 }
 
 /* ---------------- Spiel-Optimierung: Spiele und Konfiguration (Phase B4) --- */
@@ -2855,13 +3017,13 @@ function renderWarnActive() {
   }
   const list = Array.isArray(data.active) ? data.active : [];
   if (!list.length) {
-    box.innerHTML = '<div class="mut">Keine aktive Warnung</div>';
+    box.innerHTML = '<div class="empty-state ok"><strong>Alles im grünen Bereich</strong><span>Keine aktive Warnung.</span></div>';
     return;
   }
   box.innerHTML = list.map((entry) =>
-    '<div class="devrow">' +
+    '<div class="devrow alert-row">' +
     '<span class="dot off" aria-hidden="true"></span>' +
-    '<div class="grow">' + esc(entry.message) +
+    '<div class="grow"><strong>' + esc(entry.message) + '</strong>' +
     '<div class="sub">seit ' + esc(fmtTime(entry.since_s || 0)) + '</div></div>' +
     '</div>').join('');
 }
@@ -2875,12 +3037,13 @@ function renderWarnHistory() {
   }
   const list = Array.isArray(data.triggered) ? data.triggered : [];
   if (!list.length) {
-    box.textContent = 'Noch keine Warnung ausgelöst.';
+    box.innerHTML = '<div class="empty-state">Noch keine Warnung ausgelöst.</div>';
     return;
   }
   box.innerHTML = list.slice(0, 20).map((entry) => {
-    const time = entry.since ? String(entry.since).slice(11) : '–';
-    return '<div>' + esc(time) + ' · ' + esc(entry.message) + '</div>';
+    const time = entry.since ? String(entry.since).slice(11, 16) : '–';
+    return '<div class="devrow"><span class="lt">' + esc(time) + '</span>' +
+      '<div class="grow">' + esc(entry.message) + '</div></div>';
   }).join('');
 }
 
@@ -3431,6 +3594,7 @@ function selectTab(tab) {
     button.classList.toggle('on', on);
     button.setAttribute('aria-selected', on ? 'true' : 'false');
     // In der schmalen, horizontal scrollenden Leiste den aktiven Tab zeigen.
+    if (on) $('heading').textContent = button.textContent;
     if (on && button.scrollIntoView) button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
   document.querySelectorAll('[data-tab]').forEach((el) => {
@@ -3441,6 +3605,7 @@ function selectTab(tab) {
   // übersteuert das Raster, sobald sie offen ist.
   applyPluginDetailVisibility();
   try { localStorage.setItem('pcTab', tab); } catch (e) { /* privater Modus */ }
+  window.scrollTo(0, 0);
   syncTabPolling();
 }
 
@@ -4070,6 +4235,7 @@ function resetData() {
   state.gameSignature = '';
   state.timerSignature = '';
   state.pendingTotal = null;
+  state.timerDraft = { h: 1, m: 0, s: 0 };
   state.pairing = null;
   state.role = 'admin';
   state.users = [];
@@ -4109,7 +4275,7 @@ function resetData() {
   state.routineTemplates = [];
   state.routineTemplatesLoaded = false;
   state.expandedRoutine = '';
-  condPluginSignature = '';
+  condPluginSignature = null;
   templateButtonsSignature = '';
   steamDetailSignature = '';
   statusSignature = '';
@@ -4278,7 +4444,8 @@ function renderRoutines() {
   state.routineSignature = signature;
 
   if (!list.length) {
-    box.innerHTML = '<div class="mut">Noch keine Routinen.</div>';
+    box.innerHTML = '<div class="empty-state"><strong>Noch keine Routinen</strong>' +
+      '<span>Lege unten eine Routine an oder starte mit einer Vorlage.</span></div>';
     return;
   }
 
@@ -4286,21 +4453,30 @@ function renderRoutines() {
     const open = state.expandedRoutine === routine.id;
     const history = Array.isArray(routine.history) ? routine.history.slice(0, 5) : [];
     const conditions = conditionsText(routine);
-    return '<div class="devrow cols" data-id="' + esc(routine.id) + '">' +
-      '<span class="dot ' + (routine.enabled ? 'ok' : '') + '" aria-hidden="true"></span>' +
-      '<div class="grow">' + esc(routine.name) +
-      '<div class="sub">' + esc(triggerText(routine)) + ' · ' + esc(nextText(routine)) + '</div>' +
-      '<div class="sub">' + esc(actionListText(routine)) +
-      (conditions ? ' · nur ' + esc(conditions) : '') + '</div></div>' +
-      '<button type="button" data-act="history" aria-expanded="' + (open ? 'true' : 'false') +
-      '">' + (open ? 'Verlauf ▲' : 'Verlauf ▼') + '</button>' +
-      (canWrite()
-        ? '<button type="button" data-act="toggle">' + (routine.enabled ? 'Aus' : 'An') + '</button>' +
-          '<button type="button" data-act="run">Jetzt</button>' +
-          '<button type="button" data-act="remove">Entfernen</button>'
-        : '<span class="chip">' + (routine.enabled ? 'an' : 'aus') + '</span>') +
+    return '<div class="routine-card" data-id="' + esc(routine.id) + '">' +
+      '<div class="routine-top">' +
+        '<span class="dot ' + (routine.enabled ? 'ok' : '') + '" aria-hidden="true"></span>' +
+        '<div class="grow">' +
+          '<div class="routine-title">' + esc(routine.name) + '</div>' +
+          '<div class="routine-meta">' +
+            '<span class="chip">' + esc(triggerText(routine)) + '</span>' +
+            '<span class="pill-soft">' + esc(nextText(routine)) + '</span>' +
+            (conditions ? '<span class="pill-soft">nur ' + esc(conditions) + '</span>' : '') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<p class="routine-desc">' + esc(actionListText(routine)) + '</p>' +
+      '<div class="routine-actions">' +
+        '<button type="button" class="ghost" data-act="history" aria-expanded="' + (open ? 'true' : 'false') +
+        '">' + (open ? 'Verlauf ausblenden' : 'Verlauf anzeigen') + '</button>' +
+        (canWrite()
+          ? '<button type="button" data-act="toggle">' + (routine.enabled ? 'Ausschalten' : 'Einschalten') + '</button>' +
+            '<button type="button" data-act="run">Jetzt ausführen</button>' +
+            '<button type="button" class="stop" data-act="remove">Entfernen</button>'
+          : '<span class="chip">' + (routine.enabled ? 'an' : 'aus') + '</span>') +
+      '</div>' +
       (open
-        ? '<div class="full log">' + (history.length
+        ? '<div class="routine-history">' + (history.length
           ? history.map((entry) => esc(String(entry.at || '') + ' · ' + String(entry.text || '')))
             .join('<br>')
           : 'Noch kein Lauf.') + '</div>'
@@ -4308,7 +4484,7 @@ function renderRoutines() {
       '</div>';
   }).join('');
 
-  box.querySelectorAll('.devrow').forEach((row) => {
+  box.querySelectorAll('.routine-card').forEach((row) => {
     const routine = list.find((entry) => entry.id === row.dataset.id);
     if (!routine) return;
     const history = row.querySelector('[data-act="history"]');
@@ -4421,32 +4597,34 @@ function renderRoutineSteps() {
     const plans = Object.keys(PLANS).map((key) =>
       '<option value="' + key + '"' + (step.plan === key ? ' selected' : '') + '>' +
       PLANS[key] + '</option>').join('');
-    return '<div class="devrow cols" data-step-row="' + index + '">' +
-      '<div class="grow">Schritt ' + number +
-      '<div class="sub">' + esc(ROUTINE_STEP_LABELS[step.type] || step.type) +
-      (step.type === 'shutdown' ? ' in ' + esc(String(step.delay || '0')) + ' s' : '') +
-      ' · Wartezeit davor ' + esc(String(step.wait || '0')) + ' s</div></div>' +
+    return '<div class="step-card" data-step-row="' + index + '">' +
+      '<div class="step-head"><span class="step-badge">' + number + '</span>' +
+      '<div class="grow"><strong>' + esc(ROUTINE_STEP_LABELS[step.type] || step.type) + '</strong>' +
+      '<div class="sub">Wartezeit davor ' + esc(String(step.wait || '0')) + ' s' +
+      (step.type === 'shutdown' ? ' · Countdown ' + esc(String(step.delay || '0')) + ' s' : '') +
+      '</div></div>' +
       (write && steps.length > 1
-        ? '<button type="button" data-step-remove="' + index + '">Entfernen</button>' : '') +
-      '<div class="row" style="margin-top:8px">' +
-      '<select data-step="' + index + '" data-field="type" aria-label="Aktion für Schritt ' +
-      number + '"' + (write ? '' : ' disabled') + '>' + options + '</select>' +
-      '<input data-step="' + index + '" data-field="wait" type="number" min="0" max="' +
+        ? '<button type="button" class="ghost small-btn" data-step-remove="' + index + '">Entfernen</button>' : '') +
+      '</div>' +
+      '<div class="form-grid three">' +
+      '<label>Aktion<select data-step="' + index + '" data-field="type" aria-label="Aktion für Schritt ' +
+      number + '"' + (write ? '' : ' disabled') + '>' + options + '</select></label>' +
+      '<label>Wartezeit (s)<input data-step="' + index + '" data-field="wait" type="number" min="0" max="' +
       ROUTINE_WAIT_MAX + '" step="1" value="' + esc(String(step.wait || '0')) +
       '" aria-label="Wartezeit vor Schritt ' + number + ' in Sekunden"' +
-      (write ? '' : ' disabled') + '>' +
+      (write ? '' : ' disabled') + '></label>' +
       (step.type === 'shutdown'
-        ? '<input data-step="' + index + '" data-field="delay" type="number" min="0" max="86400" ' +
+        ? '<label>Countdown (s)<input data-step="' + index + '" data-field="delay" type="number" min="0" max="86400" ' +
           'step="10" value="' + esc(String(step.delay || '60')) +
           '" aria-label="Countdown von Schritt ' + number + ' in Sekunden"' +
-          (write ? '' : ' disabled') + '>'
+          (write ? '' : ' disabled') + '></label>'
         : '') +
       (step.type === 'power_plan'
-        ? '<select data-step="' + index + '" data-field="plan" aria-label="Energieplan für Schritt ' +
-          number + '"' + (write ? '' : ' disabled') + '>' + plans + '</select>'
+        ? '<label>Energieplan<select data-step="' + index + '" data-field="plan" aria-label="Energieplan für Schritt ' +
+          number + '"' + (write ? '' : ' disabled') + '>' + plans + '</select></label>'
         : '') +
       '</div>' +
-      '<div class="full sub">Reihenfolge: Aktion · Wartezeit davor (0–' + ROUTINE_WAIT_MAX +
+      '<div class="sub">Reihenfolge: Aktion · Wartezeit davor (0–' + ROUTINE_WAIT_MAX +
       ' s) · Countdown · Energieplan. Herunterfahren nur als letzter Schritt.</div>' +
       '</div>';
   }).join('');
@@ -4531,7 +4709,7 @@ function routineActionsFromSteps() {
 
 /* ---- Bedingungen: Plugin-Auswahl aus GET /plugins ---- */
 
-let condPluginSignature = '';
+let condPluginSignature = null;
 
 function renderRoutinePluginOptions() {
   const select = $('routineCondPlugin');
@@ -4848,8 +5026,8 @@ async function boot() {
       const current = tabs.indexOf(active);
       if (current < 0) return;
       let next = -1;
-      if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
-      else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + tabs.length) % tabs.length;
       else if (event.key === 'Home') next = 0;
       else if (event.key === 'End') next = tabs.length - 1;
       if (next < 0) return;

@@ -4,213 +4,38 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Prozesse &amp; Autostart – PC Steuerung</title>
-<style>
-  :root {
-    color-scheme: dark;
-    --bg: #0b1020;
-    --card: #131a2e;
-    --card2: #1a2340;
-    --line: #243052;
-    --text: #e8ecf8;
-    --mut: #8b97b8;
-    --teal: #2dd4bf;
-    --grn: #34d399;
-    --amb: #fbbf24;
-    --red: #f87171;
-    --blue: #60a5fa;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: radial-gradient(900px 500px at 10% -10%, #16254a, var(--bg) 60%) fixed;
-    color: var(--text);
-    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-  }
-  a { color: var(--teal); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  main { max-width: 1180px; width: 100%; margin: 0 auto; padding: 18px; }
-  .top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
-  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .logo {
-    width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto;
-    display: grid; place-items: center; font-size: 21px;
-    background: linear-gradient(135deg, #0f766e, #1e293b);
-  }
-  h1 { margin: 0; font-size: 22px; letter-spacing: -.3px; }
-  .mut { color: var(--mut); font-size: 13px; }
-  .spacer { flex: 1 1 auto; }
-  .pill {
-    padding: 5px 12px; border-radius: 99px; font-size: 12px;
-    border: 1px solid var(--line); background: var(--card); color: var(--mut);
-    white-space: nowrap;
-  }
-  .pill.ok { color: var(--grn); border-color: #34d39955; }
-  .pill.off { color: var(--red); border-color: #f8717155; }
-  .banner {
-    border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; font-size: 14px;
-    border: 1px solid #fbbf2455; background: #2a2412; color: #fde68a;
-  }
-  .banner.ok { border-color: #34d39955; background: #10241c; color: #bbf7d0; }
-  .banner[hidden] { display: none; }
-  .tiles {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px; margin-bottom: 16px;
-  }
-  @media (max-width: 720px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .tile {
-    background: linear-gradient(180deg, var(--card), #10172a);
-    border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px;
-    display: flex; flex-direction: column; gap: 3px; min-width: 0;
-  }
-  .lab { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mut); font-weight: 700; }
-  .big { font-size: 25px; font-weight: 750; line-height: 1.15; }
-  .controls {
-    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-    margin: 4px 0 10px;
-  }
-  .searchWrap {
-    display: flex; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 200px;
-    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
-    padding: 0 12px;
-  }
-  .searchWrap input {
-    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
-    color: var(--text); font: inherit; padding: 11px 0;
-  }
-  .searchWrap input::placeholder { color: var(--mut); }
-  .tabs { display: flex; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px; }
-  .tabs button {
-    border: 0; background: transparent; color: var(--mut); font: inherit; font-size: 13px;
-    padding: 8px 12px; border-radius: 10px; cursor: pointer;
-  }
-  .tabs button.on { background: var(--teal); color: #04231f; font-weight: 700; }
-  button.ghost, button.go {
-    font: inherit; font-size: 13px; border-radius: 12px; padding: 9px 13px;
-    cursor: pointer; border: 1px solid var(--line); color: var(--text); background: var(--card);
-  }
-  button.ghost:hover { border-color: #3b4c7a; }
-  button:disabled { opacity: .5; cursor: default; }
-  .hint { margin: 0 0 12px; }
-  .riskSection { margin-top: 18px; }
-  .riskHead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
-  .riskHead h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
-  .riskHead .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-  .risk-recommended .dot, .badge.recommended { background: #34d39922; }
-  .riskHead .dot.recommended { background: var(--grn); }
-  .riskHead .dot.medium { background: var(--amb); }
-  .riskHead .dot.risky { background: var(--red); }
-  .riskHead .count { color: var(--mut); font-size: 12px; }
-  .cards {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 12px; align-items: start;
-  }
-  .card {
-    background: linear-gradient(180deg, var(--card), #10172a);
-    border: 1px solid var(--line); border-radius: 16px; padding: 12px;
-    min-width: 0; display: flex; flex-direction: column; gap: 8px;
-  }
-  .card.risk-recommended { border-left: 3px solid var(--grn); }
-  .card.risk-medium { border-left: 3px solid var(--amb); }
-  .card.risk-risky { border-left: 3px solid var(--red); }
-  .cardTop { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .icon {
-    width: 40px; height: 40px; border-radius: 12px; flex: 0 0 auto;
-    display: grid; place-items: center; font-size: 21px; font-weight: 750;
-    background: #1e2a4a; color: var(--text);
-  }
-  .icon.letter { font-size: 17px; }
-  .nameWrap { flex: 1; min-width: 0; }
-  .name { font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sub { color: var(--mut); font-size: 12px; margin-top: 1px; }
-  .badge {
-    flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 99px;
-    border: 1px solid var(--line); color: var(--mut); white-space: nowrap;
-  }
-  .badge.recommended { color: var(--grn); border-color: #34d39955; background: #34d39918; }
-  .badge.medium { color: var(--amb); border-color: #fbbf2455; background: #fbbf2418; }
-  .badge.risky { color: var(--red); border-color: #f8717155; background: #f8717118; }
-  .reason { color: var(--mut); font-size: 12px; line-height: 1.4; }
-  .cardActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: auto; }
-  .cardActions button { font-size: 12px; padding: 6px 10px; border-radius: 10px; }
-  .killBtn { border: 1px solid var(--line); background: var(--card2); color: var(--text); cursor: pointer; font: inherit; }
-  .killBtn.on { border-color: #34d39966; color: var(--grn); background: #34d39914; }
-  .expandBtn {
-    margin-left: auto; border: 1px solid var(--line); background: transparent; color: var(--blue);
-    cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 4px;
-  }
-  .expandBtn .arrow { display: inline-block; transition: transform .15s ease; }
-  .expandBtn[aria-expanded="true"] .arrow { transform: rotate(90deg); }
-  .procList {
-    display: flex; flex-direction: column; gap: 5px;
-    border-top: 1px dashed var(--line); padding-top: 8px;
-  }
-  .procRow {
-    background: var(--card2); border: 1px solid var(--line); border-radius: 10px;
-    padding: 7px 9px; font-size: 12px; min-width: 0;
-  }
-  .procMain { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-  .procPid { color: var(--mut); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-  .procRam { color: var(--teal); font-weight: 700; font-size: 11px; }
-  .procTitle { color: var(--text); overflow-wrap: anywhere; }
-  .procExe {
-    color: var(--mut); font-size: 10px; margin-top: 2px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .autoRow {
-    display: flex; align-items: center; gap: 10px; background: var(--card);
-    border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px;
-    margin-bottom: 8px; flex-wrap: wrap;
-  }
-  .autoRow .icon { width: 34px; height: 34px; font-size: 17px; border-radius: 10px; }
-  .autoMain { flex: 1 1 260px; min-width: 0; }
-  .autoCmd { color: var(--mut); font-size: 11px; overflow-wrap: anywhere; margin-top: 2px; }
-  .empty { color: var(--mut); font-size: 13px; padding: 12px 2px; }
-  .foot { color: var(--mut); font-size: 12px; text-align: center; margin: 26px 0 8px; }
-  @media (prefers-reduced-motion: reduce) { .expandBtn .arrow { transition: none; } }
-</style>
+<link rel="stylesheet" href="/app.css">
 </head>
-<body>
+<body class="processes">
 <main>
-  <header class="top">
-    <a class="pill" href="/">← PC Steuerung</a>
-    <div class="brand">
-      <div class="logo" aria-hidden="true">▦</div>
-      <div>
-        <h1>Prozesse &amp; Autostart</h1>
-        <div class="mut">Auswählen, was die Spiel-Optimierung schließen soll – sortiert nach Risiko.</div>
+  <header><a href="/">← PC Steuerung</a><span id="connPill"></span></header>
+  <h1>Prozesse und Autostart</h1>
+  <p>Programme auf der Kill-Liste werden bei der Spieloptimierung geschlossen.</p>
+  <div id="banner" role="status" hidden></div>
+  <article>
+    <div class="summary">
+      <div>Kill-Liste<strong id="killCount">–</strong></div>
+      <div>Empfohlen<strong id="countRecommended">–</strong></div>
+      <div>Prüfen<strong id="countMedium">–</strong></div>
+      <div>Riskant<strong id="countRisky">–</strong></div>
+    </div>
+    <div class="row">
+      <div class="btns" id="viewTabs" role="tablist" aria-label="Ansicht">
+        <button role="tab" data-view="running" class="on" aria-selected="true">Laufende Apps</button>
+        <button role="tab" data-view="autostart" aria-selected="false">Autostart</button>
       </div>
+      <input id="search" type="search" placeholder="App oder Prozess suchen" aria-label="Apps durchsuchen">
+      <button id="refresh">Neu scannen</button>
     </div>
-    <div class="spacer"></div>
-    <span id="connPill" class="pill">…</span>
-  </header>
-
-  <div id="banner" class="banner" role="status" hidden></div>
-
-  <section class="tiles" aria-label="Übersicht">
-    <div class="tile"><div class="lab">Kill-Liste</div><div id="killCount" class="big">…</div><div class="mut">Wird beim Optimieren geschlossen.</div></div>
-    <div class="tile"><div class="lab" style="color:var(--grn)">Empfohlen</div><div id="countRecommended" class="big">–</div><div class="mut">Sicher schließbar.</div></div>
-    <div class="tile"><div class="lab" style="color:var(--amb)">Mittel</div><div id="countMedium" class="big">–</div><div class="mut">Erst prüfen.</div></div>
-    <div class="tile"><div class="lab" style="color:var(--red)">Riskant</div><div id="countRisky" class="big">–</div><div class="mut">Besser offen lassen.</div></div>
-  </section>
-
-  <div class="controls">
-    <div class="searchWrap">
-      <span aria-hidden="true">🔎</span>
-      <input id="search" type="search" placeholder="App oder Prozess suchen …" aria-label="Apps durchsuchen" autocomplete="off">
-    </div>
-    <div class="tabs" id="viewTabs" role="tablist" aria-label="Ansicht">
-      <button type="button" data-view="running" class="on" aria-selected="true">Laufende Apps</button>
-      <button type="button" data-view="autostart" aria-selected="false">Autostart</button>
-    </div>
-    <button type="button" class="ghost" id="refresh">↻ Neu scannen</button>
-  </div>
-  <p class="mut hint" id="hint">Prozesse werden geladen …</p>
-
+    <p id="hint"></p>
+  </article>
   <div id="content" aria-live="polite"></div>
-  <p class="foot">PC Steuerung · Prozess-Übersicht · <a href="/">zurück zum Dashboard</a></p>
 </main>
-
 <script>
+const theme = localStorage.getItem('pcTheme');
+document.documentElement.dataset.theme = theme === 'dark' || theme === 'light'
+  ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+
 'use strict';
 const CSRF_HEADER = 'X-PC-Steuerung';
 const state = {

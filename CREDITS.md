@@ -73,3 +73,8 @@ MIT, Lizenztext in `.agents/skills/LICENSE-obsidian-skills.txt`).
 Die archivierte Python-Version (FastAPI + Tkinter-Tray) liegt unter
 [ege16tan/pc-steuerung-python](https://github.com/ege16tan/pc-steuerung-python);
 sie diente als Verhaltensreferenz für den Rust-Agenten.
+
+## Web-Oberfläche
+
+- [Instrument Sans](https://github.com/Instrument/instrument-sans) von den Instrument Sans Project Authors, lokal eingebettet unter der [SIL Open Font License 1.1](PC%20Agent%20Rust/src/InstrumentSans-OFL.txt).
+- Impeccable und Taste Skill als Gestaltungshilfen für die Web-Oberfläche.
