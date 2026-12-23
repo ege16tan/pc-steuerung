@@ -1,4 +1,4 @@
-@file:OptIn(androidx.camera.core.ExperimentalGetImage::class)
+@file:OptIn(androidx.camera.core.ExperimentalGetImage::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package com.example.pcsteuerung
 
@@ -88,6 +88,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -1116,10 +1118,9 @@ fun SetupScreen(profile: Profile, onSave: (Profile) -> Unit, onCancel: (() -> Un
                                                             horizontalArrangement = Arrangement.Center,
                                                             verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            CircularProgressIndicator(
-                                                                modifier = Modifier.size(18.dp),
-                                                                strokeWidth = 2.dp,
-                                                                color = MaterialTheme.colorScheme.onPrimary
+                                                            LoadingIndicator(
+                                                                modifier = Modifier.size(24.dp),
+                                                                                                                                color = MaterialTheme.colorScheme.onPrimary
                                                             )
                                                             Spacer(modifier = Modifier.width(8.dp))
                                                             Text(stringResource(R.string.setup_discover_searching))
@@ -1208,10 +1209,9 @@ fun SetupScreen(profile: Profile, onSave: (Profile) -> Unit, onCancel: (() -> Un
                                     shape = RoundedCornerShape(16.dp)
                                 ) {
                                     if (testing) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
+                                        LoadingIndicator(
+                                            modifier = Modifier.size(24.dp),
+                                                                                        color = MaterialTheme.colorScheme.onPrimary
                                         )
                                     } else {
                                         Text(stringResource(R.string.test_connection))
@@ -1272,10 +1272,9 @@ fun SetupScreen(profile: Profile, onSave: (Profile) -> Unit, onCancel: (() -> Un
                                         shape = RoundedCornerShape(16.dp)
                                     ) {
                                         if (lookingUpMac) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp
-                                            )
+                                            LoadingIndicator(
+                                                modifier = Modifier.size(24.dp),
+                                                                                            )
                                             Spacer(modifier = Modifier.width(8.dp))
                                         }
                                         Text("MAC automatisch vom PC holen")
@@ -1479,6 +1478,9 @@ fun MainApp(
     var catalogModules by remember { mutableStateOf(defaultCatalog()) }
     var catalogSource by remember { mutableStateOf("Lokal (Fallback)") }
     var catalogRefresh by remember { mutableStateOf(0) }
+    // Modulkatalog (GitHub/Cache) wird im Hintergrund geholt; der Knopf zeigt
+    // waehrenddessen einen unbestimmten Indikator.
+    var catalogLoading by remember { mutableStateOf(true) }
 
     // Plugins des PC-Agenten: Liste und Katalog kommen vom laufenden Agenten,
     // nicht aus der App selbst. Nachgeladen, sobald die Startseite oder die
@@ -1486,6 +1488,16 @@ fun MainApp(
     var plugins by remember { mutableStateOf<List<PluginInfo>>(emptyList()) }
     var pluginCatalog by remember { mutableStateOf<List<PluginCatalogEntry>>(emptyList()) }
     var pluginRefresh by remember { mutableIntStateOf(0) }
+    // Kurze Wartezeit beim Laden/Abrufen der Plugin-Liste und des Katalogs.
+    var pluginsLoading by remember { mutableStateOf(true) }
+    // Welche Plugin-Aktion laeuft gerade ("install:<id>", "update:<id>",
+    // "start:<id>", "stop:<id>", "settings:<id>", "optimize")? Nur die
+    // betroffene Zeile/seite zeigt den Indikator, nicht die ganze Liste.
+    var pluginBusyKey by remember { mutableStateOf<String?>(null) }
+    // Detailseite: Ausgabe/Einstellungen/Ereignisse/Daten werden beim Oeffnen
+    // und bei "Aktualisieren" neu geholt.
+    var pluginDetailLoading by remember { mutableStateOf(false) }
+    var pluginDetailId by remember { mutableStateOf("") }
 
     // Offline-Cache (P2): Zeitpunkt des angezeigten Stands je Bereich. "Offline"
     // nur bei Verbindungsfehler; "Fresh" = seit dem Profilwechsel vom PC geladen
@@ -1508,6 +1520,8 @@ fun MainApp(
     // Route nicht kennt - die Seite blendet den Abschnitt dann aus.
     var routineTemplates by remember { mutableStateOf<List<RoutineTemplate>>(emptyList()) }
     var events by remember { mutableStateOf<List<AgentEvent>>(emptyList()) }
+    // Verlauf-Seite: Ereignisse und Logdatei werden zusammen geladen.
+    var historyLoading by remember { mutableStateOf(false) }
 
     // Systemwerte (`GET /sensors`): null = noch nie geladen. Die Seite fragt nur
     // ab, solange sie offen ist (siehe LaunchedEffect weiter unten), die
@@ -1556,6 +1570,9 @@ fun MainApp(
     var gameConfig by remember { mutableStateOf<GameConfig?>(null) }
     var gamesLoading by remember { mutableStateOf(true) }
     var gamesRefresh by remember { mutableIntStateOf(0) }
+    // `POST /games/scan` durchsucht Steam, Epic, GOG und eigene Ordner; das
+    // dauert laenger und laeuft ohne bekannten Fortschritt (unbestimmt).
+    var gamesScanning by remember { mutableStateOf(false) }
 
     fun installModule(module: CatalogModule) {
         val next = installedModules + module.id
@@ -1597,6 +1614,7 @@ fun MainApp(
         path: String,
         method: String,
         success: String,
+        busyKey: String? = null,
         afterSuccess: () -> Unit = {},
     ) {
         if (busy) return
@@ -1606,6 +1624,7 @@ fun MainApp(
         }
         scope.launch {
             busy = true
+            pluginBusyKey = busyKey
             try {
                 val result = withContext(Dispatchers.IO) {
                     try {
@@ -1620,6 +1639,7 @@ fun MainApp(
                 if (!failed) afterSuccess()
                 pluginRefresh++
             } finally {
+                pluginBusyKey = null
                 busy = false
             }
         }
@@ -1631,13 +1651,13 @@ fun MainApp(
      */
     fun startPlugin(plugin: PluginInfo) = {
         val pluginAutoClose = settings.pluginAutoClose[plugin.id] ?: settings.pluginAutoClose["*"] ?: false
-        pluginAction("/plugins/${plugin.id}/start", "POST", "${plugin.name} gestartet") {
+        pluginAction("/plugins/${plugin.id}/start", "POST", "${plugin.name} gestartet", "start:${plugin.id}") {
             if (pluginAutoClose) route = Route.Plugins
         }
     }()
 
     fun stopPlugin(plugin: PluginInfo) =
-        pluginAction("/plugins/${plugin.id}/stop", "POST", "${plugin.name} beendet")
+        pluginAction("/plugins/${plugin.id}/stop", "POST", "${plugin.name} beendet", "stop:${plugin.id}")
 
     /**
      * "Optimieren" auf der Spiel-Detailseite: startet `game-optimizer` fuer
@@ -1648,6 +1668,7 @@ fun MainApp(
         if (busy) return
         scope.launch {
             busy = true
+            pluginBusyKey = "optimize"
             try {
                 val target = game.exe.ifBlank { game.name }
                 val encoded = Uri.encode(target)
@@ -1673,50 +1694,56 @@ fun MainApp(
                 }
                 pluginRefresh++
             } finally {
+                pluginBusyKey = null
                 busy = false
             }
         }
     }
 
     fun stopOptimizer() =
-        pluginAction("/plugins/game-optimizer/stop", "POST", context.getString(R.string.games_optimize_stopped))
+        pluginAction("/plugins/game-optimizer/stop", "POST", context.getString(R.string.games_optimize_stopped), "optimize")
 
     // Nach dem Entfernen existiert die Detailseite nicht mehr - zurueck zur Liste.
     fun removePlugin(plugin: PluginInfo) =
-        pluginAction("/plugins/${plugin.id}", "DELETE", "${plugin.name} entfernt") {
+        pluginAction("/plugins/${plugin.id}", "DELETE", "${plugin.name} entfernt", "remove:${plugin.id}") {
             route = Route.Plugins
         }
 
     fun installPlugin(entry: PluginCatalogEntry) =
-        pluginAction("/plugins/${entry.id}/install", "POST", "${entry.name} installiert")
+        pluginAction("/plugins/${entry.id}/install", "POST", "${entry.name} installiert", "install:${entry.id}")
 
     fun updatePlugin(entry: PluginCatalogEntry) =
-        pluginAction("/plugins/${entry.id}/update", "POST", "${entry.name} aktualisiert")
+        pluginAction("/plugins/${entry.id}/update", "POST", "${entry.name} aktualisiert", "update:${entry.id}")
 
     // Modulkatalog: GitHub, bei Erfolg persistiert. Offline zuerst der letzte
     // gespeicherte Stand, erst dann der eingebaute Fallback.
     LaunchedEffect(catalogRefresh) {
-        val cache = pluginCacheOf(context)
-        val (modules, source) = withContext(Dispatchers.IO) {
-            val body = runCatching { fetchRemoteCatalogBody() }
-                .onFailure { Log.e(TAG, "Katalog nicht erreichbar", it) }
-                .getOrNull()
-            val remote = body?.let { runCatching { parseCatalog(it) }.getOrNull() }.orEmpty()
-            if (body != null && remote.isNotEmpty()) {
-                cache.writeModules(body)
-                return@withContext mergeCatalog(defaultCatalog(), remote) to "GitHub (remote)"
+        catalogLoading = true
+        try {
+            val cache = pluginCacheOf(context)
+            val (modules, source) = withContext(Dispatchers.IO) {
+                val body = runCatching { fetchRemoteCatalogBody() }
+                    .onFailure { Log.e(TAG, "Katalog nicht erreichbar", it) }
+                    .getOrNull()
+                val remote = body?.let { runCatching { parseCatalog(it) }.getOrNull() }.orEmpty()
+                if (body != null && remote.isNotEmpty()) {
+                    cache.writeModules(body)
+                    return@withContext mergeCatalog(defaultCatalog(), remote) to "GitHub (remote)"
+                }
+                val cached = cache.readModules()
+                val cachedList = cached?.let { runCatching { parseCatalog(it.data) }.getOrNull() }.orEmpty()
+                when {
+                    cachedList.isNotEmpty() -> mergeCatalog(defaultCatalog(), cachedList) to
+                        context.getString(R.string.market_source_cached, formatCacheTime(cached!!.fetchedAt))
+                    body == null -> defaultCatalog() to "Lokal (offline)"
+                    else -> defaultCatalog() to "Lokal"
+                }
             }
-            val cached = cache.readModules()
-            val cachedList = cached?.let { runCatching { parseCatalog(it.data) }.getOrNull() }.orEmpty()
-            when {
-                cachedList.isNotEmpty() -> mergeCatalog(defaultCatalog(), cachedList) to
-                    context.getString(R.string.market_source_cached, formatCacheTime(cached!!.fetchedAt))
-                body == null -> defaultCatalog() to "Lokal (offline)"
-                else -> defaultCatalog() to "Lokal"
-            }
+            catalogModules = modules
+            catalogSource = source
+        } finally {
+            catalogLoading = false
         }
-        catalogModules = modules
-        catalogSource = source
     }
 
     LaunchedEffect(message) {
@@ -1764,7 +1791,6 @@ fun MainApp(
             cachedRoutines?.let {
                 routines = it.value
                 routinesCachedAt = it.fetchedAt
-                routinesLoading = false
             }
         }
         if (!templatesFresh) cachedTemplates?.let { routineTemplates = it.value }
@@ -1772,56 +1798,69 @@ fun MainApp(
 
     /** Plugins des PC-Agenten (`/plugins`, `/plugin-catalog`); Ausfall = Cache bleibt sichtbar. */
     suspend fun loadPlugins() {
-        showCachedAgentData()
-        val profileId = active.id
-        val base = active.base
-        val auth = active.authHeader()
-        val cache = pluginCacheOf(context)
-        val answer = withContext(Dispatchers.IO) {
-            try {
-                val list = httpCall(base, "/plugins", auth)
-                val catalog = httpCall(base, "/plugin-catalog", auth)
-                if (!list.startsWith("HTTP ")) cache.write(profileId, CACHE_PLUGINS, list)
-                if (!catalog.startsWith("HTTP ")) {
-                    cache.write(profileId, CACHE_PLUGIN_CATALOG, catalog)
-                    // Pakete nur, wenn der Katalog einen Hash nennt und noch nichts gespeichert ist.
-                    parsePluginCatalog(catalog)
-                        .filter { it.sha256.isNotEmpty() && !cache.hasBundle(profileId, it.id, it.version) }
-                        .forEach { downloadPluginBundle(cache, profileId, base, auth, it.id, it.version, it.sha256) }
+        pluginsLoading = true
+        try {
+            showCachedAgentData()
+            val profileId = active.id
+            val base = active.base
+            val auth = active.authHeader()
+            val cache = pluginCacheOf(context)
+            val answer = withContext(Dispatchers.IO) {
+                try {
+                    val list = httpCall(base, "/plugins", auth)
+                    val catalog = httpCall(base, "/plugin-catalog", auth)
+                    if (!list.startsWith("HTTP ")) cache.write(profileId, CACHE_PLUGINS, list)
+                    if (!catalog.startsWith("HTTP ")) {
+                        cache.write(profileId, CACHE_PLUGIN_CATALOG, catalog)
+                        // Pakete nur, wenn der Katalog einen Hash nennt und noch nichts gespeichert ist.
+                        parsePluginCatalog(catalog)
+                            .filter { it.sha256.isNotEmpty() && !cache.hasBundle(profileId, it.id, it.version) }
+                            .forEach { downloadPluginBundle(cache, profileId, base, auth, it.id, it.version, it.sha256) }
+                    }
+                    list to catalog
+                } catch (e: Exception) {
+                    Log.e(TAG, "Plugins konnten nicht geladen werden", e)
+                    null
                 }
-                list to catalog
-            } catch (e: Exception) {
-                Log.e(TAG, "Plugins konnten nicht geladen werden", e)
-                null
             }
+            if (answer == null) {
+                pluginsOffline = true
+                return
+            }
+            pluginsOffline = false
+            val (list, catalog) = answer
+            if (!list.startsWith("HTTP ")) {
+                plugins = parsePlugins(list)
+                pluginsFresh = true
+                pluginsCachedAt = System.currentTimeMillis()
+            }
+            if (!catalog.startsWith("HTTP")) pluginCatalog = parsePluginCatalog(catalog)
+        } finally {
+            pluginsLoading = false
         }
-        if (answer == null) {
-            pluginsOffline = true
-            return
-        }
-        pluginsOffline = false
-        val (list, catalog) = answer
-        if (!list.startsWith("HTTP ")) {
-            plugins = parsePlugins(list)
-            pluginsFresh = true
-            pluginsCachedAt = System.currentTimeMillis()
-        }
-        if (!catalog.startsWith("HTTP ")) pluginCatalog = parsePluginCatalog(catalog)
     }
 
     // Profilwechsel: Stand des vorigen Profils verwerfen, dann den Cache des neuen zeigen.
     LaunchedEffect(active.id) {
         plugins = emptyList()
         pluginCatalog = emptyList()
+        pluginsLoading = true
+        pluginBusyKey = null
+        pluginDetailLoading = false
+        pluginDetailId = ""
         pluginsCachedAt = null
         pluginsOffline = false
         pluginsFresh = false
         routines = emptyList()
         routineTemplates = emptyList()
+        routinesLoading = true
         routinesCachedAt = null
         routinesOffline = false
         routinesFresh = false
         templatesFresh = false
+        gamesLoading = true
+        gamesScanning = false
+        historyLoading = false
         showCachedAgentData()
     }
 
@@ -1832,20 +1871,24 @@ fun MainApp(
      * Spiele hier zusaetzlich zusammengefuehrt.
      */
     suspend fun loadGames() {
-        val result = withContext(Dispatchers.IO) {
-            try {
-                val list = parseGames(httpCall(active.base, "/games", active.authHeader()))
-                val config = parseGameConfig(httpCall(active.base, "/game-config", active.authHeader()))
-                list to config
-            } catch (e: Exception) {
-                Log.e(TAG, "Spiele konnten nicht geladen werden", e)
-                emptyList<GameEntry>() to null
+        gamesLoading = true
+        try {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val list = parseGames(httpCall(active.base, "/games", active.authHeader()))
+                    val config = parseGameConfig(httpCall(active.base, "/game-config", active.authHeader()))
+                    list to config
+                } catch (e: Exception) {
+                    Log.e(TAG, "Spiele konnten nicht geladen werden", e)
+                    emptyList<GameEntry>() to null
+                }
             }
+            val config = result.second
+            games = if (config == null) result.first else mergeCustomGames(result.first, config.custom)
+            gameConfig = config
+        } finally {
+            gamesLoading = false
         }
-        val config = result.second
-        games = if (config == null) result.first else mergeCustomGames(result.first, config.custom)
-        gameConfig = config
-        gamesLoading = false
     }
 
     /** Letzte Ausgabezeilen eines Plugins (`GET /plugins/{id}/output?lines=100`). */
@@ -1968,6 +2011,7 @@ fun MainApp(
         }
         scope.launch {
             busy = true
+            pluginBusyKey = "settings:$id"
             try {
                 val body = pluginSettingsBody(schema, pluginSettingsValues)
                 val answer = withContext(Dispatchers.IO) {
@@ -2006,6 +2050,7 @@ fun MainApp(
                     }
                 }
             } finally {
+                pluginBusyKey = null
                 busy = false
             }
         }
@@ -2015,8 +2060,10 @@ fun MainApp(
     /** Schreibende Spiele-Aktion (z. B. `POST /games/scan`), danach neu laden. */
     fun gameAction(path: String, method: String, body: String?, success: String) {
         if (busy) return
+        val scanning = path == "/games/scan"
         scope.launch {
             busy = true
+            if (scanning) gamesScanning = true
             try {
                 val result = withContext(Dispatchers.IO) {
                     try {
@@ -2033,6 +2080,7 @@ fun MainApp(
                 }
                 gamesRefresh++
             } finally {
+                if (scanning) gamesScanning = false
                 busy = false
             }
         }
@@ -2129,30 +2177,34 @@ fun MainApp(
 
     /** Routinen des Agenten (`GET /routines`). */
     suspend fun loadRoutines() {
-        showCachedAgentData()
-        val profileId = active.id
-        val cache = pluginCacheOf(context)
-        val body = withContext(Dispatchers.IO) {
-            try {
-                httpCall(active.base, "/routines", active.authHeader()).also {
-                    if (!it.startsWith("HTTP ")) cache.write(profileId, CACHE_ROUTINES, it)
+        routinesLoading = true
+        try {
+            showCachedAgentData()
+            val profileId = active.id
+            val cache = pluginCacheOf(context)
+            val body = withContext(Dispatchers.IO) {
+                try {
+                    httpCall(active.base, "/routines", active.authHeader()).also {
+                        if (!it.startsWith("HTTP ")) cache.write(profileId, CACHE_ROUTINES, it)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Routinen nicht erreichbar", e)
+                    null
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Routinen nicht erreichbar", e)
-                null
             }
-        }
-        routinesLoading = false
-        if (body == null) {
-            routinesOffline = true
-            return
-        }
-        routinesOffline = false
-        // HTTP-Fehler (z. B. 401) lassen den bisherigen Stand stehen statt ihn zu leeren.
-        if (!body.startsWith("HTTP ")) {
-            routines = parseRoutines(body)
-            routinesFresh = true
-            routinesCachedAt = System.currentTimeMillis()
+            if (body == null) {
+                routinesOffline = true
+                return
+            }
+            routinesOffline = false
+            // HTTP-Fehler (z. B. 401) lassen den bisherigen Stand stehen statt ihn zu leeren.
+            if (!body.startsWith("HTTP ")) {
+                routines = parseRoutines(body)
+                routinesFresh = true
+                routinesCachedAt = System.currentTimeMillis()
+            }
+        } finally {
+            routinesLoading = false
         }
     }
 
@@ -2489,13 +2541,36 @@ fun MainApp(
                 loadGames()
             }
 
+            // Marktplatz zeigt PC-Plugins; "Aktualisieren" dort laedt sie neu.
+            Route.Market -> loadPlugins()
+
             is Route.PluginDetail -> {
-                loadPlugins()
-                loadPluginOutput(current.id)
-                loadPluginSettings(current.id)
-                loadPluginEvents(current.id)
-                loadPluginData(current.id)
-                loadPluginUpdateAvailable(current.id)
+                // Neue Detailseite: alte Ausgabe/Einstellungen des vorigen Plugins
+                // duerfen nicht als dessen Stand durchscheinen.
+                if (pluginDetailId != current.id) {
+                    pluginDetailId = current.id
+                    pluginOutput = ""
+                    pluginSettings = null
+                    pluginSettingsValues = emptyMap()
+                    pluginSettingsNotice = null
+                    pluginSettingsError = null
+                    pluginEvents = emptyList()
+                    pluginData = null
+                    pluginUpdateAvailable = false
+                    pluginInstalledVersion = ""
+                    pluginCatalogVersion = ""
+                }
+                pluginDetailLoading = true
+                try {
+                    loadPlugins()
+                    loadPluginOutput(current.id)
+                    loadPluginSettings(current.id)
+                    loadPluginEvents(current.id)
+                    loadPluginData(current.id)
+                    loadPluginUpdateAvailable(current.id)
+                } finally {
+                    pluginDetailLoading = false
+                }
             }
 
             Route.GameOptimization -> {
@@ -2511,8 +2586,13 @@ fun MainApp(
                 loadPlugins()
             }
             Route.History -> {
-                loadEvents()
-                logText = fetchLogText().trim().ifBlank { "Noch keine Einträge." }
+                historyLoading = true
+                try {
+                    loadEvents()
+                    logText = fetchLogText().trim().ifBlank { "Noch keine Einträge." }
+                } finally {
+                    historyLoading = false
+                }
             }
 
             // Status einmal lesen; kein Takt, weil jeder Aufruf `reg query`
@@ -3088,6 +3168,8 @@ fun MainApp(
                         plugins = plugins,
                         pluginCatalog = pluginCatalog,
                         busy = busy,
+                        loading = pluginsLoading,
+                        busyKey = pluginBusyKey,
                         offline = pluginsOffline,
                         cachedAt = pluginsCachedAt,
                         onRefresh = { pluginRefresh++ },
@@ -3110,6 +3192,8 @@ fun MainApp(
                                 plugin = plugin,
                                 output = pluginOutput,
                                 busy = busy,
+                                loading = pluginDetailLoading,
+                                busyKey = pluginBusyKey,
                                 autoClose = pluginAutoClose,
                                 onAutoCloseChange = { value ->
                                     val newMap = settings.pluginAutoClose.toMutableMap()
@@ -3149,6 +3233,7 @@ fun MainApp(
                             config = gameConfig,
                             loading = gamesLoading,
                             busy = busy,
+                            scanning = gamesScanning,
                             optimizerRunning = plugins.firstOrNull { it.id == "game-optimizer" }?.running == true,
                             optimizerGame = plugins.firstOrNull { it.id == "game-optimizer" }?.game.orEmpty(),
                             onRefresh = { gamesRefresh++ },
@@ -3227,6 +3312,9 @@ fun MainApp(
                             versions = moduleVersions,
                             source = catalogSource,
                             busy = busy,
+                            modulesLoading = catalogLoading,
+                            pluginsLoading = pluginsLoading,
+                            busyKey = pluginBusyKey,
                             onRefresh = { catalogRefresh++ },
                             onOpenModule = { module -> route = Route.ModuleDetail(module.id) },
                             onInstall = ::installModule,
@@ -3383,6 +3471,7 @@ fun MainApp(
                             logText = logText,
                             pcName = active.name,
                             busy = busy,
+                            loading = historyLoading,
                             onRefresh = {
                                 // Laedt Ereignisse und Log neu (siehe LaunchedEffect oben).
                                 refresh++
@@ -3428,7 +3517,7 @@ fun MainApp(
                 exit = fadeOut(tween(260)),
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
                     trackColor = Color.Transparent
                 )
@@ -3583,9 +3672,18 @@ private fun ControlTab(
     val planText = planLabelRes(state.plan).let { res ->
         if (res != -1) stringResource(res) else planLabel(state.plan)
     }
+    val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = pullState,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
         modifier = Modifier.fillMaxSize(),
     ) {
         Column(
@@ -3688,10 +3786,9 @@ private fun ControlTab(
                                 shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
                             ) {
                                 if (wakePending) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.onPrimary,
+                                    LoadingIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                                                                color = colors.onPrimary,
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("PC startet ...", textAlign = TextAlign.Center)
@@ -4063,6 +4160,9 @@ private fun MarketPage(
     versions: Map<String, Int>,
     source: String,
     busy: Boolean,
+    modulesLoading: Boolean,
+    pluginsLoading: Boolean,
+    busyKey: String?,
     onRefresh: () -> Unit,
     onOpenModule: (CatalogModule) -> Unit,
     onInstall: (CatalogModule) -> Unit,
@@ -4139,25 +4239,25 @@ private fun MarketPage(
                         color = colors.onSurfaceVariant,
                     )
                 }
-                Surface(
-                    onClick = onRefresh,
+                ExpressiveRefreshButton(
+                    loading = modulesLoading,
                     enabled = !busy,
-                    shape = RoundedCornerShape(50),
-                    color = colors.secondaryContainer,
+                    onClick = onRefresh,
+                    contentDescription = stringResource(R.string.plugins_refresh),
+                    containerColor = colors.secondaryContainer,
                     contentColor = colors.onSecondaryContainer,
-                    modifier = Modifier.size(46.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.plugins_refresh))
-                    }
-                }
+                )
             }
             if (modules.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.market_modules_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
+                if (modulesLoading) {
+                    ExpressiveLoading(stringResource(R.string.market_modules_loading))
+                } else {
+                    Text(
+                        text = stringResource(R.string.market_modules_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
         }
         modules.forEachIndexed { index, module ->
@@ -4196,27 +4296,27 @@ private fun MarketPage(
                         color = colors.onSurfaceVariant,
                     )
                 }
-                Surface(
-                    onClick = onRefreshPlugins,
+                ExpressiveRefreshButton(
+                    loading = pluginsLoading,
                     enabled = !busy,
-                    shape = RoundedCornerShape(50),
-                    color = colors.secondaryContainer,
+                    onClick = onRefreshPlugins,
+                    contentDescription = stringResource(R.string.plugins_refresh),
+                    containerColor = colors.secondaryContainer,
                     contentColor = colors.onSecondaryContainer,
-                    modifier = Modifier.size(46.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.plugins_refresh))
-                    }
-                }
+                )
             }
             if (pluginCatalog.isEmpty()) {
-                Text(
-                    text = stringResource(
-                        if (pluginsOffline) R.string.cache_none_offline else R.string.plugins_empty
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
+                if (pluginsLoading && !pluginsOffline) {
+                    ExpressiveLoading(stringResource(R.string.plugins_loading))
+                } else {
+                    Text(
+                        text = stringResource(
+                            if (pluginsOffline) R.string.cache_none_offline else R.string.plugins_empty
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
         }
         pluginCatalog.forEach { entry ->
@@ -4225,6 +4325,7 @@ private fun MarketPage(
                 installed = plugins.firstOrNull { it.id == entry.id },
                 offline = pluginsOffline,
                 busy = busy,
+                busyKey = busyKey,
                 onInstall = { onInstallPlugin(entry) },
                 onUpdate = { onUpdatePlugin(entry) },
             )
@@ -4309,6 +4410,7 @@ private fun PcPluginRow(
     installed: PluginInfo?,
     offline: Boolean,
     busy: Boolean,
+    busyKey: String? = null,
     onInstall: () -> Unit,
     onUpdate: () -> Unit,
 ) {
@@ -4413,12 +4515,29 @@ private fun PcPluginRow(
                     enabled = !busy && !offline,
                     onClick = onUpdate,
                     modifier = Modifier.align(Alignment.End),
-                ) { Text(stringResource(R.string.plugin_action_update)) }
+                ) {
+                    // Paket wird geladen: Dauer real, Fortschritt unbekannt.
+                    if (busyKey == "update:${entry.id}") {
+                        ExpressiveButtonSpinner()
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.plugin_action_update))
+                }
                 PluginMarketState.AVAILABLE -> TextButton(
                     enabled = !busy && !offline,
                     onClick = onInstall,
                     modifier = Modifier.align(Alignment.End),
-                ) { Text(stringResource(R.string.plugins_install)) }
+                ) {
+                    if (busyKey == "install:${entry.id}") {
+                        ExpressiveButtonSpinner()
+                    } else {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.plugins_install))
+                }
             }
         }
     }
@@ -4462,6 +4581,8 @@ private fun PluginsPage(
     plugins: List<PluginInfo>,
     pluginCatalog: List<PluginCatalogEntry>,
     busy: Boolean,
+    loading: Boolean,
+    busyKey: String?,
     offline: Boolean,
     cachedAt: Long?,
     onRefresh: () -> Unit,
@@ -4495,18 +4616,14 @@ private fun PluginsPage(
                     Text(stringResource(R.string.plugins_section_title), style = MaterialTheme.typography.bodySmall)
                     Text(summary, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 }
-                Surface(
-                    onClick = onRefresh,
+                ExpressiveRefreshButton(
+                    loading = loading,
                     enabled = !busy,
-                    shape = RoundedCornerShape(50),
-                    color = colors.surfaceContainerHigh,
+                    onClick = onRefresh,
+                    contentDescription = stringResource(R.string.plugins_refresh),
+                    containerColor = colors.surfaceContainerHigh,
                     contentColor = colors.onSurface,
-                    modifier = Modifier.size(46.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.plugins_refresh))
-                    }
-                }
+                )
             }
         }
 
@@ -4516,11 +4633,15 @@ private fun PluginsPage(
 
         if (plugins.isEmpty()) {
             ExpressiveBox {
-                Text(
-                    text = stringResource(R.string.plugins_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
+                if (loading) {
+                    ExpressiveLoading(stringResource(R.string.plugins_loading))
+                } else {
+                    Text(
+                        text = stringResource(R.string.plugins_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
         } else {
             ExpressiveBox {
@@ -4548,6 +4669,7 @@ private fun PluginsPage(
                     entry = entry,
                     plugins = plugins,
                     busy = busy,
+                    busyKey = busyKey,
                     onInstall = { onInstall(entry) },
                     onUpdate = { onUpdate(entry) },
                 )
@@ -4587,6 +4709,8 @@ private fun PluginDetailPage(
     plugin: PluginInfo?,
     output: String,
     busy: Boolean,
+    loading: Boolean,
+    busyKey: String?,
     autoClose: Boolean,
     onAutoCloseChange: (Boolean) -> Unit,
     settingsSchema: PluginSettingsSchema?,
@@ -4720,19 +4844,37 @@ private fun PluginDetailPage(
                     enabled = !busy,
                     onClick = onStop,
                     modifier = Modifier.weight(1f),
-                ) { Text(stringResource(R.string.plugins_stop)) }
+                ) {
+                    if (busyKey == "stop:${plugin.id}") {
+                        ExpressiveButtonSpinner()
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(stringResource(R.string.plugins_stop))
+                }
             } else {
                 Button(
                     enabled = !busy && plugin.installed,
                     onClick = onStart,
                     modifier = Modifier.weight(1f),
-                ) { Text(stringResource(R.string.plugins_start)) }
+                ) {
+                    if (busyKey == "start:${plugin.id}") {
+                        ExpressiveButtonSpinner()
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(stringResource(R.string.plugins_start))
+                }
             }
             if (plugin.installed && !plugin.builtin) {
                 OutlinedButton(
                     enabled = !busy,
                     onClick = onRemove,
-                ) { Text(stringResource(R.string.plugins_remove)) }
+                ) {
+                    if (busyKey == "remove:${plugin.id}") {
+                        ExpressiveButtonSpinner()
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(stringResource(R.string.plugins_remove))
+                }
             }
         }
 
@@ -4754,6 +4896,7 @@ private fun PluginDetailPage(
                 schema = settingsSchema,
                 values = settingsValues,
                 busy = busy,
+                saving = busyKey == "settings:${plugin.id}",
                 notice = settingsNotice,
                 error = settingsError,
                 onChange = onSettingChange,
@@ -4772,13 +4915,20 @@ private fun PluginDetailPage(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                text = output.ifBlank { stringResource(R.string.plugins_detail_output_empty) },
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-            )
+            if (loading && output.isBlank()) {
+                ExpressiveLoading(
+                    text = stringResource(R.string.plugins_detail_output_loading),
+                    modifier = Modifier.padding(14.dp),
+                )
+            } else {
+                Text(
+                    text = output.ifBlank { stringResource(R.string.plugins_detail_output_empty) },
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                )
+            }
         }
 
         // Phase M4: Strukturierte Ereignisse des Plugins.
@@ -4869,11 +5019,15 @@ private fun PluginDetailPage(
 
         OutlinedButton(
             onClick = onRefresh,
-            enabled = !busy,
+            enabled = !busy && !loading,
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
         ) {
-            Icon(Icons.Default.Refresh, contentDescription = null)
+            if (loading) {
+                ExpressiveButtonSpinner()
+            } else {
+                Icon(Icons.Default.Refresh, contentDescription = null)
+            }
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.plugins_detail_refresh))
         }
@@ -4891,6 +5045,7 @@ private fun PluginSettingsSection(
     schema: PluginSettingsSchema,
     values: Map<String, String>,
     busy: Boolean,
+    saving: Boolean = false,
     notice: String?,
     error: String?,
     onChange: (String, String) -> Unit,
@@ -4917,6 +5072,10 @@ private fun PluginSettingsSection(
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
         ) {
+            if (saving) {
+                ExpressiveButtonSpinner()
+                Spacer(modifier = Modifier.width(8.dp))
+            }
             Text(stringResource(R.string.plugins_settings_save))
         }
         Text(
@@ -5036,6 +5195,7 @@ private fun PluginCatalogRow(
     entry: PluginCatalogEntry,
     plugins: List<PluginInfo>,
     busy: Boolean,
+    busyKey: String? = null,
     onInstall: () -> Unit,
     onUpdate: () -> Unit,
 ) {
@@ -5077,15 +5237,35 @@ private fun PluginCatalogRow(
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
         } else if (updateAvailable) {
+            // Installation/Update laden ein Paket aus dem Store: echte Dauer,
+            // aber kein gemeldeter Fortschritt -> unbestimmter Indikator am Knopf.
+            val updating = busyKey == "update:${entry.id}"
             TextButton(
                 enabled = !busy,
                 onClick = onUpdate
-            ) { Text(stringResource(R.string.plugin_action_update)) }
+            ) {
+                if (updating) {
+                    ExpressiveButtonSpinner()
+                } else {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.plugin_action_update))
+            }
         } else {
+            val installing = busyKey == "install:${entry.id}"
             TextButton(
                 enabled = !busy,
                 onClick = onInstall
-            ) { Text(stringResource(R.string.plugins_install)) }
+            ) {
+                if (installing) {
+                    ExpressiveButtonSpinner()
+                } else {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.plugins_install))
+            }
         }
     }
 }
@@ -5439,7 +5619,7 @@ private fun PlanTab(
         }
         if (busy) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                LoadingIndicator(modifier = Modifier.size(22.dp))
                 Text("Energieplan wird umgestellt …", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
@@ -5868,10 +6048,9 @@ private fun SettingsTab(
                             shape = RoundedCornerShape(16.dp),
                         ) {
                             if (busy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                )
+                                LoadingIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                                                    )
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
                             Text(stringResource(R.string.test_connection), fontSize = 15.sp)
@@ -6584,7 +6763,7 @@ private fun SettingsOverview(
                         shape = RoundedCornerShape(24.dp),
                     ) {
                         if (busy) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            LoadingIndicator(modifier = Modifier.size(24.dp))
                         } else {
                             Text(stringResource(R.string.settings_test_connection))
                         }
@@ -6706,10 +6885,9 @@ private fun SettingsOverview(
                                     onClick = onTestConnection,
                                     trailing = if (busy) {
                                         {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(20.dp),
-                                                strokeWidth = 2.dp,
-                                            )
+                                            LoadingIndicator(
+                                                modifier = Modifier.size(24.dp),
+                                                                                            )
                                         }
                                     } else {
                                         null
@@ -7313,12 +7491,9 @@ private fun HomeTile(tile: HomeTileSpec, onClick: () -> Unit, index: Int = 0) {
             )
             tile.progress?.let { progress ->
                 Spacer(modifier = Modifier.height(2.dp))
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     progress = { progress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -7409,9 +7584,9 @@ private fun HomeMetrics(sensors: SensorsStatus?) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         Text(sensorPercentText(percent), style = if (percent == null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                        if (percent != null) LinearProgressIndicator(
+                        if (percent != null) LinearWavyProgressIndicator(
                             progress = { (percent / 100).toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -7627,7 +7802,20 @@ private fun HomeScreen(
         Route.Market, Route.GameOptimization, Route.Warnings, Route.WakeLogin, Route.History, Route.Chat, Route.Settings)
         .mapNotNull { target -> tiles.firstOrNull { it.route == target } }
     val visibleTiles = if (more || !expressive) orderedTiles else orderedTiles.drop(1).take(4)
-    PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = pullState,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
         Box(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(if (expressive) 1 else tileColumns.coerceIn(2, 3)),
@@ -7640,8 +7828,14 @@ private fun HomeScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(if (more) R.string.nav_more else R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            IconButton(onClick = onRefresh, enabled = !busy) {
-                                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.home_refresh))
+                            IconButton(onClick = onRefresh, enabled = !busy && !refreshing) {
+                                // Waehrend des Aktualisierens dreht der Knopf einen
+                                // unbestimmten Indikator statt des Aktualisieren-Symbols.
+                                if (refreshing) {
+                                    LoadingIndicator(modifier = Modifier.size(24.dp))
+                                } else {
+                                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.home_refresh))
+                                }
                             }
                         }
                         if (!more) {
@@ -7755,12 +7949,9 @@ private fun SensorDetail(text: String) {
 @Composable
 private fun SensorBar(percent: Double?) {
     if (percent == null) return
-    LinearProgressIndicator(
+    LinearWavyProgressIndicator(
         progress = { (percent / 100.0).toFloat().coerceIn(0f, 1f) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(4.dp)
-            .clip(RoundedCornerShape(2.dp)),
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -7793,9 +7984,18 @@ private fun SensorsPage(
     onRefresh: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = pullState,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
         modifier = Modifier.fillMaxSize(),
     ) {
         Column(
@@ -7808,7 +8008,7 @@ private fun SensorsPage(
             when {
                 status == null -> ExpressiveBox {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        LoadingIndicator(modifier = Modifier.size(24.dp))
                         Text(stringResource(R.string.sensors_loading), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
@@ -7838,7 +8038,7 @@ private fun SensorTiles(status: SensorsStatus, refreshing: Boolean, onRefresh: (
                 Text("CPU und Arbeitsspeicher · live", style = MaterialTheme.typography.bodySmall)
             }
             if (refreshing) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                LoadingIndicator(modifier = Modifier.size(24.dp))
             } else {
                 Surface(
                     onClick = onRefresh,
@@ -8051,9 +8251,18 @@ private fun WarningsPage(
     onRefresh: () -> Unit,
     onSaveRules: (List<WarningRule>) -> Unit,
 ) {
+    val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = pullState,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
         modifier = Modifier.fillMaxSize(),
     ) {
         Column(
@@ -8076,10 +8285,7 @@ private fun WarningsPage(
                 }
 
                 status == null -> ExpressiveBox {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(stringResource(R.string.warnings_loading), style = MaterialTheme.typography.bodyLarge)
-                    }
+                    ExpressiveLoading(text = stringResource(R.string.warnings_loading))
                 }
 
                 status.isEmpty -> {
@@ -8366,6 +8572,10 @@ private fun WarningEditor(
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(14.dp),
         ) {
+            if (busy) {
+                ExpressiveButtonSpinner()
+                Spacer(modifier = Modifier.width(8.dp))
+            }
             Text(stringResource(R.string.warnings_add_rule))
         }
     }
@@ -8478,10 +8688,7 @@ private fun SteamPage(
         when {
             steam == null && loading -> {
                 ExpressiveFeature {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(stringResource(R.string.steam_loading), style = MaterialTheme.typography.bodyLarge)
-                    }
+                    ExpressiveLoading(text = stringResource(R.string.steam_loading))
                 }
             }
 
@@ -8497,13 +8704,17 @@ private fun SteamPage(
 
         Button(
             onClick = onRefresh,
-            enabled = !busy,
+            enabled = !busy && !loading,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = RoundedCornerShape(24.dp),
         ) {
-            Icon(Icons.Default.Refresh, contentDescription = null)
+            if (loading) {
+                ExpressiveButtonSpinner()
+            } else {
+                Icon(Icons.Default.Refresh, contentDescription = null)
+            }
             Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.steam_refresh))
+            Text(stringResource(if (loading) R.string.steam_loading else R.string.steam_refresh))
         }
     }
 }
@@ -8638,6 +8849,7 @@ private fun GameOptimizationPage(
     config: GameConfig?,
     loading: Boolean,
     busy: Boolean,
+    scanning: Boolean,
     optimizerRunning: Boolean,
     optimizerGame: String,
     onRefresh: () -> Unit,
@@ -8716,18 +8928,14 @@ private fun GameOptimizationPage(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Surface(
-                        onClick = onRefresh,
+                    ExpressiveRefreshButton(
+                        loading = loading,
                         enabled = !busy,
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onRefresh,
+                        contentDescription = stringResource(R.string.games_refresh),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(46.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.games_refresh))
-                        }
-                    }
+                    )
                 }
                 if (optimizerRunning && optimizerGame.isBlank()) {
                     Text("Optimierung aktiv", style = MaterialTheme.typography.bodyMedium)
@@ -8743,7 +8951,13 @@ private fun GameOptimizationPage(
                         shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        // Der Scan durchsucht mehrere Quellen und meldet keinen
+                        // Fortschritt -> unbestimmter Indikator im Knopf.
+                        if (scanning) {
+                            ExpressiveButtonSpinner()
+                        } else {
+                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.games_scan), maxLines = 1, fontSize = 14.sp)
                     }
@@ -8762,13 +8976,25 @@ private fun GameOptimizationPage(
             }
         }
 
+        if (scanning) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                ExpressiveBox {
+                    ExpressiveLoading(
+                        text = stringResource(R.string.games_scanning),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         if (loading && games.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = stringResource(R.string.games_loading),
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                )
+                ExpressiveBox {
+                    ExpressiveLoading(
+                        text = stringResource(R.string.games_loading),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         } else if (games.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -9492,7 +9718,7 @@ private fun GameInfoTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            LoadingIndicator(modifier = Modifier.size(22.dp))
             Text(
                 text = stringResource(R.string.games_meta_loading),
                 fontSize = 13.sp,
@@ -9735,18 +9961,14 @@ private fun RoutinesPage(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                Surface(
-                    onClick = onRefresh,
+                ExpressiveRefreshButton(
+                    loading = loading,
                     enabled = !busy,
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = onRefresh,
+                    contentDescription = stringResource(R.string.routines_refresh),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(46.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.routines_refresh))
-                    }
-                }
+                )
             }
             if (nextRoutine != null) {
                 Text(nextRoutine.name, style = MaterialTheme.typography.titleMedium)
@@ -9775,11 +9997,12 @@ private fun RoutinesPage(
 
         if (routines.isEmpty()) {
             if (loading) {
-                Text(
-                    text = stringResource(R.string.routines_loading),
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                )
+                ExpressiveBox {
+                    ExpressiveLoading(
+                        text = stringResource(R.string.routines_loading),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 EmptyStateCard(
                     icon = Icons.Default.DateRange,
@@ -10501,6 +10724,7 @@ private fun HistoryPage(
     logText: String,
     pcName: String,
     busy: Boolean,
+    loading: Boolean,
     onRefresh: () -> Unit,
     onCopy: () -> Unit,
 ) {
@@ -10570,18 +10794,14 @@ private fun HistoryPage(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                Surface(
-                    onClick = onRefresh,
+                ExpressiveRefreshButton(
+                    loading = loading,
                     enabled = !busy,
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = onRefresh,
+                    contentDescription = stringResource(R.string.history_refresh),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(46.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.history_refresh))
-                    }
-                }
+                )
             }
             Text(pcName, style = MaterialTheme.typography.bodyMedium)
         }
@@ -10622,7 +10842,14 @@ private fun HistoryPage(
 
         when {
             events.isEmpty() -> ExpressiveBox {
-                Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (loading) {
+                    ExpressiveLoading(
+                        text = stringResource(R.string.history_loading),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             // Leerzustand je Filter (F1): Filter oder Suche ohne Treffer.
             sections.isEmpty() -> ExpressiveBox {
@@ -10645,13 +10872,20 @@ private fun HistoryPage(
                 text = stringResource(R.string.history_log_title),
                 style = MaterialTheme.typography.titleMedium,
             )
-            SelectionContainer {
-                Text(
-                    text = logText,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+            if (loading && logText.isBlank()) {
+                ExpressiveLoading(
+                    text = stringResource(R.string.history_log_loading),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else {
+                SelectionContainer {
+                    Text(
+                        text = logText,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    )
+                }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

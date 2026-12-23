@@ -106,6 +106,7 @@
     <!-- Plugins des PC-Agenten (Markt+) -->
     <string name="plugins_section_title">PLUGINS AUF DEM PC</string>
     <string name="plugins_empty">Keine Plugins gefunden – läuft der Agent gerade?</string>
+    <string name="plugins_loading">Lade Plugins …</string>
     <string name="plugins_catalog_title">KATALOG</string>
     <string name="plugins_refresh">Plugins aktualisieren</string>
     <string name="plugins_start">Start</string>
@@ -125,6 +126,7 @@
     <string name="plugins_detail_permissions">Rechte: %1$s</string>
     <string name="plugins_detail_output">AUSGABE</string>
     <string name="plugins_detail_output_empty">Noch keine Ausgabe.</string>
+    <string name="plugins_detail_output_loading">Lade Ausgabe …</string>
     <string name="plugins_detail_refresh">Aktualisieren</string>
     <!-- Phase M4: Strukturierte Ansicht (Ereignisse, Daten, Update) -->
     <string name="plugins_detail_events">EREIGNISSE</string>
@@ -257,6 +259,8 @@
     <!-- Aktionsseite Verlauf -->
     <string name="history_events_title">EREIGNISSE</string>
     <string name="history_log_title">LOG</string>
+    <string name="history_log_loading">Lade Logdatei …</string>
+    <string name="history_loading">Lade Verlauf …</string>
     <string name="history_empty">Noch keine Einträge.</string>
     <string name="history_empty_filter">Keine Einträge für diesen Filter.</string>
     <string name="history_copy">Kopieren</string>
@@ -346,6 +350,7 @@
     <string name="games_scan">Spiele suchen</string>
     <string name="games_refresh">Spiele aktualisieren</string>
     <string name="games_loading">Lade Spiele …</string>
+    <string name="games_scanning">Spiele werden gesucht …</string>
     <string name="games_empty">Keine Spiele gefunden. Starte eine Suche oder füge eins manuell hinzu.</string>
     <string name="games_hidden_hint">Ausgeblendete Spiele bleiben in der Suche und lassen sich hier wieder einblenden.</string>
     <string name="games_running">läuft</string>
@@ -622,6 +627,7 @@
     <string name="market_section_modules">ANDROID-MODULE</string>
     <string name="market_modules_note">In der App enthalten (kompiliert) – kein Download. Katalog: %1$s · %2$d Module</string>
     <string name="market_modules_empty">Katalog ist leer – bitte oben aktualisieren oder später erneut versuchen.</string>
+    <string name="market_modules_loading">Lade Modulkatalog …</string>
     <string name="market_modules_footer">Neue Module erscheinen automatisch im Katalog (per GitHub).</string>
     <string name="market_section_pc_plugins">PC-PLUGINS</string>
     <string name="market_pc_plugins_note">Pakete des PC-Agenten · Installieren und Aktualisieren braucht den PC</string>

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package com.example.pcsteuerung
 
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -35,7 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -490,7 +492,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         modifier = Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(36.dp), strokeWidth = 4.dp)
+                        LoadingIndicator(modifier = Modifier.size(48.dp))
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = stringResource(R.string.chat_loading),
@@ -607,11 +609,10 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         modifier = Modifier.size(56.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(
+                        LoadingIndicator(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(30.dp)
                                 .semantics { contentDescription = sendingLabel },
-                            strokeWidth = 3.dp,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }

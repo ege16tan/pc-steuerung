@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package com.example.pcsteuerung
 
 import androidx.compose.foundation.clickable
@@ -12,8 +14,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,8 +36,11 @@ import androidx.compose.ui.unit.dp
 /*
  * Bausteine aus docs/design/android/funktionsseiten.html fuer die Funktionsseiten:
  * grosse Farbflaeche (feature), Papierkarte (box), gruppierte Zeile (item),
- * Auswahl-Chip und Messwert mit Balken. Bewusst nur wenige Bausteine, damit die
- * Seiten ohne eigenes Designsystem zusammenpassen.
+ * Auswahl-Chip und Messwert mit Balken. Dazu die Lade-Bausteine: die Seiten
+ * nutzen den expressiven `LoadingIndicator` (gut sichtbar, gross) und
+ * `LinearWavyProgressIndicator` fuer bestimmte Werte.
+ * Bestimmte Werte gibt es nur, wo die App echte Messdaten hat (z. B. CPU/RAM,
+ * Download-Fortschritt der APK).
  */
 
 /** Grosse Farbflaeche: oben/unten stark gerundet, eine Ecke kleiner (wie .feature). */
@@ -44,7 +53,7 @@ internal fun ExpressiveFeature(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp, bottomStart = 34.dp, bottomEnd = 12.dp),
+        shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp, bottomStart = 38.dp, bottomEnd = 16.dp),
         color = color,
         contentColor = contentColor,
     ) {
@@ -151,6 +160,73 @@ internal fun ExpressiveChip(
     }
 }
 
+/**
+ * Unbestimmte Ladezeile fuer kurze Wartezeiten (Seite/Abschnitt laden oder
+ * aktualisieren). Liegt im betroffenen Bereich und verdeckt keine Inhalte.
+ */
+@Composable
+internal fun ExpressiveLoading(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = LocalContentColor.current,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        LoadingIndicator(
+            modifier = Modifier.size(30.dp),
+            color = color,
+        )
+        Text(text, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/** Runder Aktualisieren-Knopf: zeigt waehrend des Ladens einen unbestimmten Indikator. */
+@Composable
+internal fun ExpressiveRefreshButton(
+    loading: Boolean,
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled && !loading,
+        shape = RoundedCornerShape(50),
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier.size(46.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (loading) {
+                LoadingIndicator(
+                    modifier = Modifier.size(26.dp),
+                    color = contentColor,
+                )
+            } else {
+                Icon(Icons.Default.Refresh, contentDescription = contentDescription)
+            }
+        }
+    }
+}
+
+/** Kleiner unbestimmter Indikator fuer einen laufenden Knopf-Vorgang (z. B. Installation). */
+@Composable
+internal fun ExpressiveButtonSpinner(
+    modifier: Modifier = Modifier,
+    color: Color = LocalContentColor.current,
+) {
+    LoadingIndicator(
+        modifier = modifier.size(22.dp),
+        color = color,
+    )
+}
+
 /** Messwert mit Beschriftung und Balken (wie .metric im Entwurf). */
 @Composable
 internal fun ExpressiveMetric(
@@ -167,9 +243,9 @@ internal fun ExpressiveMetric(
             fontWeight = FontWeight.SemiBold,
         )
         if (percent != null) {
-            LinearProgressIndicator(
+            LinearWavyProgressIndicator(
                 progress = { (percent / 100.0).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)),
+                modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.outlineVariant,
             )

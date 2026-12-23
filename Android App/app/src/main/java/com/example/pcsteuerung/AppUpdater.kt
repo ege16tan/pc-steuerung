@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package com.example.pcsteuerung
 
 import android.content.ComponentName
@@ -17,11 +19,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -331,7 +333,7 @@ internal fun AppUpdaterPanel(
 
         Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
         if (downloading) {
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
@@ -357,7 +359,7 @@ internal fun AppUpdaterPanel(
                 enabled = !checking && !downloading,
                 modifier = Modifier.weight(1f),
             ) {
-                if (checking) CircularProgressIndicator(modifier = Modifier.width(18.dp), strokeWidth = 2.dp)
+                if (checking) LoadingIndicator(modifier = Modifier.size(24.dp))
                 else Text("Updates suchen")
             }
             val found = release

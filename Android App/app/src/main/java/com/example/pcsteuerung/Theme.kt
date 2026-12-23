@@ -308,16 +308,17 @@ private val ExpressiveDarkColors = darkColorScheme(
 )
 
 private val ExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(24.dp), large = RoundedCornerShape(30.dp), extraLarge = RoundedCornerShape(30.dp),
+    extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(18.dp),
+    medium = RoundedCornerShape(26.dp), large = RoundedCornerShape(32.dp), extraLarge = RoundedCornerShape(36.dp),
 )
 
 private val ExpressiveTypography = Typography().let { base ->
     base.copy(
-        displaySmall = baseStyle(base.displaySmall, 37, FontWeight.Bold, 43),
-        headlineLarge = baseStyle(base.headlineLarge, 34, FontWeight.Bold, 40),
+        displaySmall = baseStyle(base.displaySmall, 40, FontWeight.Bold, 46),
+        headlineLarge = baseStyle(base.headlineLarge, 36, FontWeight.Bold, 42),
+        headlineMedium = baseStyle(base.headlineMedium, 30, FontWeight.Bold, 36),
         headlineSmall = baseStyle(base.headlineSmall, 28, FontWeight.Bold, 34),
-        titleLarge = baseStyle(base.titleLarge, 20, FontWeight.SemiBold, 26),
+        titleLarge = baseStyle(base.titleLarge, 22, FontWeight.Bold, 28),
         titleMedium = baseStyle(base.titleMedium, 17, FontWeight.SemiBold, 23),
     )
 }
