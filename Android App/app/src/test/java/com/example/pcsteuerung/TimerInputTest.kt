@@ -33,6 +33,14 @@ class TimerInputTest {
     }
 
     @Test
+    fun wheelStepsWrapAtBothEnds() {
+        assertEquals(0, stepTimerWheelValue(59, 1, 59))
+        assertEquals(59, stepTimerWheelValue(0, -1, 59))
+        assertEquals(2, stepTimerWheelValue(0, 2, 59))
+        assertEquals(23, stepTimerWheelValue(0, -1, 23))
+    }
+
+    @Test
     fun range_limitsAreTenSecondsAnd24Hours() {
         assertEquals(TimerRange.TOO_SHORT, timerRange(0))
         assertEquals(TimerRange.TOO_SHORT, timerRange(9))

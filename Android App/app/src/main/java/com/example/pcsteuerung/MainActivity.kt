@@ -1,4 +1,4 @@
-@file:OptIn(androidx.camera.core.ExperimentalGetImage::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(androidx.camera.core.ExperimentalGetImage::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package com.example.pcsteuerung
 
@@ -61,6 +61,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -4011,127 +4013,140 @@ private fun ControlTab(
 
 @Composable
 private fun ShutdownTimerCard(busy: Boolean, onStart: (Int) -> Unit) {
-    // Freie Dauerwahl wie im HTML-Entwurf: Stunden/Minuten/Sekunden statt
-    // Material-TimePicker (der ist fuer Uhrzeiten gedacht) und statt Slider.
-    var hours by rememberSaveable { mutableStateOf("1") }
-    var minutes by rememberSaveable { mutableStateOf("0") }
-    var seconds by rememberSaveable { mutableStateOf("0") }
+    var hours by rememberSaveable { mutableIntStateOf(1) }
+    var minutes by rememberSaveable { mutableIntStateOf(0) }
+    var seconds by rememberSaveable { mutableIntStateOf(0) }
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val total = timerTotalSeconds(hours, minutes, seconds)
-    val range = timerRange(total)
-    val valid = range == TimerRange.OK
-    val hint = stringResource(
-        when (range) {
-            TimerRange.TOO_SHORT -> R.string.timer_hint_min
-            TimerRange.TOO_LONG -> R.string.timer_hint_max
-            TimerRange.OK -> R.string.timer_hint_range
-        }
-    )
-    fun refreshNow() {
-        nowMillis = System.currentTimeMillis()
-    }
+    val total = hours * 3600 + minutes * 60 + seconds
+    val valid = timerRange(total) == TimerRange.OK
+    val colors = MaterialTheme.colorScheme
 
-    Surface(shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Surface(shape = RoundedCornerShape(30.dp), color = colors.surfaceContainerHigh) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.timer_title), style = MaterialTheme.typography.titleLarge)
-            Surface(
-                shape = RoundedCornerShape(30.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+            Surface(shape = RoundedCornerShape(22.dp), color = colors.secondaryContainer) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.timer_after), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = formatTimerDuration(total),
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                    Text(
-                        text = if (total > 0) timerEndText(total, nowMillis) else "\u2013",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
-                    )
-                }
-            }
-            TIMER_PRESETS.chunked(2).forEach { rowPresets ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowPresets.forEach { preset ->
-                        ExpressiveChip(
-                            label = timerPresetLabel(preset),
-                            selected = total == preset,
-                            onClick = {
-                                hours = (preset / 3600).toString()
-                                minutes = ((preset % 3600) / 60).toString()
-                                seconds = (preset % 60).toString()
-                                refreshNow()
-                            },
-                            modifier = Modifier.weight(1f),
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.timer_after), style = MaterialTheme.typography.bodySmall)
+                        Text(formatTimerDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = timerEndText(total, nowMillis),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSecondaryContainer.copy(alpha = 0.78f),
                         )
+                    }
+                    FilledTonalButton(onClick = { pickerOpen = true }, enabled = !busy) {
+                        Text("Dauer wählen")
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TimerField(
-                    label = stringResource(R.string.timer_hours),
-                    value = hours,
-                    onValueChange = { hours = timerFieldValue(it, TIMER_MAX_HOURS); refreshNow() },
-                    modifier = Modifier.weight(1f),
-                )
-                TimerField(
-                    label = stringResource(R.string.timer_minutes),
-                    value = minutes,
-                    onValueChange = { minutes = timerFieldValue(it, TIMER_MAX_MINUTES); refreshNow() },
-                    modifier = Modifier.weight(1f),
-                )
-                TimerField(
-                    label = stringResource(R.string.timer_seconds),
-                    value = seconds,
-                    onValueChange = { seconds = timerFieldValue(it, TIMER_MAX_SECONDS_FIELD); refreshNow() },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Text(
-                text = hint,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
             Button(
                 onClick = { onStart(total) },
                 enabled = !busy && valid,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(24.dp),
+            ) { Text(stringResource(R.string.timer_start)) }
+        }
+    }
+
+    if (pickerOpen) {
+        ModalBottomSheet(onDismissRequest = { pickerOpen = false }) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(stringResource(R.string.timer_start))
+                Text("Timer einstellen", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TimerWheel("Stunden", hours, TIMER_MAX_HOURS, Modifier.weight(1f)) { hours = it; nowMillis = System.currentTimeMillis() }
+                    Text(":", style = MaterialTheme.typography.headlineMedium)
+                    TimerWheel("Minuten", minutes, TIMER_MAX_MINUTES, Modifier.weight(1f)) { minutes = it; nowMillis = System.currentTimeMillis() }
+                    Text(":", style = MaterialTheme.typography.headlineMedium)
+                    TimerWheel("Sekunden", seconds, TIMER_MAX_SECONDS_FIELD, Modifier.weight(1f)) { seconds = it; nowMillis = System.currentTimeMillis() }
+                }
+                Text(
+                    text = when (timerRange(total)) {
+                        TimerRange.TOO_SHORT -> stringResource(R.string.timer_hint_min)
+                        TimerRange.TOO_LONG -> stringResource(R.string.timer_hint_max)
+                        TimerRange.OK -> stringResource(R.string.timer_hint_range)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (valid) colors.onSurfaceVariant else colors.error,
+                )
+                Button(
+                    onClick = { pickerOpen = false; onStart(total) },
+                    enabled = !busy && valid,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    shape = RoundedCornerShape(24.dp),
+                ) { Text(stringResource(R.string.timer_start)) }
             }
         }
     }
 }
 
-/** Ein Dauerfeld mit sichtbarem Label (zugleich Screenreader-Beschriftung). */
 @Composable
-private fun TimerField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        textStyle = MaterialTheme.typography.titleLarge.copy(textAlign = TextAlign.Center),
-        shape = RoundedCornerShape(18.dp),
-        modifier = modifier,
-    )
+private fun TimerWheel(label: String, value: Int, maximum: Int, modifier: Modifier = Modifier, onValueChange: (Int) -> Unit) {
+    var dragDistance by remember { mutableFloatStateOf(0f) }
+    val currentValue by rememberUpdatedState(value)
+    val updateValue by rememberUpdatedState(onValueChange)
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier
+            .height(158.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.surfaceContainerLowest)
+            .pointerInput(maximum) {
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, amount ->
+                        change.consume()
+                        dragDistance += amount
+                        var nextValue = currentValue
+                        while (kotlin.math.abs(dragDistance) >= 28.dp.toPx()) {
+                            val direction = if (dragDistance < 0f) 1 else -1
+                            nextValue = stepTimerWheelValue(nextValue, direction, maximum)
+                            updateValue(nextValue)
+                            dragDistance -= direction * 28.dp.toPx()
+                        }
+                    },
+                    onDragEnd = { dragDistance = 0f },
+                    onDragCancel = { dragDistance = 0f },
+                )
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val previous = stepTimerWheelValue(value, -1, maximum)
+        val next = stepTimerWheelValue(value, 1, maximum)
+        TextButton(onClick = { onValueChange(previous) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Text(previous.toString().padStart(2, '0'), style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = colors.secondaryContainer,
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Text(
+                text = value.toString().padStart(2, '0'),
+                modifier = Modifier.padding(vertical = 4.dp),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSecondaryContainer,
+            )
+        }
+        TextButton(onClick = { onValueChange(next) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Text(next.toString().padStart(2, '0'), style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+    }
 }
 
 @Composable

@@ -21,6 +21,11 @@ const val TIMER_MAX_SECONDS_FIELD = 59
 /** Schnellwahl in Sekunden: 30 Minuten, 1 Stunde, 2 Stunden, 4 Stunden. */
 val TIMER_PRESETS = listOf(1800, 3600, 7200, 14400)
 
+
+/** Wickelt einen Zahlenrad-Schritt innerhalb des inklusiven Bereichs. */
+fun stepTimerWheelValue(value: Int, delta: Int, maximum: Int): Int =
+    (value + delta + maximum + 1) % (maximum + 1)
+
 enum class TimerRange { TOO_SHORT, OK, TOO_LONG }
 
 /** Haelt ein Zahlenfeld im erlaubten Bereich; leere Eingabe bleibt leer (= 0). */
