@@ -331,7 +331,6 @@ fn read_session_text(path: &Path) -> Result<String, ChatError> {
         if output.len() as u64 > MAX_DECOMPRESSED_BYTES {
             return Err(ChatError::Read);
         }
-        drop(stream);
         if cursor.position() <= frame_start {
             return Err(ChatError::Read);
         }
@@ -813,13 +812,13 @@ mod tests {
         let base = SystemTime::now() - Duration::from_secs(1000);
         for index in 0..32u64 {
             let id = format!("session-{index:02}");
+            let message = format!(
+                r#"{{"type":"user/message","seq":1,"time":{index},"data":{{"content":[{{"type":"text","text":"Nachricht {index}"}}]}}}}"#
+            );
             let text = format!(
                 "{}\n{}\n",
                 r#"{"type":"session","version":4,"id":"x","cwd":"D:\\work"}"#,
-                format!(
-                    r#"{{"type":"user/message","seq":1,"time":{},"data":{{"content":[{{"type":"text","text":"Nachricht {index}"}}]}}}}"#,
-                    index
-                )
+                message
             );
             let path = write_session(&root, "ws-a", &id, &text);
             let mtime = base + Duration::from_secs(index);

@@ -615,7 +615,7 @@ mod tests {
         // Fremde Dateien werden ignoriert.
         std::fs::write(steamapps.join("libraryfolders.vdf"), "\"libraryfolders\"\n{\n}\n").unwrap();
 
-        let list = downloads_in(&[dir.clone()]);
+        let list = downloads_in(std::slice::from_ref(&dir));
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].app_id, "730");
         assert_eq!(list[0].name, "Counter-Strike 2");
@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn downloads_ohne_steam_sind_leer() {
         let dir = test_dir("leer");
-        assert!(downloads_in(&[dir.clone()]).is_empty());
+        assert!(downloads_in(std::slice::from_ref(&dir)).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

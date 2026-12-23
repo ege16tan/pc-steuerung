@@ -1376,32 +1376,6 @@ fn install_text(app: &App, id: &str, version: &str, text: &str) -> Result<Manife
     install_bundle(app, &bundle, manifest)
 }
 
-/// Paket von einer URL laden und installieren (HTTPS, SHA-256 Pflicht).
-// shortcut: kein Aufrufer mehr im Marktplatz (nur Tests), bei Bedarf an eine Route haengen
-#[allow(dead_code)]
-pub fn install_from_url(
-    app: &Arc<App>,
-    id: &str,
-    url: &str,
-    version: &str,
-    expected_sha256: Option<&str>,
-) -> Result<Manifest, String> {
-    validate_download_url(url).map_err(|error| format!("Paket konnte nicht geladen werden: {error}"))?;
-    // SHA-256 ist Pflicht: ohne erwarteten Hash wird kein Paket installiert.
-    let expected = expected_sha256
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Paket ohne SHA-256-Pruefsumme wird abgelehnt".to_string())?;
-    let (text, hash) = download(app, url)
-        .ok_or_else(|| format!("Paket konnte nicht geladen werden: {url}"))?;
-    if !hash.eq_ignore_ascii_case(expected) {
-        return Err(format!(
-            "Paket-Hash stimmt nicht ueberein (erwartet {expected}, erhalten {hash})"
-        ));
-    }
-    install_text(app, id, version, &text)
-}
-
 // ---------------- Lokaler Plugin-Store ----------------
 //
 // `<Datenordner>\plugin-store\plugin-bundles.json` (Index) plus `<id>.json`
@@ -1777,13 +1751,28 @@ pub fn plugin_update(app: &Arc<App>, id: &str) -> Result<Manifest, String> {
 
 /// Ist der Katalogstand neuer als die Installation? Versuche numerischen
 /// Vergleich, sonst String-Vergleich (Versionsnummern wie "1", "2", "10").
+fn version_parts(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// Vergleicht punktierte Versionen Zahl fuer Zahl ("2.10" > "2.9", "1.2" == "1.2.0").
 fn version_newer(catalog: &str, installed: &str) -> bool {
-    let cat_num = catalog.trim().parse::<u64>();
-    let ins_num = installed.trim().parse::<u64>();
-    match (cat_num, ins_num) {
-        (Ok(c), Ok(i)) => c > i,
-        _ => catalog.trim() > installed.trim(),
+    let cat = version_parts(catalog);
+    let ins = version_parts(installed);
+    let len = cat.len().max(ins.len());
+    for index in 0..len {
+        let left = cat.get(index).copied().unwrap_or(0);
+        let right = ins.get(index).copied().unwrap_or(0);
+        if left != right {
+            return left > right;
+        }
     }
+    false
 }
 
 // ---------------- Laufzeit ----------------
@@ -2673,28 +2662,16 @@ mod tests {
         let updated: Manifest =
             serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
         assert!(updated.builtin);
-        assert!(version_newer(&updated.version, &"1".to_string()));
+        assert!(version_newer(&updated.version, "1"));
         let code = std::fs::read_to_string(plugin_dir.join(DEFAULT_ENTRY)).unwrap();
         assert!(code.contains("game_profiles"), "neuer Code muss geschrieben sein");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn paket_download_nur_https_mit_pflicht_hash() {
+    fn download_url_nur_https_und_paketpruefung() {
         let (app, dir) = test_app("install-http");
         // HTTP (auch localhost) wird abgelehnt, bevor irgendein Download startet.
-        let error = install_from_url(&app, "demo", "http://127.0.0.1:9/demo.json", "1", Some("00"))
-            .unwrap_err();
-        assert!(error.contains("nur ueber HTTPS"), "unerwartet: {error}");
-        assert!(!is_installed(&app, "demo"));
-
-        // HTTPS ohne SHA-256 wird abgelehnt (Pflicht-Hash).
-        let error = install_from_url(&app, "demo", "https://example.invalid/demo.json", "1", None)
-            .unwrap_err();
-        assert!(error.contains("SHA-256"), "unerwartet: {error}");
-        let error = install_from_url(&app, "demo", "https://example.invalid/demo.json", "1", Some("  "))
-            .unwrap_err();
-        assert!(error.contains("SHA-256"), "unerwartet: {error}");
         assert!(validate_download_url("https://example.invalid/x.json").is_ok());
         assert!(validate_download_url("file:///C:/x.json").is_err());
         assert!(validate_download_url("").is_err());
@@ -3263,9 +3240,13 @@ mod tests {
         assert!(!version_newer("1", "2"));
         assert!(!version_newer("1", "1"));
         assert!(!version_newer("0", "1"));
-        // String-Vergleich als Rueckfall.
+        // Punktierte Versionen werden Zahl fuer Zahl verglichen.
         assert!(version_newer("2.0", "1.9"));
         assert!(!version_newer("1.0", "2.0"));
+        assert!(version_newer("2.10", "2.9"));
+        assert!(!version_newer("2.9", "2.10"));
+        assert!(version_newer("1.2.1", "1.2"));
+        assert!(!version_newer("1.2.0", "1.2"));
     }
 
     #[test]

@@ -54,8 +54,6 @@ const SYSTEM_PROCESSES: &[&str] = &[
     "unsecapp",
     "WUDFHost",
     "audiodg",
-    "spoolsv",
-    "winlogon",
     "Taskmgr",
     "SecurityHealthHost",
     "SgrmBroker",
@@ -65,7 +63,6 @@ const SYSTEM_PROCESSES: &[&str] = &[
     "SearchIndexer",
     "SearchProtocolHost",
     "SearchFilterHost",
-    "unsecapp",
 ];
 
 /// Muster fuer typische Hintergrund-Apps, die man beim Spielen schliessen kann.
@@ -422,8 +419,10 @@ mod win {
 
     fn reg_string(data: &[u8]) -> String {
         let units: Vec<u16> = data
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         let end = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
         String::from_utf16_lossy(&units[..end]).trim().to_string()

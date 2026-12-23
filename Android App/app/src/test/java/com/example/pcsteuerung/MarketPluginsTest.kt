@@ -68,6 +68,19 @@ class MarketPluginsTest {
     }
 
     @Test
+    fun punktierte_versionen_werden_zahl_fuer_zahl_verglichen() {
+        val base = PluginCatalogEntry("p", "P", "", "2.1", installed = true)
+        assertEquals(PluginMarketState.UPDATE, pluginMarketState(base, "2.0"))
+        assertEquals(PluginMarketState.UPDATE, pluginMarketState(base, "2.0.9"))
+        assertEquals(PluginMarketState.INSTALLED, pluginMarketState(base, "2.1"))
+        assertEquals(PluginMarketState.INSTALLED, pluginMarketState(base, "2.1.0"))
+        assertEquals(PluginMarketState.INSTALLED, pluginMarketState(base, "2.2"))
+        assertTrue(comparePluginVersions("2.10", "2.9") > 0)
+        assertTrue(comparePluginVersions("2.9", "2.10") < 0)
+        assertEquals(0, comparePluginVersions("1.2", "1.2.0"))
+    }
+
+    @Test
     fun groesse_lesbar_formatiert() {
         assertEquals("512 B", pluginSizeText(512))
         assertEquals("3,8 KB", pluginSizeText(3924))

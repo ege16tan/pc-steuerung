@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package com.example.pcsteuerung
 
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -7,7 +9,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +23,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -32,16 +36,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,7 +55,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
@@ -63,7 +62,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -270,10 +268,10 @@ private const val CHAT_POLL_MS = 2000L
 private const val CHAT_LIMIT = 80
 
 /**
- * Live-Ansicht der DSH-Unterhaltung im Stil moderner Chat-Apps:
- * Assistent links mit Avatar und Markdown-Darstellung, Nutzer rechts als
- * farbige Blase, oben Sitzungswahl + Live-Anzeige, unten ein ruhiger
- * Hinweis oder eine Eingabezeile zum Senden an den Assistenten. Fragt nur
+ * Live-Ansicht der DSH-Unterhaltung im Material-3-Expressive-Stil:
+ * Assistent links als helle Blase mit Markdown-Darstellung, Nutzer rechts
+ * als farbige Blase, oben Titel, Live-Anzeige und die Sitzungen als Chips,
+ * unten eine abgerundete Eingabeleiste mit grossem Senden-Knopf. Fragt nur
  * nach, solange die Ansicht sichtbar ist, und bricht beim Verlassen ab.
  */
 @Composable
@@ -288,7 +286,6 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
     var loading by remember(baseUrl) { mutableStateOf(true) }
     var unavailable by remember(baseUrl) { mutableStateOf(false) }
     var live by remember(baseUrl) { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
     var input by remember(baseUrl) { mutableStateOf("") }
     var sending by remember(baseUrl) { mutableStateOf(false) }
     var sendError by remember(baseUrl) { mutableStateOf<String?>(null) }
@@ -414,105 +411,76 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
         }
     }
 
+    val chatTitle = stringResource(R.string.chat_title)
+
     Column(modifier = Modifier.fillMaxSize().imePadding()) {
-        // Kopf: Sitzungswahl als ruhige Pille + Live-Anzeige.
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Kopf: Titel + Live-Anzeige, darunter die Sitzungen als scrollbare Chips.
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(modifier = Modifier.weight(1f)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                ExpressiveHeading(text = chatTitle, modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    onClick = { menuOpen = true },
-                    enabled = sessions.isNotEmpty(),
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
-                    ),
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (live) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (live) MaterialTheme.colorScheme.primary.copy(alpha = livePulse)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = title,
-                            fontSize = 13.sp,
+                            text = stringResource(
+                                if (working) R.string.chat_live_working else R.string.chat_live_short
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
-                            contentDescription = stringResource(R.string.chat_sessions),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    sessions.forEach { session ->
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(
-                                        text = session.title.ifBlank { sessionFallback(session) },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (session.workspace.isNotBlank()) {
-                                        Text(
-                                            text = session.workspace,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.outline,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            },
-                            onClick = {
-                                menuOpen = false
-                                selectedId = session.id
-                                detail = null
-                                loading = true
-                                sendError = null
-                            },
+                            color = if (live) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (live) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (sessions.isNotEmpty()) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (live) MaterialTheme.colorScheme.primary.copy(alpha = livePulse)
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                            )
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            if (working) R.string.chat_live_working else R.string.chat_live_short
-                        ),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (live) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    items(items = sessions, key = { it.id }) { session ->
+                        val selected = current?.id == session.id
+                        ExpressiveChip(
+                            label = sessionChipLabel(session),
+                            selected = selected,
+                            onClick = {
+                                if (!selected) {
+                                    selectedId = session.id
+                                    detail = null
+                                    loading = true
+                                    sendError = null
+                                }
+                            },
+                            modifier = Modifier.widthIn(max = 232.dp),
+                        )
+                    }
                 }
             }
         }
@@ -524,35 +492,29 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         modifier = Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-                        Spacer(modifier = Modifier.height(10.dp))
+                        LoadingIndicator(modifier = Modifier.size(48.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = stringResource(R.string.chat_loading),
-                            color = MaterialTheme.colorScheme.outline,
-                            fontSize = 13.sp,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
                 unavailable -> {
-                    Text(
+                    ChatNoticeCard(
                         text = stringResource(R.string.chat_unavailable),
-                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center),
                     )
                 }
 
                 sessions.isEmpty() || messages.isEmpty() -> {
-                    Text(
+                    ChatNoticeCard(
                         text = stringResource(
                             if (sessions.isEmpty()) R.string.chat_no_sessions else R.string.chat_empty
                         ),
-                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center),
                     )
                 }
 
@@ -560,8 +522,8 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         itemsIndexed(
                             items = messages,
@@ -579,30 +541,33 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
             }
         }
 
-        // Sende-Fehler direkt ueber der Eingabezeile, dezent in Fehlerfarbe.
+        // Sende-Fehler direkt ueber der Eingabeleiste als kleine Fehlerkarte.
         sendError?.let { message ->
-            Text(
-                text = message,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 2.dp),
-                color = MaterialTheme.colorScheme.error,
-                fontSize = 12.sp,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ) {
+                Text(
+                    text = message,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
-        // Eingabezeile im One-UI-Stil: runde Pille, Senden-Knopf rechts.
+        // Composer: abgerundete Leiste am unteren Rand, grosser Senden-Knopf rechts.
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
-            ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(30.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 OutlinedTextField(
@@ -611,54 +576,86 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         input = it
                         if (sendError != null) sendError = null
                     },
-                    modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                    modifier = Modifier.weight(1f),
                     enabled = !sending,
                     placeholder = {
                         Text(
                             text = stringResource(R.string.chat_input_hint),
-                            fontSize = 14.sp,
+                            style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
-                    textStyle = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                     maxLines = 4,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        disabledBorderColor = Color.Transparent,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                    ),
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Send,
                     ),
                     keyboardActions = KeyboardActions(onSend = { if (canSend) sendMessage() }),
                 )
+                Spacer(modifier = Modifier.width(4.dp))
                 if (sending) {
                     Box(
-                        modifier = Modifier.size(48.dp).padding(bottom = 2.dp),
+                        modifier = Modifier.size(56.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(
+                        LoadingIndicator(
                             modifier = Modifier
-                                .size(20.dp)
+                                .size(30.dp)
                                 .semantics { contentDescription = sendingLabel },
-                            strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 } else {
-                    IconButton(
+                    Surface(
                         onClick = { sendMessage() },
                         enabled = canSend,
-                        modifier = Modifier.padding(bottom = 2.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (canSend) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (canSend) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(56.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Send,
-                            contentDescription = sendLabel,
-                            tint = if (canSend) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Send,
+                                contentDescription = sendLabel,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/** Hinweiskarte fuer Laden leer / Fehler: weiche Farbflaeche mit grosser Rundung. */
+@Composable
+private fun ChatNoticeCard(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 28.dp, bottomEnd = 12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -675,55 +672,41 @@ private fun ChatWorkingIndicator(modifier: Modifier = Modifier) {
         ),
         label = "chatWorkingPhase",
     )
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.tertiary,
-                        )
-                    )
-                ),
-            contentAlignment = Alignment.Center,
+    // Assistenten-Blase links, gleiche Form wie die echten Assistenten-Nachrichten.
+    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+        Surface(
+            modifier = Modifier.weight(0.8f, fill = false),
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
-            Icon(
-                imageVector = Icons.Default.Star,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        Spacer(modifier = Modifier.width(10.dp))
-        Row(
-            modifier = Modifier.weight(1f).padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.chat_assistant_working),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            repeat(3) { index ->
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 1.5.dp)
-                        .size(5.dp)
-                        .graphicsLayer {
-                            // Gestaffelt: jeder Punkt ist 1/3 der 700ms-Periode versetzt.
-                            val local = ((phase.value - index) % 3f + 3f) % 3f
-                            val pulse = if (local < 1f) kotlin.math.sin(local * Math.PI).toFloat() else 0f
-                            scaleX = 0.7f + 0.3f * pulse
-                            scaleY = 0.7f + 0.3f * pulse
-                            alpha = 0.3f + 0.7f * pulse
-                        }
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.chat_assistant_working),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                repeat(3) { index ->
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 1.5.dp)
+                            .size(6.dp)
+                            .graphicsLayer {
+                                // Gestaffelt: jeder Punkt ist 1/3 der 700ms-Periode versetzt.
+                                val local = ((phase.value - index) % 3f + 3f) % 3f
+                                val pulse = if (local < 1f) kotlin.math.sin(local * Math.PI).toFloat() else 0f
+                                scaleX = 0.7f + 0.3f * pulse
+                                scaleY = 0.7f + 0.3f * pulse
+                                alpha = 0.3f + 0.7f * pulse
+                            }
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
             }
         }
     }
@@ -733,39 +716,44 @@ private fun ChatWorkingIndicator(modifier: Modifier = Modifier) {
 private fun sessionFallback(session: ChatSession): String =
     session.id.takeLast(8).ifBlank { "?" }
 
-/** Eine Nachricht: Nutzer rechts als farbige Blase, Assistent links mit Avatar. */
+/** Chip-Beschriftung: Titel oder Fallback, gekuerzt, damit der Chip schmal bleibt. */
+private fun sessionChipLabel(session: ChatSession): String {
+    val base = session.title.ifBlank { sessionFallback(session) }
+    return if (base.length > 28) base.take(27).trimEnd() + "\u2026" else base
+}
+
+/** Eine Nachricht: Nutzer rechts in primaryContainer, Assistent links in surfaceContainerHigh. */
 @Composable
 private fun ChatMessageRow(message: ChatMessage, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val time = chatTimeText(message.time)
     if (message.role == "user") {
         Row(
             modifier = modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
         ) {
-            val bubble = MaterialTheme.colorScheme.primary
-            val onBubble = MaterialTheme.colorScheme.onPrimary
             Surface(
-                modifier = Modifier.weight(0.82f, fill = false),
+                modifier = Modifier.weight(0.84f, fill = false),
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
-                color = bubble,
-                contentColor = onBubble,
+                color = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer,
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     SelectionContainer {
                         MarkdownText(
                             text = message.text,
-                            color = onBubble,
-                            codeColor = onBubble,
-                            codeBackground = onBubble.copy(alpha = 0.16f),
-                            linkColor = onBubble,
+                            color = colors.onPrimaryContainer,
+                            codeColor = colors.onPrimaryContainer,
+                            codeBackground = colors.onPrimaryContainer.copy(alpha = 0.10f),
+                            linkColor = colors.onPrimaryContainer,
                         )
                     }
-                    val time = chatTimeText(message.time)
                     if (time.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = time,
-                            fontSize = 10.sp,
-                            color = onBubble.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.7f),
                             modifier = Modifier.align(Alignment.End),
                         )
                     }
@@ -773,57 +761,42 @@ private fun ChatMessageRow(message: ChatMessage, modifier: Modifier = Modifier) 
             }
         }
     } else {
-        Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            // Assistenten-Avatar: kleiner Farbverlauf-Kreis.
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.tertiary,
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center,
+        Column(modifier = modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Star,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(16.dp),
+                Text(
+                    text = stringResource(R.string.chat_assistant_name),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurfaceVariant,
                 )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                val time = chatTimeText(message.time)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (time.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.chat_assistant_name),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = time,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.outline,
                     )
-                    if (time.isNotBlank()) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = time,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.outline,
+                }
+            }
+            Surface(
+                modifier = Modifier.weight(0.86f, fill = false),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp),
+                color = colors.surfaceContainerHigh,
+                contentColor = colors.onSurface,
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    SelectionContainer {
+                        MarkdownText(
+                            text = message.text,
+                            color = colors.onSurface,
+                            codeColor = colors.primary,
+                            codeBackground = colors.onSurface.copy(alpha = 0.08f),
+                            linkColor = colors.primary,
                         )
                     }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                SelectionContainer {
-                    MarkdownText(
-                        text = message.text,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        codeColor = MaterialTheme.colorScheme.primary,
-                        codeBackground = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        linkColor = MaterialTheme.colorScheme.primary,
-                    )
                 }
             }
         }
@@ -966,19 +939,19 @@ private fun MarkdownText(
         blocks.forEach { block ->
             if (block.code) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = block.text,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         lineHeight = 18.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .horizontalScroll(rememberScrollState())
-                            .padding(12.dp),
+                            .padding(14.dp),
                     )
                 }
             } else {
@@ -987,10 +960,9 @@ private fun MarkdownText(
                 }
                 Text(
                     text = styled,
-                    style = TextStyle(
+                    style = MaterialTheme.typography.bodyMedium.copy(
                         color = color,
-                        fontSize = 14.5.sp,
-                        lineHeight = 22.sp,
+                        lineHeight = 21.sp,
                     ),
                 )
             }

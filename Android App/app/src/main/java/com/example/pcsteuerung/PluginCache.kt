@@ -19,7 +19,7 @@ import java.util.Locale
  *   plugin-cache/<profileId>/plugins.json          (GET /plugins)
  *   plugin-cache/<profileId>/routines.json         (GET /routines)
  *   plugin-cache/<profileId>/routine-templates.json
- *   plugin-cache/<profileId>/bundles/<id>-<version>.json
+ *   plugin-cache/<profileId>/bundles/<id>/<version>.json
  *   module-cache.json                              (Remote-Modulkatalog, profilunabhaengig)
  * Jede Datei ist eine Huelle `{"fetchedAt": <epoch_ms>, "data": <Antwort>}`.
  * Die Antwort bleibt als JSON-Text, damit die bestehenden Parser (optJSON*)
@@ -151,16 +151,16 @@ class PluginCache(private val root: File) {
         if (!bundleIntegrityOk(body.toByteArray(Charsets.UTF_8), expectedSha256)) return false
         val target = bundleFile(profileId, id, version)
         if (!writeEntry(target, body, now)) return false
-        // shortcut: Ids wie "a" und "a-b" koennen sich beim Aufraeumen treffen, Upgrade: Unterordner je Plugin
-        val prefix = "${safeCacheName(id)}-"
+        // Jedes Plugin hat einen eigenen Ordner: aehnliche IDs ("a" und "a-b")
+        // koennen sich beim Aufraeumen nicht gegenseitig die Pakete loeschen.
         target.parentFile?.listFiles { f ->
-            f.name.startsWith(prefix) && f.name.endsWith(".json") && f != target
+            f.name.endsWith(".json") && f != target
         }?.forEach { it.delete() }
         return true
     }
 
     fun bundleFile(profileId: String, id: String, version: String): File =
-        File(profileDir(profileId), "bundles/${safeCacheName(id)}-${safeCacheName(version)}.json")
+        File(profileDir(profileId), "bundles/${safeCacheName(id)}/${safeCacheName(version)}.json")
 
     private fun readEntry(file: File): CacheEntry? = try {
         if (file.isFile) unwrapEntry(file.readText(Charsets.UTF_8)) else null

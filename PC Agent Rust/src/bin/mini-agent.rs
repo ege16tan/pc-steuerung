@@ -502,7 +502,7 @@ fn merge_environment(
             merged.push((key.clone(), value.clone()));
         }
     }
-    merged.sort_by(|a, b| a.0.to_ascii_uppercase().cmp(&b.0.to_ascii_uppercase()));
+    merged.sort_by_key(|(key, _)| key.to_ascii_uppercase());
     merged
 }
 
@@ -914,8 +914,10 @@ fn read_registry_value(name: &str) -> Option<String> {
             return None;
         }
         let words: Vec<u16> = buffer
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         let len = words
             .iter()

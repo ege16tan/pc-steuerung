@@ -134,6 +134,7 @@ fun buildMagicPacket(mac: String): ByteArray? {
 fun parseStatus(body: String): AgentState = when {
     body.startsWith("HTTP 401") -> AgentState("Login fehlt oder falsch", PcStatus.ERROR, "?", 0)
     body.startsWith("HTTP 403") -> AgentState("Zugriff verweigert", PcStatus.ERROR, "?", 0)
+    body.startsWith("HTTP 429") -> AgentState("Zu viele Anmeldeversuche. Bitte 60 Sekunden warten und Zugangsdaten prüfen.", PcStatus.ERROR, "?", 0)
     body.startsWith("HTTP ") -> AgentState(body, PcStatus.ERROR, "?", 0)
     else -> try {
         val json = JSONObject(body)

@@ -97,7 +97,7 @@ class PluginCacheTest {
         assertTrue(c.storeBundle("p1", "game-optimizer", "3", bundleBody, bundleHash(bundleBody)))
         assertTrue(c.hasBundle("p1", "game-optimizer", "3"))
         assertEquals("3", org.json.JSONObject(c.read(
-            "p1", "bundles/game-optimizer-3.json"
+            "p1", "bundles/game-optimizer/3.json"
         )?.data ?: "{}").optString("version"))
     }
 
@@ -157,6 +157,22 @@ class PluginCacheTest {
         assertFalse(c.bundleFile("p1", "game-optimizer", "2").exists())
         assertTrue(c.bundleFile("p1", "game-optimizer", "3").exists())
         assertTrue("fremdes Plugin bleibt", c.bundleFile("p1", "system-monitor", "1").exists())
+    }
+
+    @Test
+    fun ids_mit_gemeinsamem_praefix_loeschen_sich_nicht_gegenseitig() {
+        val c = cache()
+        val a1 = """{"id":"a","version":"1"}"""
+        val ab1 = """{"id":"a-b","version":"1"}"""
+        val a2 = """{"id":"a","version":"2"}"""
+        assertTrue(c.storeBundle("p1", "a", "1", a1, bundleHash(a1)))
+        assertTrue(c.storeBundle("p1", "a-b", "1", ab1, bundleHash(ab1)))
+        assertTrue(c.storeBundle("p1", "a", "2", a2, bundleHash(a2)))
+
+        assertFalse("alte Version von a wird entfernt", c.bundleFile("p1", "a", "1").exists())
+        assertTrue(c.bundleFile("p1", "a", "2").exists())
+        assertTrue("a-b bleibt erhalten", c.bundleFile("p1", "a-b", "1").exists())
+        assertTrue(c.hasBundle("p1", "a-b", "1"))
     }
 
     @Test

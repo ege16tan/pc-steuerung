@@ -32,3 +32,7 @@ PC Steuerung.exe
 # Desktop App: Build-Ausgaben (Quelle liegt in "Desktop App/")
 Desktop App/bin/
 Desktop App/obj/
+
+# Generierte Arbeitsdateien (Code-Wissensgraph, Review-Reports)
+graphify-out/
+reports/
