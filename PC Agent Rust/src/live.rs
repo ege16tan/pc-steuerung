@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn state_vertrag_enthaelt_sensors() {
-        use crate::sensors::{Cpu, Gpu, Network, Ram, Sensors, Unavailable};
+        use crate::sensors::{Cpu, Gpu, Network, Ram, Sensors, SensorValues};
 
         let sensors = Sensors {
             cpu: Cpu {
@@ -227,8 +227,8 @@ mod tests {
             gpu: Gpu::unavailable("Test"),
             network: Network::unavailable("Test"),
             disks: Vec::new(),
-            fans: Unavailable::new("Test"),
-            temperatures: Unavailable::new("Test"),
+            fans: SensorValues::unavailable("Test"),
+            temperatures: SensorValues::unavailable("Test"),
         };
         let sensors_json = serde_json::to_value(&sensors).expect("Sensors serialisierbar");
         for key in ["cpu", "ram", "gpu", "network", "disks", "fans", "temperatures"] {

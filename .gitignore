@@ -33,6 +33,10 @@ PC Steuerung.exe
 Desktop App/bin/
 Desktop App/obj/
 
+# Sensorhelfer: Build-Ausgaben (Quelle liegt in "sensors-helper/")
+sensors-helper/bin/
+sensors-helper/obj/
+
 # Generierte Arbeitsdateien (Code-Wissensgraph, Review-Reports)
 graphify-out/
 reports/

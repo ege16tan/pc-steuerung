@@ -67,6 +67,7 @@ Name: "desktopicon"; Description: "Desktop-Symbol anlegen"; GroupDescription: "S
 Source: "..\dist\PC Steuerung.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\PC Agent Rust\target\release\pc-agent.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\PC Agent Rust\target\release\pc-mini-agent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\pc-sensors.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\PC Steuerung.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

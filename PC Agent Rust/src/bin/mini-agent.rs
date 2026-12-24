@@ -9,6 +9,9 @@
 //!
 //! Endpunkte:
 //! - `GET  /mini/ping`        -> `{"app":"pc-steuerung-mini","main_running":bool,...}`
+//! - `GET  /mini/sensors`     -> Luefter/Temperaturen als JSON (nur localhost);
+//!   fuehrt `pc-sensors.exe` (LibreHardwareMonitor) als dauerhaften Kindprozess
+//!   und liefert dessen letzte Zeile (max. 15 s alt).
 //! - `POST /mini/start-main`  -> startet pc-agent.exe (Port 8000); optional
 //!   `?bind=0.0.0.0` (ohne `bind` gilt `BindAddress` aus `desktop-settings.json`)
 //! - `POST /mini/stop-main`   -> beendet pc-agent.exe
@@ -41,7 +44,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -996,6 +999,176 @@ fn send_magic_packet(mac: &str, port: u16) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------- Sensorhelfer (Luefter/Temperaturen) ----------------
+
+/// Sensorhelfer neben dem Mini-Agenten (gibt JSON-Zeilen von LibreHardwareMonitor aus).
+const SENSOR_HELPER: &str = "pc-sensors.exe";
+/// So alt darf die letzte Zeile des Sensorhelfers hoechstens sein.
+const SENSOR_CACHE_FRESH: Duration = Duration::from_secs(15);
+/// Zeit, die der erste Aufruf auf den Start des Helfers wartet.
+const SENSOR_FIRST_WAIT: Duration = Duration::from_millis(2500);
+/// Mehr Zeichen nimmt der Mini-Agent vom Helfer nicht an.
+const SENSOR_LINE_LIMIT: usize = 64 * 1024;
+
+struct SensorHelper {
+    child: Option<Child>,
+    latest: Option<(String, Instant)>,
+    last_error: Option<String>,
+}
+
+fn sensor_helper() -> &'static Mutex<SensorHelper> {
+    static HELPER: OnceLock<Mutex<SensorHelper>> = OnceLock::new();
+    HELPER.get_or_init(|| {
+        Mutex::new(SensorHelper {
+            child: None,
+            latest: None,
+            last_error: None,
+        })
+    })
+}
+
+/// Pfad einer Datei neben `pc-mini-agent.exe` (mit und ohne `.exe`).
+fn helper_exe(name: &str) -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let candidates = [
+        exe_dir.join(name),
+        exe_dir.join(name.trim_end_matches(".exe")),
+    ];
+    candidates.into_iter().find(|path| path.exists())
+}
+
+/// Startet `pc-sensors.exe` einmalig als dauerhaften Kindprozess und liest
+/// dessen JSON-Zeilen in den Zwischenspeicher. Der Helfer oeffnet LHM nur einmal
+/// und aktualisiert alle 2 s; so kostet eine Abfrage keine Prozessstarts.
+fn ensure_sensor_helper(guard: &mut SensorHelper) -> Result<(), String> {
+    if let Some(child) = guard.child.as_mut() {
+        match child.try_wait() {
+            Ok(None) => return Ok(()),
+            _ => guard.child = None,
+        }
+    }
+    let Some(exe) = helper_exe(SENSOR_HELPER) else {
+        return Err("Sensorhelfer pc-sensors.exe fehlt neben pc-mini-agent.exe".to_string());
+    };
+    let mut command = Command::new(&exe);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Sensorhelfer nicht startbar: {error}"))?;
+    if let Some(stdout) = child.stdout.take() {
+        let _ = std::thread::Builder::new()
+            .name("sensor-helper-out".to_string())
+            .spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    let trimmed = line.trim();
+                    if trimmed.len() >= 2
+                        && trimmed.len() <= SENSOR_LINE_LIMIT
+                        && trimmed.starts_with('{')
+                    {
+                        let mut state = sensor_helper().lock().unwrap_or_else(|e| e.into_inner());
+                        state.latest = Some((trimmed.to_string(), Instant::now()));
+                        state.last_error = None;
+                    }
+                }
+                let mut state = sensor_helper().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(child) = state.child.as_mut() {
+                    if matches!(child.try_wait(), Ok(Some(_))) {
+                        state.child = None;
+                    }
+                }
+                log("Sensorhelfer beendet");
+            });
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let _ = std::thread::Builder::new()
+            .name("sensor-helper-err".to_string())
+            .spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    let detail = line.trim().chars().take(200).collect::<String>();
+                    if !detail.is_empty() {
+                        let mut state = sensor_helper().lock().unwrap_or_else(|e| e.into_inner());
+                        state.last_error = Some(format!("Sensorhelfer: {detail}"));
+                        log(&format!("Sensorhelfer-Fehler: {detail}"));
+                    }
+                }
+            });
+    }
+    guard.child = Some(child);
+    guard.last_error = None;
+    log(&format!("Sensorhelfer gestartet: {}", exe.display()));
+    Ok(())
+}
+
+/// Beendet den Sensorhelfer (z. B. beim Stoppen des Dienstes).
+fn stop_sensor_helper() {
+    let mut guard = sensor_helper().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(mut child) = guard.child.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    guard.latest = None;
+}
+
+fn sensors_status_error(detail: &str) -> (&'static str, String) {
+    (
+        "503 Service Unavailable",
+        serde_json::json!({ "detail": detail }).to_string(),
+    )
+}
+
+/// Liefert die letzte frische Helferzeile oder wartet beim ersten Aufruf kurz
+/// auf den Start (LHM braucht ~1 s).
+fn sensors_response() -> (&'static str, String) {
+    if helper_exe(SENSOR_HELPER).is_none() {
+        return sensors_status_error("Sensorhelfer pc-sensors.exe fehlt neben pc-mini-agent.exe");
+    }
+    let deadline = Instant::now() + SENSOR_FIRST_WAIT;
+    loop {
+        let mut error: Option<String> = None;
+        {
+            let mut guard = sensor_helper().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((body, at)) = guard.latest.as_ref() {
+                if at.elapsed() < SENSOR_CACHE_FRESH {
+                    return ("200 OK", body.clone());
+                }
+            }
+            if let Err(err) = ensure_sensor_helper(&mut guard) {
+                error = Some(err);
+            }
+            if let Some((body, at)) = guard.latest.as_ref() {
+                if at.elapsed() < SENSOR_CACHE_FRESH {
+                    return ("200 OK", body.clone());
+                }
+            }
+            if error.is_none() {
+                error = guard.last_error.clone();
+                if error.is_none() && guard.child.is_none() {
+                    error = Some("Sensorhelfer liefert keine Werte".to_string());
+                }
+            }
+        }
+        if let Some(detail) = error {
+            return sensors_status_error(&detail);
+        }
+        if Instant::now() >= deadline {
+            return sensors_status_error("Sensorwerte werden noch ermittelt");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 fn handle_client(mut stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
@@ -1246,6 +1419,15 @@ fn route(
                 SERVICE_MODE.load(Ordering::SeqCst)
             );
             ("200 OK", body)
+        }
+        ("GET", "/mini/sensors") => {
+            if !local {
+                return (
+                    "403 Forbidden",
+                    r#"{"detail":"nur lokal erlaubt"}"#.to_string(),
+                );
+            }
+            sensors_response()
         }
         ("POST", "/mini/start-main") => {
             if !authorized(local, csrf_ok, auth_header, peer) {
@@ -1553,6 +1735,7 @@ fn run_service_worker() {
         std::thread::sleep(Duration::from_millis(25));
     }
     report_service_status(SERVICE_STOP_PENDING, 0, 1, 5000);
+    stop_sensor_helper();
     drop(listener);
     log("Mini-Agent-Dienst gestoppt");
 }
@@ -1715,6 +1898,39 @@ mod tests {
     fn magic_packet_rejects_bad_mac() {
         assert!(send_magic_packet("AA:BB:CC", 9).is_err());
         assert!(send_magic_packet("AA:BB:CC:DD:EE:ZZ", 9).is_err());
+    }
+
+    #[test]
+    fn sensors_endpunkt_ist_nur_lokal() {
+        let (status, _) = route(
+            "GET",
+            "/mini/sensors",
+            false,
+            "",
+            false,
+            &HashMap::new(),
+            Some("192.168.1.50".parse().unwrap()),
+        );
+        assert_eq!(status, "403 Forbidden");
+    }
+
+    #[test]
+    fn sensors_endpunkt_ohne_helfer_meldet_503() {
+        // Neben der Test-EXE liegt kein pc-sensors.exe: ehrlich 503 statt Absturz.
+        if helper_exe(SENSOR_HELPER).is_some() {
+            return;
+        }
+        let (status, body) = route(
+            "GET",
+            "/mini/sensors",
+            true,
+            "",
+            false,
+            &HashMap::new(),
+            Some("127.0.0.1".parse().unwrap()),
+        );
+        assert_eq!(status, "503 Service Unavailable");
+        assert!(body.contains("pc-sensors.exe"));
     }
 
     #[test]

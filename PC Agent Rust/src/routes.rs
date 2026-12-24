@@ -764,7 +764,8 @@ pub async fn metrics_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
 ///
 /// Datentraeger, Schnittstellen-Zaehler und `nvidia-smi` sind blockierend,
 /// deshalb laufen sie in einem eigenen Thread (`spawn_blocking`). Luefter und
-/// Temperaturen sind ohne Zusatzbibliothek nicht lesbar (`available: false`).
+/// Temperaturen kommen vom Sensorhelfer ueber den lokalen Mini-Agenten; fehlt
+/// er, bleibt es bei `available: false` mit Begruendung.
 pub async fn sensors_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
     let worker = Arc::clone(&app);
     match tokio::task::spawn_blocking(move || {

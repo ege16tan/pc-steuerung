@@ -544,6 +544,12 @@ img { max-width: 100%; width: min(230px, 100%); display: block; margin: 14px 0; 
 .big.txt, #sysNetName.txt, #sysFansVal.txt, #sysTempVal.txt { font-size: 19px; letter-spacing: -.02em; line-height: 1.3 }
 .sensor .sub, .sensor .sensor-name { margin: 0; font-size: 13px }
 .sensor .sensor-name { color: var(--ink); font-weight: 550 }
+.sensor-list { margin-top: 12px; border-top: 1px solid var(--edge); max-height: 190px; overflow-y: auto }
+.sensor-list:empty { display: none }
+.sensor-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 6px 0; border-top: 1px solid var(--edge); font-size: 12.5px }
+.sensor-row:first-child { border-top: 0 }
+.sensor-row span { color: var(--muted); min-width: 0; overflow-wrap: anywhere }
+.sensor-row b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap }
 .kv { display: grid; gap: 3px; margin-top: 4px }
 .kv p { margin: 0; font-size: 13.5px }
 #sysDisks .devrow { flex-wrap: nowrap }

@@ -50,7 +50,7 @@ Status).
 ## Befehle
 
 - **Desktop-App bauen:** `powershell -ExecutionPolicy Bypass -File "Desktop App\build.ps1"`
-  → `dist\PC Steuerung.exe` plus `pc-agent.exe` und `pc-mini-agent.exe`
+  → `dist\PC Steuerung.exe` plus `pc-agent.exe`, `pc-mini-agent.exe` und `pc-sensors.exe`
   (framework-abhängig, braucht .NET 8 Desktop-Runtime;
   `-SelfContained` für eine EXE ohne Runtime). Start per Desktop-Symbol; das Fenster
   zeigt Status, Start/Stop, Herunterfahren/Abbrechen, Ruhezustand, Web-UI, den
@@ -128,7 +128,11 @@ Status).
   `POST /mini/start-main?bind=` (ohne `bind` gilt `BindAddress` aus
   `desktop-settings.json`; `?webui=` nur als ausdruecklicher Override, wird von
   Desktop/Android nicht gesendet; vor dem Login HTTP 409 mit `ok:false`),
-  `POST /mini/stop-main`, `POST /wake?mac=&port=`.
+  `POST /mini/stop-main`, `POST /wake?mac=&port=` sowie `GET /mini/sensors`
+  (nur localhost): fuehrt `pc-sensors.exe` (LibreHardwareMonitor, Quelle
+  `sensors-helper/`) als dauerhaften Kindprozess und liefert dessen Luefter- und
+  Temperaturwerte fuer `GET /sensors` (Feld `entries`; fehlt der Helfer, bleibt
+  `available: false` mit Grund).
   Schreibende Aufrufe von localhost brauchen `X-PC-Steuerung: 1`, entfernte eine
   `admin`-Anmeldung. Der Mini-Agent startet `pc-agent.exe` im Dienstmodus in der
   Benutzersitzung, im Konsolenmodus als Kindprozess, und

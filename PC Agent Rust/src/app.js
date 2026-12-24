@@ -2675,6 +2675,39 @@ function renderSensorText(idVal, idSub, part, fallback) {
   if (sub) sub.textContent = (part && part.reason) || fallback;
 }
 
+/// Ein Lüfter- oder Temperaturwert mit Einheit.
+function sensorEntryText(kind, value) {
+  if (kind === 'fans') return Math.round(value).toLocaleString('de-DE') + ' U/min';
+  return num1(value) + ' °C';
+}
+
+/// Lüfter/Temperaturen: echte Einzelwerte als Liste, sonst ehrlich
+/// „Nicht verfügbar“ mit Grund. Agenten ohne `entries` bleiben kompatibel.
+function renderSensorGroup(idVal, idSub, idList, part, fallback, kind) {
+  const list = $(idList);
+  const entries = (part && part.available !== false && Array.isArray(part.entries))
+    ? part.entries.filter(e => e && typeof e.name === 'string' && e.name.trim() &&
+        typeof e.value === 'number' && isFinite(e.value))
+    : [];
+  if (!part || part.available === false || !entries.length) {
+    renderSensorText(idVal, idSub, part, fallback);
+    if (list) list.innerHTML = '';
+    return;
+  }
+  setBigText(idVal, sensorEntryText(kind, entries[0].value), false);
+  const sub = $(idSub);
+  if (sub) {
+    sub.textContent = kind === 'fans'
+      ? entries.length + ' Lüfter'
+      : entries.length + (entries.length === 1 ? ' Sensor' : ' Sensoren');
+  }
+  if (list) {
+    list.innerHTML = entries.map(e =>
+      '<div class="sensor-row"><span>' + esc(e.name) + '</span><b>' +
+      esc(sensorEntryText(kind, e.value)) + '</b></div>').join('');
+  }
+}
+
 /// Zählt aufeinanderfolgende Antworten ohne Wert. Der erste Durchlauf ist bei
 /// CPU/RAM/GPU/Netzwerk normal (noch keine zwei Stichproben); bleibt der Wert
 /// danach `null`, gilt er als nicht lesbar statt als „wird ermittelt“.
@@ -2833,7 +2866,7 @@ function renderSensors() {
     diskBox.innerHTML = disks.map(diskRow).join('');
   }
 
-  // Lüfter und Temperaturen: ohne Zusatzbibliothek nicht lesbar.
+  // Lüfter und Temperaturen: echte Sensorwerte vom Sensorhelfer.
   const fans = data && data.fans;
   const temps = data && data.temperatures;
   if (!data) {
@@ -2841,11 +2874,13 @@ function renderSensors() {
     $('sysFansSub').textContent = 'wird geladen …';
     setBigText('sysTempVal', '…', true);
     $('sysTempSub').textContent = 'wird geladen …';
+    if ($('sysFansList')) $('sysFansList').innerHTML = '';
+    if ($('sysTempList')) $('sysTempList').innerHTML = '';
   } else {
-    renderSensorText('sysFansVal', 'sysFansSub', fans,
-      'Der Agent kann Lüfterdrehzahlen nicht lesen.');
-    renderSensorText('sysTempVal', 'sysTempSub', temps,
-      'Der Agent kann Temperaturen nicht lesen.');
+    renderSensorGroup('sysFansVal', 'sysFansSub', 'sysFansList', fans,
+      'Der Agent kann Lüfterdrehzahlen nicht lesen.', 'fans');
+    renderSensorGroup('sysTempVal', 'sysTempSub', 'sysTempList', temps,
+      'Der Agent kann Temperaturen nicht lesen.', 'temps');
   }
 }
 

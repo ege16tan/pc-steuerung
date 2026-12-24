@@ -9,14 +9,17 @@
 //!
 //! Zwei Werte brauchen zwei Messungen und sind deshalb beim ersten Aufruf
 //! `null`: die CPU-Auslastung (siehe `metrics`) und die Netzwerkraten.
-//! Luefter und Temperaturen lassen sich ohne Zusatzbibliothek
-//! (WMI/OpenHardwareMonitor) nicht lesen und werden bewusst **nicht**
-//! geschaetzt: `available: false` mit Begruendung.
+//! Luefter und Temperaturen liefert `pc-sensors.exe` (LibreHardwareMonitor),
+//! den der Mini-Agent als dauerhaften Kindprozess fuehrt (`GET /mini/sensors`,
+//! nur localhost). Fehlt der Helfer oder ist er nicht erreichbar, bleibt es
+//! ehrlich bei `available: false` mit Begruendung – nie Schaetzwerte.
 
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::app::App;
 
@@ -58,8 +61,8 @@ pub struct Sensors {
     pub gpu: Gpu,
     pub network: Network,
     pub disks: Vec<Disk>,
-    pub fans: Unavailable,
-    pub temperatures: Unavailable,
+    pub fans: SensorValues,
+    pub temperatures: SensorValues,
 }
 
 /// Prozessor: `percent` ist bei der ersten Stichprobe `null` (siehe `metrics`).
@@ -144,16 +147,44 @@ pub struct Disk {
     pub percent: f64,
 }
 
-/// Teil, der ohne Zusatzbibliothek nicht lesbar ist (Luefter, Temperaturen).
-#[derive(Debug, Clone, Serialize)]
-pub struct Unavailable {
-    pub available: bool,
-    pub reason: String,
+/// Ein Luefter- oder Temperaturwert (Name aus dem Sensorhelfer, Wert in U/min
+/// bzw. °C).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SensorEntry {
+    pub name: String,
+    pub value: f64,
 }
 
-impl Unavailable {
-    pub fn new(reason: &str) -> Unavailable {
-        Unavailable { available: false, reason: reason.to_string() }
+/// Luefter oder Temperaturen: entweder echte Einzelwerte (`entries`) oder
+/// `available: false` mit Begruendung. Ohne Werte fehlt `entries` im JSON.
+#[derive(Debug, Clone, Serialize)]
+pub struct SensorValues {
+    pub available: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<SensorEntry>,
+}
+
+impl SensorValues {
+    pub fn unavailable(reason: &str) -> SensorValues {
+        SensorValues {
+            available: false,
+            reason: reason.to_string(),
+            entries: Vec::new(),
+        }
+    }
+
+    /// Leere Liste ist kein Messwert: dann ehrlich nicht verfuegbar.
+    fn from_entries(entries: Vec<SensorEntry>, empty_reason: &str) -> SensorValues {
+        if entries.is_empty() {
+            return SensorValues::unavailable(empty_reason);
+        }
+        SensorValues {
+            available: true,
+            reason: String::new(),
+            entries,
+        }
     }
 }
 
@@ -320,6 +351,7 @@ pub fn read(state: &Mutex<SensorsState>, app: &App) -> Sensors {
     let gpu = gpu_cached(state);
     let network = network_now(state);
     let disks = read_disks();
+    let (fans, temperatures) = read_fans_and_temperatures();
 
     Sensors {
         cpu,
@@ -327,8 +359,8 @@ pub fn read(state: &Mutex<SensorsState>, app: &App) -> Sensors {
         gpu,
         network,
         disks,
-        fans: Unavailable::new(FAN_REASON),
-        temperatures: Unavailable::new(FAN_REASON),
+        fans,
+        temperatures,
     }
 }
 
@@ -371,8 +403,129 @@ pub fn lowest_free_percent(disks: &[Disk]) -> Option<f64> {
         .reduce(f64::min)
 }
 
-/// Begruendung fuer Teile, die eine Zusatzbibliothek brauchen wuerden.
-const FAN_REASON: &str = "ohne Zusatzbibliothek nicht lesbar";
+// ---------------- Luefter und Temperaturen (Sensorhelfer) ----------------
+
+/// Standardport des Mini-Agenten (wie in `bin/mini-agent.rs`).
+const MINI_PORT: u16 = 8001;
+
+/// Verbindungsaufbau zum lokalen Mini-Agenten; kurz, damit `/sensors` nie haengt.
+const MINI_CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
+/// Lesetimeout: beim ersten Aufruf startet der Sensorhelfer (~1–3 s).
+const MINI_READ_TIMEOUT: Duration = Duration::from_secs(4);
+/// Maximalgroesse der Helferantwort (die JSON-Liste ist wenige kB).
+const MINI_MAX_RESPONSE: usize = 256 * 1024;
+
+/// Port des Mini-Agenten: `PC_AGENT_MINI_PORT`, sonst 8001.
+fn mini_port() -> u16 {
+    std::env::var("PC_AGENT_MINI_PORT")
+        .ok()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .unwrap_or(MINI_PORT)
+}
+
+/// Antwortzeile des Sensorhelfers.
+#[derive(Debug, Deserialize)]
+struct HelperReply {
+    #[serde(default)]
+    fans: Vec<SensorEntry>,
+    #[serde(default)]
+    temperatures: Vec<SensorEntry>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// Wertet die JSON-Zeile des Sensorhelfers aus. Nur endliche Werte mit Namen
+/// zaehlen; eine Fehlermeldung des Helfers wird als Begruendung zurueckgegeben.
+fn parse_helper_reply(body: &str) -> Result<(Vec<SensorEntry>, Vec<SensorEntry>), String> {
+    let reply: HelperReply = serde_json::from_str(body.trim())
+        .map_err(|_| "Antwort des Sensorhelfers unlesbar".to_string())?;
+    if let Some(error) = reply
+        .error
+        .as_deref()
+        .map(str::trim)
+        .filter(|error| !error.is_empty())
+    {
+        return Err(format!("Sensorhelfer: {error}"));
+    }
+    let clean = |entries: Vec<SensorEntry>| -> Vec<SensorEntry> {
+        entries
+            .into_iter()
+            .filter(|entry| !entry.name.trim().is_empty() && entry.value.is_finite())
+            .map(|mut entry| {
+                entry.name = entry.name.trim().to_string();
+                entry
+            })
+            .collect()
+    };
+    Ok((clean(reply.fans), clean(reply.temperatures)))
+}
+
+/// Holt `GET /mini/sensors` vom lokalen Mini-Agenten (nur 127.0.0.1).
+fn query_mini_sensors(port: u16) -> Result<String, String> {
+    let mut stream = TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        MINI_CONNECT_TIMEOUT,
+    )
+    .map_err(|_| "Mini-Agent nicht erreichbar".to_string())?;
+    let _ = stream.set_write_timeout(Some(MINI_CONNECT_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(MINI_READ_TIMEOUT));
+    stream
+        .write_all(
+            format!(
+                "GET /mini/sensors HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .map_err(|_| "Mini-Agent nicht erreichbar".to_string())?;
+    let mut raw = Vec::new();
+    stream
+        .take(MINI_MAX_RESPONSE as u64)
+        .read_to_end(&mut raw)
+        .map_err(|_| "Mini-Agent antwortet nicht (Zeitlimit)".to_string())?;
+    let text = String::from_utf8_lossy(&raw);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or(("", text.as_ref()));
+    let status = head.lines().next().unwrap_or("").trim();
+    if status.contains(" 200 ") || status.ends_with(" 200") {
+        return Ok(body.to_string());
+    }
+    let detail = serde_json::from_str::<serde_json::Value>(body.trim())
+        .ok()
+        .and_then(|value| {
+            value
+                .get("detail")
+                .and_then(|d| d.as_str())
+                .map(str::to_string)
+        })
+        .filter(|detail| !detail.trim().is_empty());
+    if status.contains(" 404") {
+        return Err("Mini-Agent kennt /mini/sensors nicht (veraltet)".to_string());
+    }
+    Err(detail.unwrap_or_else(|| "Mini-Agent liefert keine Sensorwerte".to_string()))
+}
+
+/// Luefter und Temperaturen vom Mini-Agenten holen und in den Vertrag bringen.
+fn read_fans_and_temperatures() -> (SensorValues, SensorValues) {
+    let body = match query_mini_sensors(mini_port()) {
+        Ok(body) => body,
+        Err(reason) => {
+            return (
+                SensorValues::unavailable(&reason),
+                SensorValues::unavailable(&reason),
+            )
+        }
+    };
+    match parse_helper_reply(&body) {
+        Ok((fans, temperatures)) => (
+            SensorValues::from_entries(fans, "keine Luefter erkannt"),
+            SensorValues::from_entries(temperatures, "keine Temperaturen erkannt"),
+        ),
+        Err(reason) => (
+            SensorValues::unavailable(&reason),
+            SensorValues::unavailable(&reason),
+        ),
+    }
+}
 
 // ---------------- Netzwerk ----------------
 
@@ -791,13 +944,56 @@ mod tests {
 
     #[test]
     fn nicht_verfuegbare_teile_haben_eine_begruendung() {
-        let fans = Unavailable::new("ohne Zusatzbibliothek nicht lesbar");
+        let fans = SensorValues::unavailable("Mini-Agent nicht erreichbar");
         assert!(!fans.available);
-        assert!(fans.reason.contains("Zusatzbibliothek"));
+        assert!(fans.reason.contains("Mini-Agent"));
+        assert!(fans.entries.is_empty());
         let gpu = Gpu::unavailable("nvidia-smi nicht gefunden");
         assert!(!gpu.available);
         assert_eq!(gpu.reason.as_deref(), Some("nvidia-smi nicht gefunden"));
         assert!(gpu.name.is_none() && gpu.percent.is_none());
+    }
+
+    #[test]
+    fn sensorhelfer_antwort_auswerten() {
+        let body = r#"{"fans":[{"name":"Mainboard Fan #2","value":1672.9},{"name":"","value":5}],
+                       "temperatures":[{"name":"CPU Package","value":49.0},{"name":"  ","value":12.5}]}"#;
+        let (fans, temps) = parse_helper_reply(body).expect("lesbar");
+        assert_eq!(fans.len(), 1);
+        assert_eq!(fans[0].name, "Mainboard Fan #2");
+        assert_eq!(fans[0].value, 1672.9);
+        assert_eq!(temps.len(), 1);
+        assert_eq!(temps[0].name, "CPU Package");
+        assert_eq!(temps[0].value, 49.0);
+
+        // Fehlermeldung des Helfers wird zur Begruendung.
+        let error = parse_helper_reply(r#"{"error":"Zugriff verweigert"}"#).unwrap_err();
+        assert!(error.contains("Zugriff verweigert"));
+        // Unlesbare Antwort fuehrt zur ehrlichen Nichtverfuegbarkeit.
+        assert!(parse_helper_reply("kein json").is_err());
+    }
+
+    #[test]
+    fn luefter_und_temperaturen_im_json_vertrag() {
+        let empty = SensorValues::from_entries(Vec::new(), "keine Luefter erkannt");
+        assert!(!empty.available);
+        let value = serde_json::to_value(&empty).unwrap();
+        assert_eq!(value["available"], serde_json::json!(false));
+        assert!(value["reason"].is_string());
+        assert!(value.get("entries").is_none());
+
+        let full = SensorValues::from_entries(
+            vec![SensorEntry {
+                name: "MainFan".into(),
+                value: 1000.0,
+            }],
+            "keine Luefter erkannt",
+        );
+        assert!(full.available);
+        let value = serde_json::to_value(&full).unwrap();
+        assert!(value.get("reason").is_none());
+        assert_eq!(value["entries"][0]["name"], serde_json::json!("MainFan"));
+        assert_eq!(value["entries"][0]["value"], serde_json::json!(1000.0));
     }
 
     #[test]
@@ -837,9 +1033,18 @@ mod tests {
                 assert!(tx >= 0.0, "Senderate negativ");
             }
         }
-        // Luefter/Temperaturen bleiben ehrlich nicht verfuegbar.
-        assert!(!second.fans.available && !second.fans.reason.is_empty());
-        assert!(!second.temperatures.available && !second.temperatures.reason.is_empty());
+        // Luefter/Temperaturen: echte Werte oder ehrlich nicht verfuegbar.
+        for (name, group) in [("fans", &second.fans), ("temperatures", &second.temperatures)] {
+            if group.available {
+                assert!(!group.entries.is_empty(), "{name}: available ohne Werte");
+                for entry in &group.entries {
+                    assert!(!entry.name.trim().is_empty(), "{name}: leerer Name");
+                    assert!(entry.value.is_finite(), "{name}: ungueltiger Wert");
+                }
+            } else {
+                assert!(!group.reason.is_empty(), "{name}: keine Begruendung");
+            }
+        }
 
         // JSON-Vertrag: alle sieben Bloecke liegen vor.
         let value = serde_json::to_value(&second).expect("JSON");
@@ -847,8 +1052,15 @@ mod tests {
             assert!(value.get(key).is_some(), "Feld fehlt: {key}");
         }
         assert!(value["disks"].is_array());
-        assert_eq!(value["fans"]["available"], serde_json::json!(false));
-        assert!(value["fans"]["reason"].is_string());
+        let fans_json = &value["fans"];
+        assert!(fans_json["available"].is_boolean());
+        if fans_json["available"] == serde_json::json!(false) {
+            assert!(fans_json["reason"].is_string());
+            assert!(fans_json.get("entries").is_none());
+        } else {
+            assert!(fans_json["entries"].is_array());
+        }
+        assert!(value["temperatures"]["available"].is_boolean());
     }
 
     /// Speicherabbild von `MIB_IF_ROW2` – sonst waeren alle Zaehler Unsinn.

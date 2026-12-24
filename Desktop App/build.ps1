@@ -37,6 +37,21 @@ foreach ($pair in @(@($agentExe, 'pc-agent.exe'), @($miniExe, 'pc-mini-agent.exe
     }
 }
 
+# Sensorhelfer (LibreHardwareMonitor) als eine EXE nach dist\pc-sensors.exe.
+# Der Mini-Agent startet ihn als dauerhaften Kindprozess (Dienst, LocalSystem);
+# nur so sind CPU-/Mainboard-Sensoren erhoeht lesbar.
+$helperProj = Join-Path $repo 'sensors-helper\PcSensors.csproj'
+if (-not (Test-Path -LiteralPath $helperProj)) { throw "Sensorhelfer-Projekt fehlt: $helperProj" }
+$helperOut = Join-Path ([System.IO.Path]::GetTempPath()) 'pc-sensors-publish'
+if (Test-Path -LiteralPath $helperOut) { Remove-Item -LiteralPath $helperOut -Recurse -Force }
+Write-Host "Baue Sensorhelfer..."
+& dotnet publish $helperProj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o $helperOut
+if ($LASTEXITCODE -ne 0) { throw "Sensorhelfer-Build fehlgeschlagen." }
+$helperExe = Join-Path $helperOut 'pc-sensors.exe'
+if (-not (Test-Path -LiteralPath $helperExe)) { throw "Sensorhelfer fehlt: $helperExe" }
+Copy-Item -LiteralPath $helperExe -Destination (Join-Path $dist 'pc-sensors.exe') -Force
+Write-Host "pc-sensors.exe nach dist\ kopiert."
+
 Push-Location $here
 try {
     $selfContained = $SelfContained.IsPresent
