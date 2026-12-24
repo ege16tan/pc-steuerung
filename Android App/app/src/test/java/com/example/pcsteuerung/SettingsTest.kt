@@ -19,71 +19,89 @@ class SettingsTest {
     // G1 - Suche
     // -----------------------------------------------------------------------
 
-    private fun entry(key: String, title: String, subtitle: String, section: String) =
-        SettingsSearchEntry(key = key, title = title, subtitle = subtitle, section = section)
+    private fun entry(key: String, title: String, subtitle: String, section: String, aliases: String = "") =
+        SettingsSearchEntry(
+            key = key,
+            title = title,
+            subtitle = subtitle,
+            section = section,
+            aliases = aliases,
+        )
 
     private val sections = listOf(
         SettingsSearchSection(
-            title = "DARSTELLUNG",
+            title = "Darstellung",
             entries = listOf(
-                entry("appearance", "Darstellung", "System", "DARSTELLUNG"),
-                entry("refresh", "Status-Aktualisierung", "Alle 5 Sekunden", "DARSTELLUNG"),
+                entry("appearance", "Darstellung", "System · Material 3 Expressive", "Darstellung", "Design-Stil Debug"),
             ),
         ),
         SettingsSearchSection(
-            title = "STEUERUNG",
+            title = "Steuerung",
             entries = listOf(
-                entry("online_card", "Dauerkarte in der Statusleiste", "Aktiv", "STEUERUNG"),
+                entry("refresh", "Status aktualisieren", "Alle 5 Sekunden", "Steuerung", "Status-Aktualisierung Intervall"),
             ),
         ),
         SettingsSearchSection(
-            title = "VERLAUF",
+            title = "Benachrichtigungen",
             entries = listOf(
-                entry("history", "Aufbewahrung im Verlauf", "200 Zeilen", "VERLAUF"),
+                entry("online_card", "PC-Status anzeigen", "Aktiv", "Benachrichtigungen", "Dauerkarte Live-Karte Statusleiste"),
+            ),
+        ),
+        SettingsSearchSection(
+            title = "Verlauf",
+            entries = listOf(
+                entry("history", "Zeilen pro Abruf", "200 Zeilen", "Verlauf", "Aufbewahrung im Verlauf"),
             ),
         ),
     )
 
     @Test
     fun `Suche findet Treffer im Titel`() {
-        val hits = searchSettings(sections, "Dauerkarte")
+        val hits = searchSettings(sections, "PC-Status")
         assertEquals(1, hits.size)
-        assertEquals("STEUERUNG", hits[0].title)
+        assertEquals("Benachrichtigungen", hits[0].title)
         assertEquals(listOf("online_card"), hits[0].entries.map { it.key })
+    }
+
+    @Test
+    fun `Suche findet alte Begriffe ueber Aliase`() {
+        assertEquals(listOf("online_card"), searchSettings(sections, "Dauerkarte")[0].entries.map { it.key })
+        assertEquals(listOf("online_card"), searchSettings(sections, "Live-Karte")[0].entries.map { it.key })
+        assertEquals(listOf("history"), searchSettings(sections, "Aufbewahrung")[0].entries.map { it.key })
+        assertEquals(listOf("appearance"), searchSettings(sections, "Debug")[0].entries.map { it.key })
+        assertEquals(listOf("refresh"), searchSettings(sections, "Status-Aktualisierung")[0].entries.map { it.key })
     }
 
     @Test
     fun `Suche findet Treffer im Untertitel`() {
         val hits = searchSettings(sections, "200 Zeilen")
         assertEquals(1, hits.size)
-        assertEquals("VERLAUF", hits[0].title)
+        assertEquals("Verlauf", hits[0].title)
         assertEquals(listOf("history"), hits[0].entries.map { it.key })
     }
 
     @Test
     fun `Suche findet Treffer im Bereich und behaelt dessen Ueberschrift`() {
-        val hits = searchSettings(sections, "steuerung")
+        val hits = searchSettings(sections, "benachrichtigungen")
         assertEquals(1, hits.size)
-        // Beide Eintraege des Bereichs treffen, die Ueberschrift bleibt sichtbar.
-        assertEquals("STEUERUNG", hits[0].title)
+        assertEquals("Benachrichtigungen", hits[0].title)
         assertEquals(listOf("online_card"), hits[0].entries.map { it.key })
     }
 
     @Test
     fun `Suche ignoriert Gross- und Kleinschreibung`() {
-        val hits = searchSettings(sections, "dAuErKaRtE")
+        val hits = searchSettings(sections, "pC-sTaTuS")
         assertEquals(listOf("online_card"), hits[0].entries.map { it.key })
-        // Auch der Bereich selbst ist unabhaengig von der Schreibweise: der
-        // Begriff trifft beide Eintraege ueber den Bereichsnamen.
-        val appearance = searchSettings(sections, "darstellung")
+        // Auch der Bereich selbst ist unabhaengig von der Schreibweise.
+        val appearance = searchSettings(sections, "DARSTELLUNG")
         assertEquals(1, appearance.size)
-        assertEquals("DARSTELLUNG", appearance[0].title)
-        assertEquals(listOf("appearance", "refresh"), appearance[0].entries.map { it.key })
+        assertEquals("Darstellung", appearance[0].title)
+        assertEquals(listOf("appearance"), appearance[0].entries.map { it.key })
     }
 
     @Test
     fun `Suche trimmt den Begriff`() {
-        val hits = searchSettings(sections, "  Dauerkarte  ")
+        val hits = searchSettings(sections, "  PC-Status  ")
         assertEquals(1, hits.size)
         assertEquals(listOf("online_card"), hits[0].entries.map { it.key })
     }
@@ -92,7 +110,7 @@ class SettingsTest {
     fun `Leere Suche zeigt alle Bereiche und Eintraege`() {
         val all = searchSettings(sections, "")
         assertEquals(sections.map { it.title }, all.map { it.title })
-        assertEquals(3, all.size)
+        assertEquals(4, all.size)
         assertEquals(4, all.sumOf { it.entries.size })
         // Nur Leerzeichen zaehlt wie eine leere Suche.
         assertEquals(4, searchSettings(sections, "   ").sumOf { it.entries.size })
@@ -102,7 +120,7 @@ class SettingsTest {
     fun `Suche ohne Treffer liefert eine leere Liste`() {
         assertTrue(searchSettings(sections, "Zebrastreifen").isEmpty())
         // Normalisierung: der Begriff wird fuer den Vergleich geglaettet.
-        assertEquals("dauerkarte", normalizeSettingsQuery("  Dauerkarte "))
+        assertEquals("pc-status", normalizeSettingsQuery("  PC-Status "))
     }
 
     // -----------------------------------------------------------------------
@@ -116,20 +134,29 @@ class SettingsTest {
         refreshSeconds = 30,
         updateInstallMethod = UpdateInstallMethod.SHIZUKU,
         onlineCard = false,
+        liveDownloads = false,
+        liveCountdown = false,
+        liveWarnings = false,
+        liveStarting = false,
         miniAutoStart = false,
         pluginAutoClose = mapOf("game-optimizer" to true, "system-monitor" to false),
         historyLines = 1000,
+        accentColor = AccentColor.ERROR,
+        tileColumns = 3,
     )
 
     @Test
-    fun `Reset Darstellung setzt nur Darstellung zurueck`() {
+    fun `Reset Darstellung setzt nur die Darstellung zurueck`() {
         val reset = resetSettingsArea(changedSettings, SettingsArea.APPEARANCE)
         assertEquals(ThemeMode.SYSTEM, reset.themeMode)
         assertEquals(PaletteMode.MATERIAL_YOU, reset.paletteMode)
-        assertEquals(5, reset.refreshSeconds)
-        // Alles andere bleibt, wie es war.
+        assertEquals(AppSettings().accentColor, reset.accentColor)
+        assertEquals(2, reset.tileColumns)
+        // Alles andere bleibt, wie es war (Intervall gehoert zur Steuerung).
+        assertEquals(30, reset.refreshSeconds)
         assertEquals(UpdateInstallMethod.SHIZUKU, reset.updateInstallMethod)
         assertFalse(reset.onlineCard)
+        assertFalse(reset.liveDownloads)
         assertFalse(reset.miniAutoStart)
         assertEquals(mapOf("game-optimizer" to true, "system-monitor" to false), reset.pluginAutoClose)
         assertEquals(1000, reset.historyLines)
@@ -138,10 +165,30 @@ class SettingsTest {
     @Test
     fun `Reset Steuerung setzt nur die Steuerung zurueck`() {
         val reset = resetSettingsArea(changedSettings, SettingsArea.CONTROL)
-        assertTrue(reset.onlineCard)
         assertTrue(reset.miniAutoStart)
+        assertEquals(5, reset.refreshSeconds)
+        // Der PC-Status gehoert jetzt zu den Benachrichtigungen.
+        assertFalse(reset.onlineCard)
+        assertFalse(reset.liveDownloads)
+        assertEquals(ThemeMode.DARK, reset.themeMode)
+        assertEquals(AccentColor.ERROR, reset.accentColor)
+        assertEquals(3, reset.tileColumns)
+        assertEquals(UpdateInstallMethod.SHIZUKU, reset.updateInstallMethod)
+        assertEquals(mapOf("game-optimizer" to true, "system-monitor" to false), reset.pluginAutoClose)
+        assertEquals(1000, reset.historyLines)
+    }
+
+    @Test
+    fun `Reset Benachrichtigungen setzt PC-Status und Ereignisse zurueck`() {
+        val reset = resetSettingsArea(changedSettings, SettingsArea.LIVE_CARD)
+        assertTrue(reset.onlineCard)
+        assertTrue(reset.liveDownloads)
+        assertTrue(reset.liveCountdown)
+        assertTrue(reset.liveWarnings)
+        assertTrue(reset.liveStarting)
         assertEquals(ThemeMode.DARK, reset.themeMode)
         assertEquals(30, reset.refreshSeconds)
+        assertFalse(reset.miniAutoStart)
         assertEquals(UpdateInstallMethod.SHIZUKU, reset.updateInstallMethod)
         assertEquals(mapOf("game-optimizer" to true, "system-monitor" to false), reset.pluginAutoClose)
         assertEquals(1000, reset.historyLines)
@@ -158,7 +205,7 @@ class SettingsTest {
         assertEquals(mapOf("game-optimizer" to true, "system-monitor" to false), reset.pluginAutoClose)
     }
 
-@Test
+    @Test
     fun `Reset Plugins setzt nur die Plugin-Einstellung zurueck`() {
         val reset = resetSettingsArea(changedSettings, SettingsArea.PLUGINS)
         assertEquals(emptyMap<String, Boolean>(), reset.pluginAutoClose)
@@ -175,18 +222,17 @@ class SettingsTest {
         SettingsArea.entries.forEach { area ->
             settings = resetSettingsArea(settings, area)
         }
-        // UPDATES setzt update_install_method ebenfalls auf den Standard.
         assertEquals(AppSettings(), settings)
         // Jeder Bereich nennt genau seine Felder.
         assertEquals(
-            listOf("theme_mode", "palette_mode", "refresh_seconds", "accent_color", "tile_columns"),
+            listOf("theme_mode", "palette_mode", "accent_color", "tile_columns"),
             settingsAreaFields(SettingsArea.APPEARANCE),
         )
-        assertEquals(listOf("online_card", "mini_auto_start"), settingsAreaFields(SettingsArea.CONTROL))
+        assertEquals(listOf("mini_auto_start", "refresh_seconds"), settingsAreaFields(SettingsArea.CONTROL))
         assertEquals(listOf("history_lines"), settingsAreaFields(SettingsArea.HISTORY))
         assertEquals(listOf("plugin_auto_close"), settingsAreaFields(SettingsArea.PLUGINS))
         assertEquals(
-            listOf("live_downloads", "live_countdown", "live_warnings", "live_starting"),
+            listOf("online_card", "live_downloads", "live_countdown", "live_warnings", "live_starting"),
             settingsAreaFields(SettingsArea.LIVE_CARD),
         )
         assertEquals(listOf("update_install_method"), settingsAreaFields(SettingsArea.UPDATES))
@@ -196,26 +242,12 @@ class SettingsTest {
     // G3 - Export
     // -----------------------------------------------------------------------
 
-    /** Profil mit Zugangsdaten - davon darf nichts in der Datei landen. */
-    private val profile = Profile(
-        id = "profil-1",
-        name = "Wohnzimmer-PC",
-        host = "192.168.1.50",
-        port = "8080",
-        user = "geheimnutzer",
-        pass = "streng-geheim",
-        mac = "AA:BB:CC:DD:EE:FF",
-        broadcast = "192.168.1.255",
-        defaultDelay = 30,
-    )
-
     @Test
     fun `Export schreibt Format Version und alle Einstellungen`() {
         val json = JSONObject(
             settingsExportJson(
                 settings = changedSettings,
                 modules = setOf("timer", "log"),
-                profiles = listOf(profile),
                 exportedAt = "2026-11-24 10:00:00",
             )
         )
@@ -231,42 +263,40 @@ class SettingsTest {
         assertEquals(30, settings.getInt("refresh_seconds"))
         assertEquals("shizuku", settings.getString("update_install_method"))
         assertFalse(settings.getBoolean("online_card"))
+        assertFalse(settings.getBoolean("live_downloads"))
+        assertFalse(settings.getBoolean("live_countdown"))
+        assertFalse(settings.getBoolean("live_warnings"))
+        assertFalse(settings.getBoolean("live_starting"))
         assertFalse(settings.getBoolean("mini_auto_start"))
         val pluginAutoCloseObj = settings.getJSONObject("plugin_auto_close")
         assertTrue(pluginAutoCloseObj.getBoolean("game-optimizer"))
         assertFalse(pluginAutoCloseObj.getBoolean("system-monitor"))
         assertEquals(1000, settings.getInt("history_lines"))
+        assertEquals("error", settings.getString("accent_color"))
+        assertEquals(3, settings.getInt("tile_columns"))
 
         val modules = json.getJSONArray("modules")
         assertEquals(listOf("log", "timer"), (0 until modules.length()).map { modules.getString(it) })
+        assertFalse(json.has("profiles"))
     }
 
     @Test
-    fun `Export enthaelt keine Zugangsdaten`() {
+    fun `Export enthaelt keine Profile oder Zugangsdaten`() {
         val text = settingsExportJson(
             settings = changedSettings,
             modules = emptySet(),
-            profiles = listOf(profile),
             exportedAt = "2026-11-24 10:00:00",
         )
-        // Benutzername, Passwort, Broadcast und Verzoegerung bleiben draussen.
-        assertFalse(text.contains("geheimnutzer"))
-        assertFalse(text.contains("streng-geheim"))
-        assertFalse(text.contains("192.168.1.255"))
-        assertFalse(text.contains("defaultDelay"))
-        // Profil nur informativ: Name, Host, Port, MAC - sonst nichts.
         val json = JSONObject(text)
-        val exported = json.getJSONArray("profiles").getJSONObject(0)
-        assertEquals(setOf("name", "host", "port", "mac"), exported.keys().asSequence().toSet())
-        assertEquals("Wohnzimmer-PC", exported.getString("name"))
-        assertEquals("192.168.1.50", exported.getString("host"))
-        assertEquals("8080", exported.getString("port"))
-        assertEquals("AA:BB:CC:DD:EE:FF", exported.getString("mac"))
-        // Die Wurzel hat genau die vereinbarten Felder (kein Platz fuer Token).
+        // Profile sind nicht Teil der Sicherung; Zugangsdaten tauchen nirgends auf.
+        assertFalse(json.has("profiles"))
         assertEquals(
-            setOf("format", "version", "exported_at", "settings", "modules", "profiles"),
+            setOf("format", "version", "exported_at", "settings", "modules"),
             json.keys().asSequence().toSet(),
         )
+        assertFalse(text.contains("pass"))
+        assertFalse(text.contains("token"))
+        assertFalse(text.contains("192.168.1"))
     }
 
     @Test
@@ -284,8 +314,7 @@ class SettingsTest {
     private fun exportOf(
         settings: AppSettings = changedSettings,
         modules: Set<String> = setOf("log"),
-        profiles: List<Profile> = listOf(profile),
-    ): String = settingsExportJson(settings, modules, profiles, "2026-11-24 10:00:00")
+    ): String = settingsExportJson(settings, modules, "2026-11-24 10:00:00")
 
     @Test
     fun `Import uebernimmt Einstellungen und Module`() {
@@ -293,6 +322,25 @@ class SettingsTest {
         assertTrue(result is SettingsImportResult.Ok)
         val ok = result as SettingsImportResult.Ok
         assertEquals(changedSettings, ok.settings)
+        assertEquals(setOf("log"), ok.modules)
+        assertFalse(ok.profilesIgnored)
+    }
+
+    @Test
+    fun `Import ignoriert Profile aus alten Sicherungen`() {
+        val body = """
+            {
+              "format": "pc-steuerung-settings",
+              "version": 1,
+              "settings": {"theme_mode": "light"},
+              "modules": ["log"],
+              "profiles": [
+                {"name": "Wohnzimmer-PC", "host": "192.168.1.50", "port": "8080", "mac": "AA:BB:CC:DD:EE:FF"}
+              ]
+            }
+        """.trimIndent()
+        val ok = parseSettingsImport(body) as SettingsImportResult.Ok
+        assertEquals(ThemeMode.LIGHT, ok.settings.themeMode)
         assertEquals(setOf("log"), ok.modules)
         assertTrue(ok.profilesIgnored)
     }

@@ -102,6 +102,40 @@ object ProfileStore {
 
     fun newId(): String = UUID.randomUUID().toString()
 
+    /**
+     * Profil hinzufuegen oder ersetzen (gleiche ID). Beim Bearbeiten bleibt
+     * der aktive PC unveraendert; ein neues Profil wird sofort aktiv.
+     * Reine Funktion, damit die Regel testbar ist.
+     */
+    fun upsertProfiles(
+        profiles: List<Profile>,
+        updated: Profile,
+        activeId: String?,
+    ): Pair<List<Profile>, String?> {
+        val exists = profiles.any { it.id == updated.id }
+        return if (exists) {
+            profiles.map { if (it.id == updated.id) updated else it } to activeId
+        } else {
+            (profiles + updated) to updated.id
+        }
+    }
+
+    /**
+     * Profil entfernen. Der letzte PC bleibt geschuetzt (`null`); war das
+     * entfernte Profil aktiv, wird der erste verbleibende PC aktiv.
+     */
+    fun removeProfile(
+        profiles: List<Profile>,
+        id: String,
+        activeId: String?,
+    ): Pair<List<Profile>, String?>? {
+        if (profiles.none { it.id == id } || profiles.size <= 1) return null
+        val remaining = profiles.filter { it.id != id }
+        if (remaining.isEmpty()) return null
+        val nextActive = if (activeId == id) remaining.first().id else activeId
+        return remaining to nextActive
+    }
+
     /** Profile als Klartext-JSON (nur intern und fuer Tests). */
     private fun encode(profiles: List<Profile>): String {
         val arr = JSONArray()

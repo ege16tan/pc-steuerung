@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PC Steuerung · Einstellungen</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e6e5ec;color:#232132;font:16px/1.35 system-ui,sans-serif}
+main{width:min(844px,100%);margin:40px auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(390px,100%),1fr));gap:36px 32px;justify-items:center}
+header{grid-column:1/-1;width:100%;padding:0 10px}
+h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.04em;margin:4px 0}
+p{margin:0;color:#575362;font-size:14px}
+figure{margin:0;width:min(390px,100%)}
+figcaption{padding:0 8px 12px;font-size:14px;font-weight:600}
+article{--bg:#f4f1fa;--card:#fffbff;--ink:#221e2c;--sub:#625e70;--a:#6940b7;--t:#eaddff;--line:#e7e2ee;--r:24px;
+background:var(--bg);color:var(--ink);height:844px;border-radius:42px;box-shadow:0 0 0 5px #23232a,0 16px 30px #29223f22;padding:0 16px;position:relative;overflow:hidden}
+.dark{--bg:#15131b;--card:#24212e;--ink:#f3eefb;--sub:#c9c2d6;--a:#cfb4ff;--t:#443064;--line:#393443;color-scheme:dark}
+.one{--bg:#f1f3f6;--card:white;--ink:#16171a;--sub:#565b62;--a:#125ac9;--t:#e4eeff;--line:#e6e8ed;--r:20px}
+.poly{--bg:#111a2b;--card:#172237;--ink:#eff5ff;--sub:#bdcbe1;--a:#9dccff;--t:#233e62;--line:#34465e;--r:16px;background:linear-gradient(143deg,#203753 19%,transparent 19%),linear-gradient(32deg,#1b3049 27%,#101927 27%);color-scheme:dark}
+.poly section{outline:1px solid var(--line)}
+.status,.bar,.row,.segment,.actions,.swatches,.tiles{display:flex;align-items:center}
+.status,.bar{justify-content:space-between}
+.status{height:36px;padding:0 12px;font-size:13px;font-weight:600}
+.status:after{content:'';position:absolute;left:calc(50% - 5px);width:10px;height:10px;border-radius:50%;background:#09090b}
+.bar{height:48px}
+.bar svg{width:48px;height:48px;padding:12px}
+svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.status svg{width:60px;height:16px}
+h2{font-size:32px;font-weight:600;letter-spacing:-.04em;margin:6px 6px 20px}
+.one:not(:has(.tiles)) h2{margin:64px 6px 40px;text-align:center;font-weight:500}
+.one:has(.tiles) h2,.blue h2{text-align:center}
+.tiles.three .tile{font-size:12px;padding:12px 6px}
+.tiles:not(.three) .tile:last-child{display:none}
+.scroll{height:728px;overflow:auto;scrollbar-width:none;padding:1px 1px 12px}
+section{background:var(--card);border-radius:var(--r);overflow:hidden;margin-bottom:16px}
+.row{min-height:68px;padding:10px 14px;gap:12px;position:relative}
+.row+.row:before{content:'';height:1px;background:var(--line);position:absolute;top:0;left:62px;right:16px}
+.icon{display:grid;place-items:center;background:var(--t);color:var(--a);border-radius:14px;width:36px;height:36px;flex:none}
+.copy{flex:1;font-weight:550;letter-spacing:-.01em}
+small{font-size:13px;letter-spacing:0;font-weight:400;color:var(--sub);display:block;margin-top:3px}
+.end{color:var(--sub);width:18px}
+.action,.pill,.segment label{display:flex;align-items:center;justify-content:center;min-height:48px;gap:8px;font-size:14px;font-weight:600;color:var(--a)}
+.action{border-top:1px solid var(--line);margin:0 16px}
+.action svg{width:18px}
+article:after{content:'';position:absolute;bottom:10px;width:118px;height:5px;border-radius:6px;background:var(--ink);left:calc(50% - 59px)}
+h3{font-size:14px;color:var(--a);font-weight:600;margin:18px 12px 8px}
+.note{font-size:14px;color:var(--sub);margin:0 14px 22px}
+.radio{height:20px;width:20px;border-radius:50%;border:2px solid var(--sub);margin:0 8px}
+.checked{border-color:var(--a);background:var(--a);box-shadow:inset 0 0 0 3px var(--card)}
+.edit{width:48px;height:48px;display:grid;place-items:center;color:var(--a)}
+.pill{background:var(--t);border-radius:32px;margin:12px 0}
+.solid{background:var(--a);color:white}
+.tiles{gap:10px;padding:12px}
+.tile{flex:1;display:grid;gap:12px;background:var(--t);color:var(--a);padding:16px;border-radius:calc(var(--r) * .8);font-weight:600;font-size:14px}
+.segment{background:var(--card);border-radius:32px;padding:4px}
+.segment label{flex:1;color:var(--sub);border-radius:26px}
+label{cursor:pointer;position:relative}
+input{position:absolute;opacity:0;width:1px;height:1px}
+label:focus-within{outline:2px solid var(--a);outline-offset:-3px}
+.segment label:has(:checked){background:var(--t);color:var(--a)}
+.segment label:has(:checked):before{content:'✓'}
+label:has(:checked) .radio{border-color:var(--a);background:var(--a);box-shadow:inset 0 0 0 3px var(--card)}
+.style .row{min-height:58px}
+.style .row+.row:before{left:16px}
+.swatches{justify-content:space-around;padding:8px}
+.swatches label{display:grid;place-items:center;width:52px;height:52px;border-radius:50%}
+.dot{width:30px;height:30px;border-radius:50%;background:var(--c);border:1px solid #7778}
+.swatches label:has(:checked) .dot{outline:2px solid var(--ink);outline-offset:3px}
+#columns{display:none}
+.one #columns,.poly #columns{display:block}
+@media(max-width:420px){main{padding:0 7px}.row{gap:8px;padding-inline:10px}h2{font-size:28px}}
+.blue{--a:#9dccff;--t:#213957;--r:20px}
+.facets{--a:#125ac9;--t:#deebff;--r:16px;background:linear-gradient(143deg,#dce8f8 19%,transparent 19%),linear-gradient(32deg,#e1e9f7 27%,#eff4fa 27%)}
+.blue #columns,.facets #columns{display:block}
+.facets section{outline:1px solid #c6d3e6}
+</style>
+<main>
+<header><p>PC Steuerung &nbsp; / &nbsp; Android</p><h1>Einstellungen</h1>
+<p>Vier Ansichten mit Beispieldaten. In der letzten Ansicht kannst du Stil, Helligkeit und Farbauswahl ausprobieren. Die übrigen Ansichten sind statisch.</p></header>
+</main>
+<script>
+const paths={
+back:'M20 12H4m7-7-7 7 7 7',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+next:'m9 6 6 6-6 6',pc:'M3 4h18v13H3zM8 21h8m-4-4v4',
+test:'M2 12h5l3-8 4 16 3-8h5',control:'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zm6 10h4v4h-4z',
+bell:'M5 10a7 7 0 0 1 14 0v5l2 2H3l2-2zM10 20q2 3 4 0',
+look:'M12 2a10 10 0 1 0 0 20c4 0-2-6 3-6 10 0 8-14-3-14ZM7 11h.2M10 7h.2M15 7h.2M18 11h.2',
+plugins:'M3 4h6a3 3 0 0 1 6 0h5v6a3 3 0 0 1 0 6v5h-6a3 3 0 0 0-6 0H3v-6a3 3 0 0 0 0-6Z',
+history:'M3 10a9 9 0 1 1 1 7M3 4v6h6m3-3v6l4 2',
+save:'M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5',info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.2',
+edit:'m4 16 13-13 4 4-13 13-5 1zM14 6l4 4',qr:'M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h3v3h4v4m-7 0h2m5-7h.1',
+plus:'M4 12h16M12 4v16',power:'M12 2v10M6 5a9 9 0 1 0 12 0'}
+const icon=(key,cls='')=>`<svg aria-hidden="true" class="${cls}" viewBox="0 0 24 24"><path d="${paths[key]}"/></svg>`
+function phone(label,theme,title,body){
+document.querySelector('main').insertAdjacentHTML('beforeend',`<figure><figcaption>${label}</figcaption><article class="${theme}">
+<div class="status">09:41<svg aria-hidden="true" viewBox="0 0 60 16"><path d="M1 5q7-6 14 0M4 8q4-4 8 0M7 11h2M21 12v-2m4 2V7m4 5V4m4 8V2M40 3h16v10H40zM59 7v2M43 6h9v4h-9z"/></svg></div>
+<div class="bar">${icon('back')}${icon('search')}</div><div class="scroll"><h2>${title}</h2>${body}</div></article></figure>`)
+}
+const row=([key,title,sub])=>`<div class="row"><span class="icon">${icon(key)}</span><div class="copy">${title}<small>${sub}</small></div>${icon('next','end')}</div>`
+const home=`<section>${row(['pc','Meine PCs','Arbeitszimmer · 192.168.1.24:8000'])}<div class="action">${icon('test')}Verbindung testen</div></section>
+<section>${[['control','Steuerung','Automatischer Start · Status alle 5 s'],['bell','Benachrichtigungen','PC-Status und 4 Ereignisse'],['look','Darstellung','Material 3 Expressive · System'],['plugins','Plugins','Verwalten und Startverhalten ändern'],['history','Verlauf','200 Zeilen pro Abruf']].map(row).join('')}</section>
+<section>${row(['save','Sichern & zurücksetzen','Export, Import und Standardwerte'])}${row(['info','Info & Updates','Version und Updates prüfen'])}</section>`
+phone('01   ·   Material 3 Expressive / Hell','','Einstellungen',home)
+phone('02   ·   Material 3 Expressive / Dunkel','dark','Einstellungen',home)
+phone('03   ·   One UI / Hell','one','Meine PCs',`<h3>Gespeicherte PCs</h3><section>${['Arbeitszimmer','Wohnzimmer'].map((name,i)=>`<div class="row"><span class="radio ${i?'':'checked'}"></span><div class="copy">${name}<small>${i?'':'Aktiv · '}192.168.1.${i?36:24}:8000</small></div><span class="edit">${icon('edit')}</span></div>`).join('')}</section>
+<div class="note">Tippe auf einen PC, um zu wechseln. Mit dem Stift bearbeitest du seine Daten.</div>
+<div class="pill solid">${icon('qr')}QR-Code scannen</div><div class="pill">${icon('plus')}PC hinzufügen</div>
+<div class="note">Den QR-Code findest du in der Weboberfläche am PC.</div>`)
+const choice=(name,v,i)=>`<input type="radio" name="${name}" value="${i}" aria-label="${v}" ${i?'':'checked'}>`
+const segment=(name,values)=>`<div class="segment">${values.map((v,i)=>`<label>${choice(name,v,i)}${v}</label>`).join('')}</div>`
+const colors=['Primär','Sekundär','Tertiär','Fehler','Oberfläche']
+phone('04   ·   Darstellung / Interaktive Vorschau','','Darstellung',`<section class="tiles"><div class="tile">${icon('power')}Steuerung</div><div class="tile">${icon('test')}Systemwerte</div></section>
+<h3>Helligkeit</h3>${segment('mode',['System','Hell','Dunkel'])}
+<h3>Design</h3><section class="style">${['Material 3 Expressive','One UI','Polygon (Testversion)'].map((v,i)=>`<label class="row">${choice('style',v,i)}<span class="copy">${v}</span><span class="radio"></span></label>`).join('')}</section>
+<h3>Akzentfarbe · <span id="color">Primär</span></h3><section class="swatches">${colors.map((v,i)=>`<label title="${v}">${choice('accent',v,i)}<span class="dot"></span></label>`).join('')}</section>
+<div id="columns"><h3>Kacheln pro Reihe</h3>${segment('grid',['2','3'])}</div>`)
+const preview=document.querySelector('.tiles').closest('article')
+preview.querySelector('.tiles').insertAdjacentHTML('beforeend','<div class="tile">'+icon('plugins')+'Plugins</div>')
+const system=matchMedia('(prefers-color-scheme:dark)')
+function paint(){
+ const selected=name=>Number(preview.querySelector('input[name='+name+']:checked').value)
+ const style=selected('style'),mode=selected('mode'),accent=selected('accent')
+ const dark=mode===2||(!mode&&system.matches)
+ preview.querySelector('.tiles').classList.toggle('three',style!==0&&selected('grid')===1)
+ preview.className=(dark?'dark ':'')+['','one','poly'][style]
+ if(dark&&style===1)preview.className='dark blue'
+ if(!dark&&style===2)preview.className='facets'
+ const palette=dark?['#cfb4ff','#c6bdde','#f4b8cb','#ffb4ab','#eee9f2']:['#6940b7','#63597a','#88445f','#b3261e','#ece8f0']
+ if(style)palette[0]=dark?'#9dccff':'#125ac9'
+ preview.querySelectorAll('.dot').forEach((el,i)=>el.style.setProperty('--c',palette[i]))
+ document.getElementById('color').textContent=colors[accent]
+ preview.querySelector('.tiles').style.setProperty('--a',accent===4?'var(--ink)':palette[accent])
+ preview.querySelector('.tiles').style.setProperty('--t',accent===4?'var(--bg)':'color-mix(in srgb,'+palette[accent]+' 12%,var(--card))')
+}
+preview.addEventListener('change',paint)
+system.addEventListener('change',paint)
+paint()
+</script>
+</html>

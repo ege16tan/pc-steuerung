@@ -55,14 +55,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -106,6 +108,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -249,6 +252,10 @@ class MainActivity : ComponentActivity() {
                                         } else {
                                             LiveStatusService.refreshSettings(context)
                                         }
+                                    } else {
+                                        // Auch geaenderte Live-Schalter und Intervalle
+                                        // sofort an den Dienst weitergeben.
+                                        LiveStatusService.refreshSettings(context)
                                     }
                                 },
                                 confirmShutdown = confirmShutdownRequest.value,
@@ -534,7 +541,7 @@ private fun Appearing(index: Int, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun DelayChips(selected: Int, onSelect: (Int) -> Unit) {
+internal fun DelayChips(selected: Int, onSelect: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(0 to "Sofort", 10 to "10 s", 30 to "30 s", 60 to "60 s").forEach { (value, label) ->
             FilterChip(
@@ -611,7 +618,7 @@ fun AppRoot(
  * ist eingebettet und braucht weder Play Services noch Internet.
  */
 @Composable
-private fun QrScannerScreen(
+internal fun QrScannerScreen(
     title: String,
     onResult: (String) -> Unit,
     onClose: () -> Unit,
@@ -1470,19 +1477,9 @@ fun MainApp(
         }.getOrNull() ?: "?"
     }
 
-    // Marktplatz-Zustand: installierte Module sind persistent, der Katalog
-    // startet lokal und wird beim ersten Start vom GitHub-Repo aufgefrischt.
+    // Alte Modul-IDs nur noch in Sicherungen erhalten.
     var installedModules by remember { mutableStateOf(ModuleStore.load(context)) }
-    // Installationsversionen (Phase F5): JSON `{"<id>": <version>}`. Ohne
-    // Eintrag (Altdaten) gilt Version 1, damit ein Katalog-Update auffaellt.
-    var moduleVersionsRaw by remember { mutableStateOf(ModuleStore.loadVersionsRaw(context)) }
-    val moduleVersions = remember(moduleVersionsRaw) { installedVersions(moduleVersionsRaw) }
-    var catalogModules by remember { mutableStateOf(defaultCatalog()) }
-    var catalogSource by remember { mutableStateOf("Lokal (Fallback)") }
-    var catalogRefresh by remember { mutableStateOf(0) }
-    // Modulkatalog (GitHub/Cache) wird im Hintergrund geholt; der Knopf zeigt
-    // waehrenddessen einen unbestimmten Indikator.
-    var catalogLoading by remember { mutableStateOf(true) }
+    var myPlugins by rememberSaveable(active.id) { mutableStateOf(false) }
 
     // Plugins des PC-Agenten: Liste und Katalog kommen vom laufenden Agenten,
     // nicht aus der App selbst. Nachgeladen, sobald die Startseite oder die
@@ -1562,9 +1559,6 @@ fun MainApp(
     // Plugin-Detailseite (Phase M4): Ereignisse und freie Daten.
     var pluginEvents by remember { mutableStateOf<List<PluginEvent>>(emptyList()) }
     var pluginData by remember { mutableStateOf<PluginData?>(null) }
-    var pluginUpdateAvailable by remember { mutableStateOf(false) }
-    var pluginInstalledVersion by remember { mutableStateOf("") }
-    var pluginCatalogVersion by remember { mutableStateOf("") }
 
     // Spiele-Optimierung (`GET /games` + `GET /game-config`). `gameConfig` bleibt
     // null, wenn der Agent /game-config nicht kennt - dann ist nur Lesen moeglich.
@@ -1575,40 +1569,6 @@ fun MainApp(
     // `POST /games/scan` durchsucht Steam, Epic, GOG und eigene Ordner; das
     // dauert laenger und laeuft ohne bekannten Fortschritt (unbestimmt).
     var gamesScanning by remember { mutableStateOf(false) }
-
-    fun installModule(module: CatalogModule) {
-        val next = installedModules + module.id
-        // Beim Installieren wird die Katalogversion festgeschrieben.
-        val nextVersions = withInstalledVersion(moduleVersionsRaw, module.id, module.version)
-        ModuleStore.save(context, next)
-        ModuleStore.saveVersions(context, nextVersions)
-        installedModules = next
-        moduleVersionsRaw = nextVersions
-        message = "${module.name} installiert"
-    }
-
-    fun uninstallModule(module: CatalogModule) {
-        val next = installedModules - module.id
-        // Mit der Installation verschwindet auch der Versions-Eintrag.
-        val nextVersions = withoutInstalledVersion(moduleVersionsRaw, module.id)
-        ModuleStore.save(context, next)
-        ModuleStore.saveVersions(context, nextVersions)
-        installedModules = next
-        moduleVersionsRaw = nextVersions
-        message = "${module.name} deinstalliert"
-    }
-
-    /**
-     * Update eines installierten Moduls: die Version wandert auf den
-     * Katalogstand, das Modul bleibt installiert. Kein Downgrade - der Aufruf
-     * kommt nur, wenn [moduleUpdateAvailable] wahr ist.
-     */
-    fun updateModule(module: CatalogModule) {
-        val nextVersions = withInstalledVersion(moduleVersionsRaw, module.id, module.version)
-        ModuleStore.saveVersions(context, nextVersions)
-        moduleVersionsRaw = nextVersions
-        message = "${module.name} aktualisiert"
-    }
 
     // ---------------- Plugins des Agenten ----------------
 
@@ -1647,16 +1607,11 @@ fun MainApp(
         }
     }
 
-    /**
-     * Start eines Plugins: je nach Einstellung bleibt die Detailseite offen
-     * ("Manager offen lassen", Default) oder es geht zurueck zur Uebersicht.
-     */
-    fun startPlugin(plugin: PluginInfo) = {
-        val pluginAutoClose = settings.pluginAutoClose[plugin.id] ?: settings.pluginAutoClose["*"] ?: false
+    fun startPlugin(plugin: PluginInfo, autoClose: Boolean) {
         pluginAction("/plugins/${plugin.id}/start", "POST", "${plugin.name} gestartet", "start:${plugin.id}") {
-            if (pluginAutoClose) route = Route.Plugins
+            if (autoClose && route == Route.PluginDetail(plugin.id)) route = Route.Market
         }
-    }()
+    }
 
     fun stopPlugin(plugin: PluginInfo) =
         pluginAction("/plugins/${plugin.id}/stop", "POST", "${plugin.name} beendet", "stop:${plugin.id}")
@@ -1708,45 +1663,16 @@ fun MainApp(
     // Nach dem Entfernen existiert die Detailseite nicht mehr - zurueck zur Liste.
     fun removePlugin(plugin: PluginInfo) =
         pluginAction("/plugins/${plugin.id}", "DELETE", "${plugin.name} entfernt", "remove:${plugin.id}") {
-            route = Route.Plugins
+            route = Route.Market
         }
 
     fun installPlugin(entry: PluginCatalogEntry) =
-        pluginAction("/plugins/${entry.id}/install", "POST", "${entry.name} installiert", "install:${entry.id}")
+        pluginAction("/plugins/${entry.id}/install", "POST", "${entry.name} installiert", "install:${entry.id}") {
+            myPlugins = true
+        }
 
     fun updatePlugin(entry: PluginCatalogEntry) =
         pluginAction("/plugins/${entry.id}/update", "POST", "${entry.name} aktualisiert", "update:${entry.id}")
-
-    // Modulkatalog: GitHub, bei Erfolg persistiert. Offline zuerst der letzte
-    // gespeicherte Stand, erst dann der eingebaute Fallback.
-    LaunchedEffect(catalogRefresh) {
-        catalogLoading = true
-        try {
-            val cache = pluginCacheOf(context)
-            val (modules, source) = withContext(Dispatchers.IO) {
-                val body = runCatching { fetchRemoteCatalogBody() }
-                    .onFailure { Log.e(TAG, "Katalog nicht erreichbar", it) }
-                    .getOrNull()
-                val remote = body?.let { runCatching { parseCatalog(it) }.getOrNull() }.orEmpty()
-                if (body != null && remote.isNotEmpty()) {
-                    cache.writeModules(body)
-                    return@withContext mergeCatalog(defaultCatalog(), remote) to "GitHub (remote)"
-                }
-                val cached = cache.readModules()
-                val cachedList = cached?.let { runCatching { parseCatalog(it.data) }.getOrNull() }.orEmpty()
-                when {
-                    cachedList.isNotEmpty() -> mergeCatalog(defaultCatalog(), cachedList) to
-                        context.getString(R.string.market_source_cached, formatCacheTime(cached!!.fetchedAt))
-                    body == null -> defaultCatalog() to "Lokal (offline)"
-                    else -> defaultCatalog() to "Lokal"
-                }
-            }
-            catalogModules = modules
-            catalogSource = source
-        } finally {
-            catalogLoading = false
-        }
-    }
 
     LaunchedEffect(message) {
         message?.let {
@@ -1811,15 +1737,11 @@ fun MainApp(
                 try {
                     val list = httpCall(base, "/plugins", auth)
                     val catalog = httpCall(base, "/plugin-catalog", auth)
-                    if (!list.startsWith("HTTP ")) cache.write(profileId, CACHE_PLUGINS, list)
-                    if (!catalog.startsWith("HTTP ")) {
-                        cache.write(profileId, CACHE_PLUGIN_CATALOG, catalog)
-                        // Pakete nur, wenn der Katalog einen Hash nennt und noch nichts gespeichert ist.
-                        parsePluginCatalog(catalog)
-                            .filter { it.sha256.isNotEmpty() && !cache.hasBundle(profileId, it.id, it.version) }
-                            .forEach { downloadPluginBundle(cache, profileId, base, auth, it.id, it.version, it.sha256) }
-                    }
-                    list to catalog
+                    val snapshot = parsePluginSnapshot(list, catalog) ?: return@withContext null
+                    // Installiert wird direkt aus dem PC-Store. Auf dem Handy reichen die Metadaten.
+                    cache.write(profileId, CACHE_PLUGINS, list)
+                    cache.write(profileId, CACHE_PLUGIN_CATALOG, catalog)
+                    snapshot
                 } catch (e: Exception) {
                     Log.e(TAG, "Plugins konnten nicht geladen werden", e)
                     null
@@ -1830,13 +1752,10 @@ fun MainApp(
                 return
             }
             pluginsOffline = false
-            val (list, catalog) = answer
-            if (!list.startsWith("HTTP ")) {
-                plugins = parsePlugins(list)
-                pluginsFresh = true
-                pluginsCachedAt = System.currentTimeMillis()
-            }
-            if (!catalog.startsWith("HTTP")) pluginCatalog = parsePluginCatalog(catalog)
+            plugins = answer.plugins
+            pluginCatalog = answer.catalog
+            pluginsFresh = true
+            pluginsCachedAt = System.currentTimeMillis()
         } finally {
             pluginsLoading = false
         }
@@ -1962,35 +1881,6 @@ fun MainApp(
                 null
             }
         }
-    }
-
-    /**
-     * Prueft, ob ein Katalog-Update fuer das Plugin verfuegbar ist. Vergleicht
-     * die installierte Version (aus `GET /plugins`) mit der Katalogversion
-     * (aus `GET /plugin-catalog`).
-     */
-    suspend fun loadPluginUpdateAvailable(id: String) {
-        pluginUpdateAvailable = withContext(Dispatchers.IO) {
-            try {
-                val catalogEntry = pluginCatalog.firstOrNull { it.id == id }
-                val installed = plugins.firstOrNull { it.id == id }
-                if (catalogEntry == null || installed == null) {
-                    return@withContext false
-                } else {
-                    val catNum = catalogEntry.version.toIntOrNull()
-                    val insNum = installed.version.toIntOrNull()
-                    when {
-                        catNum != null && insNum != null -> catNum > insNum
-                        else -> catalogEntry.version > installed.version
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Plugin-Update-Pruefung fehlgeschlagen", e)
-                false
-            }
-        }
-        pluginInstalledVersion = plugins.firstOrNull { it.id == id }?.version ?: ""
-        pluginCatalogVersion = pluginCatalog.firstOrNull { it.id == id }?.version ?: ""
     }
 
     /**
@@ -2537,14 +2427,11 @@ fun MainApp(
                 loadAutoLogon()
             }
 
-            Route.Plugins -> {
-                loadPlugins()
-                loadSteam()
-                loadGames()
-            }
-
             // Marktplatz zeigt PC-Plugins; "Aktualisieren" dort laedt sie neu.
             Route.Market -> loadPlugins()
+
+            // Einstellungen: Plugin-Schalter brauchen die Liste des PC-Agenten.
+            Route.Settings -> loadPlugins()
 
             is Route.PluginDetail -> {
                 // Neue Detailseite: alte Ausgabe/Einstellungen des vorigen Plugins
@@ -2558,9 +2445,6 @@ fun MainApp(
                     pluginSettingsError = null
                     pluginEvents = emptyList()
                     pluginData = null
-                    pluginUpdateAvailable = false
-                    pluginInstalledVersion = ""
-                    pluginCatalogVersion = ""
                 }
                 pluginDetailLoading = true
                 try {
@@ -2569,7 +2453,6 @@ fun MainApp(
                     loadPluginSettings(current.id)
                     loadPluginEvents(current.id)
                     loadPluginData(current.id)
-                    loadPluginUpdateAvailable(current.id)
                 } finally {
                     pluginDetailLoading = false
                 }
@@ -2801,46 +2684,19 @@ fun MainApp(
         message = context.getString(R.string.history_copied)
     }
 
-    fun testConnection() {
-        if (busy) return
-        scope.launch {
-            busy = true
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    try {
-                        val body = httpCall(active.base, "/status", active.authHeader())
-                        if (body.startsWith("HTTP ")) body else "Verbindung OK"
-                    } catch (e: Exception) {
-                        "Nicht erreichbar: ${e.message ?: "Fehler"}"
-                    }
-                }
-                message = result
-            } finally {
-                busy = false
-            }
-        }
-    }
-
     fun switchProfile(id: String) {
         if (id == active.id) return
         onProfilesChange(profiles, id)
     }
 
-    fun addProfile() {
-        val p = Profile(id = ProfileStore.newId(), name = "Neuer PC")
-        onProfilesChange(profiles + p, p.id)
-    }
-
     fun deleteProfile(id: String) {
-        val newList = profiles.filter { it.id != id }
-        if (newList.isEmpty()) return
-        val newActive = if (active.id == id) newList.first().id else active.id
-        onProfilesChange(newList, newActive)
+        val result = ProfileStore.removeProfile(profiles, id, active.id) ?: return
+        onProfilesChange(result.first, result.second)
     }
 
     fun saveProfile(updated: Profile) {
-        val newList = profiles.map { if (it.id == updated.id) updated else it }
-        onProfilesChange(newList, updated.id)
+        val result = ProfileStore.upsertProfiles(profiles, updated, active.id)
+        onProfilesChange(result.first, result.second)
     }
 
     fun openWebInterface() {
@@ -3060,8 +2916,6 @@ fun MainApp(
                         refreshSeconds = settings.refreshSeconds,
                         refreshing = refreshing,
                         plugins = plugins,
-                        installedModules = installedModules,
-                        moduleCount = catalogModules.size,
                         routines = routines,
                         events = events,
                         warnings = warnings,
@@ -3119,7 +2973,6 @@ fun MainApp(
                             active = active,
                             state = state,
                             busy = busy,
-                            installed = installedModules,
                             pendingLeft = pendingLeft,
                             wakePending = wakePending,
                             lastUpdated = lastUpdatedText,
@@ -3139,7 +2992,6 @@ fun MainApp(
                             onHibernate = { showHibernateConfirm = true },
                             onAbort = { runAction("/abort", context.getString(R.string.abort_triggered)) },
                             onShowLog = ::loadLog,
-                            onOpenMarket = { route = Route.Market },
                             onOpenSettings = { route = Route.Settings },
                             onStartService = ::startServiceViaMini,
                             onStopService = { showServiceStopConfirm = true },
@@ -3161,31 +3013,12 @@ fun MainApp(
                         )
                     }
 
-                    Route.Plugins -> ActionPage(
-                        title = stringResource(R.string.page_plugins_title),
-                        subtitle = stringResource(R.string.page_plugins_subtitle),
-                        onBack = { route = backTarget(Route.Plugins) },
-                    ) {
-                    PluginsPage(
-                        plugins = plugins,
-                        pluginCatalog = pluginCatalog,
-                        busy = busy,
-                        loading = pluginsLoading,
-                        busyKey = pluginBusyKey,
-                        offline = pluginsOffline,
-                        cachedAt = pluginsCachedAt,
-                        onRefresh = { pluginRefresh++ },
-                        onOpenPlugin = { plugin -> route = Route.PluginDetail(plugin.id) },
-                        onInstall = ::installPlugin,
-                        onUpdate = ::updatePlugin,
-                    )
-                    }
-
                     is Route.PluginDetail -> {
-                        val plugin = plugins.firstOrNull { it.id == screen.id }
+                        val item = marketItems(plugins, pluginCatalog).firstOrNull { it.id == screen.id }
+                        val plugin = item?.plugin
                         ActionPage(
-                            title = plugin?.name ?: stringResource(R.string.page_plugins_title),
-                            subtitle = stringResource(R.string.plugins_detail_subtitle),
+                            title = stringResource(R.string.plugins_detail_title),
+                            subtitle = stringResource(R.string.page_market_subtitle, active.name),
                             onBack = { route = backTarget(screen) },
                         ) {
                             val pluginAutoClose = settings.pluginAutoClose[plugin?.id ?: ""]
@@ -3194,6 +3027,7 @@ fun MainApp(
                                 plugin = plugin,
                                 output = pluginOutput,
                                 busy = busy,
+                                offline = pluginsOffline,
                                 loading = pluginDetailLoading,
                                 busyKey = pluginBusyKey,
                                 autoClose = pluginAutoClose,
@@ -3212,15 +3046,15 @@ fun MainApp(
                                     pluginSettingsError = null
                                 },
                                 onSaveSettings = { savePluginSettings(screen.id) },
-                                onStart = { plugin?.let(::startPlugin) },
+                                onStart = { if (plugin != null) startPlugin(plugin, pluginAutoClose) },
                                 onStop = { plugin?.let(::stopPlugin) },
                                 onRemove = { plugin?.let(::removePlugin) },
                                 onRefresh = { pluginRefresh++ },
                                 events = pluginEvents,
                                 data = pluginData,
-                                updateAvailable = pluginUpdateAvailable,
-                                installedVersion = pluginInstalledVersion,
-                                catalogVersion = pluginCatalogVersion,
+                                updateAvailable = item?.state == PluginMarketState.UPDATE,
+                                installedVersion = plugin?.version.orEmpty(),
+                                catalogVersion = item?.entry?.version.orEmpty(),
                             )
                         }
                     }
@@ -3305,58 +3139,27 @@ fun MainApp(
 
                     Route.Market -> ActionPage(
                         title = stringResource(R.string.page_market_title),
-                        subtitle = stringResource(R.string.page_market_subtitle),
+                        subtitle = stringResource(R.string.page_market_subtitle, active.name),
                         onBack = { route = backTarget(screen) },
                     ) {
                         MarketPage(
-                            modules = catalogModules,
-                            installed = installedModules,
-                            versions = moduleVersions,
-                            source = catalogSource,
-                            busy = busy,
-                            modulesLoading = catalogLoading,
-                            pluginsLoading = pluginsLoading,
-                            busyKey = pluginBusyKey,
-                            onRefresh = { catalogRefresh++ },
-                            onOpenModule = { module -> route = Route.ModuleDetail(module.id) },
-                            onInstall = ::installModule,
-                            onUninstall = ::uninstallModule,
-                            onUpdate = ::updateModule,
                             plugins = plugins,
-                            pluginCatalog = pluginCatalog,
-                            pluginsOffline = pluginsOffline,
-                            pluginsCachedAt = pluginsCachedAt,
-                            routinesCachedAt = routinesCachedAt,
-                            onRefreshPlugins = { pluginRefresh++ },
-                            onInstallPlugin = ::installPlugin,
-                            onUpdatePlugin = ::updatePlugin,
-                            onOpenPlugins = { route = Route.Plugins },
-                            onOpenRoutines = { route = Route.Routines },
+                            catalog = pluginCatalog,
+                            myPlugins = myPlugins,
+                            onFilter = { myPlugins = it },
+                            busy = busy,
+                            busyKey = pluginBusyKey,
+                            loading = pluginsLoading,
+                            offline = pluginsOffline,
+                            cachedAt = pluginsCachedAt,
+                            onRefresh = { pluginRefresh++ },
+                            onSync = {
+                                pluginAction("/plugin-catalog/refresh", "POST", context.getString(R.string.market_synced), "catalog")
+                            },
+                            onOpen = { route = Route.PluginDetail(it.id) },
+                            onInstall = ::installPlugin,
+                            onUpdate = ::updatePlugin,
                         )
-                    }
-
-                    is Route.ModuleDetail -> {
-                        // Katalog kann sich geaendert haben: Modul fehlt dann,
-                        // die Seite zeigt einen Hinweis statt zu crashen.
-                        val module = catalogModules.firstOrNull { it.id == screen.id }
-                        ActionPage(
-                            title = module?.name ?: stringResource(R.string.page_market_title),
-                            subtitle = stringResource(R.string.module_detail_subtitle),
-                            onBack = { route = backTarget(screen) },
-                        ) {
-                            ModuleDetailPage(
-                                module = module,
-                                installed = module != null && module.id in installedModules,
-                                installedVersion = module?.let {
-                                    installedVersionOf(moduleVersions, it.id)
-                                },
-                                supported = module != null && module.id in SUPPORTED_MODULES,
-                                busy = busy,
-                                onInstall = { module?.let(::installModule) },
-                                onUninstall = { module?.let(::uninstallModule) },
-                                onUpdate = { module?.let(::updateModule) },
-                            )
-                        }
                     }
                     Route.Energy -> ActionPage(
                         title = stringResource(R.string.page_energy_title),
@@ -3488,22 +3291,23 @@ fun MainApp(
                     Route.Settings -> SettingsTab(
                         profiles = profiles,
                         active = active,
-                        busy = busy,
                         settings = settings,
                         installedModules = installedModules,
+                        plugins = plugins,
+                        pluginsLoading = pluginsLoading,
+                        pluginsOffline = pluginsOffline,
+                        versionName = versionName,
                         onSettingsChange = onSettingsChange,
                         onModulesChange = { ids ->
                             // Import uebernimmt die Modul-IDs direkt in den Speicher.
                             ModuleStore.save(context, ids)
                             installedModules = ids
                         },
-                        versionName = versionName,
                         onSwitch = ::switchProfile,
-                        onAdd = ::addProfile,
                         onDelete = ::deleteProfile,
                         onSave = ::saveProfile,
-                        onTestConnection = ::testConnection,
-                        onOpenPlugins = { route = Route.Plugins },
+                        onRefreshPlugins = { pluginRefresh++ },
+                        onOpenPlugins = { myPlugins = true; route = Route.Market },
                         onBack = { route = backTarget(screen) },
                     )
 
@@ -3647,7 +3451,6 @@ private fun ControlTab(
     active: Profile,
     state: AgentState,
     busy: Boolean,
-    installed: Set<String>,
     pendingLeft: Int,
     wakePending: Boolean,
     lastUpdated: String,
@@ -3662,7 +3465,6 @@ private fun ControlTab(
     onHibernate: () -> Unit,
     onAbort: () -> Unit,
     onShowLog: () -> Unit,
-    onOpenMarket: () -> Unit,
     onOpenSettings: () -> Unit,
     onStartService: () -> Unit,
     onStopService: () -> Unit,
@@ -3974,23 +3776,13 @@ private fun ControlTab(
                 }
             }
 
-            if (MODULE_LOG in installed && state.status == PcStatus.ONLINE) {
+            if (state.status == PcStatus.ONLINE) {
                 OutlinedButton(
                     onClick = onShowLog,
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                     shape = RoundedCornerShape(24.dp),
                 ) { Text(stringResource(R.string.history_title)) }
-            }
-
-            // Entdecker-Hinweis: Basis ist da, Zusaetze gibt es im Markt.
-            if (MODULE_TIMER !in installed && MODULE_LOG !in installed) {
-                TextButton(
-                    onClick = onOpenMarket,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Mehr Funktionen im Markt+ …", fontSize = 14.sp)
-                }
             }
 
             Row(
@@ -4054,523 +3846,329 @@ private fun ShutdownTimerCard(busy: Boolean, onStart: (Int) -> Unit) {
     }
 
     if (pickerOpen) {
-        ModalBottomSheet(onDismissRequest = { pickerOpen = false }) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("Timer einstellen", style = MaterialTheme.typography.titleLarge)
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TimerWheel("Stunden", hours, TIMER_MAX_HOURS, Modifier.weight(1f)) { hours = it; nowMillis = System.currentTimeMillis() }
-                    Text(":", style = MaterialTheme.typography.headlineMedium)
-                    TimerWheel("Minuten", minutes, TIMER_MAX_MINUTES, Modifier.weight(1f)) { minutes = it; nowMillis = System.currentTimeMillis() }
-                    Text(":", style = MaterialTheme.typography.headlineMedium)
-                    TimerWheel("Sekunden", seconds, TIMER_MAX_SECONDS_FIELD, Modifier.weight(1f)) { seconds = it; nowMillis = System.currentTimeMillis() }
-                }
-                Text(
-                    text = when (timerRange(total)) {
-                        TimerRange.TOO_SHORT -> stringResource(R.string.timer_hint_min)
-                        TimerRange.TOO_LONG -> stringResource(R.string.timer_hint_max)
-                        TimerRange.OK -> stringResource(R.string.timer_hint_range)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (valid) colors.onSurfaceVariant else colors.error,
-                )
-                Button(
-                    onClick = { pickerOpen = false; onStart(total) },
-                    enabled = !busy && valid,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                    shape = RoundedCornerShape(24.dp),
-                ) { Text(stringResource(R.string.timer_start)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TimerWheel(label: String, value: Int, maximum: Int, modifier: Modifier = Modifier, onValueChange: (Int) -> Unit) {
-    var dragDistance by remember { mutableFloatStateOf(0f) }
-    val currentValue by rememberUpdatedState(value)
-    val updateValue by rememberUpdatedState(onValueChange)
-    val colors = MaterialTheme.colorScheme
-    Column(
-        modifier
-            .height(158.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(colors.surfaceContainerLowest)
-            .pointerInput(maximum) {
-                detectVerticalDragGestures(
-                    onVerticalDrag = { change, amount ->
-                        change.consume()
-                        dragDistance += amount
-                        var nextValue = currentValue
-                        while (kotlin.math.abs(dragDistance) >= 28.dp.toPx()) {
-                            val direction = if (dragDistance < 0f) 1 else -1
-                            nextValue = stepTimerWheelValue(nextValue, direction, maximum)
-                            updateValue(nextValue)
-                            dragDistance -= direction * 28.dp.toPx()
-                        }
-                    },
-                    onDragEnd = { dragDistance = 0f },
-                    onDragCancel = { dragDistance = 0f },
-                )
+        TimerPickerSheet(
+            initialHours = hours,
+            initialMinutes = minutes,
+            initialSeconds = seconds,
+            busy = busy,
+            onDismiss = { h, m, s ->
+                hours = h
+                minutes = m
+                seconds = s
+                nowMillis = System.currentTimeMillis()
+                pickerOpen = false
             },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        val previous = stepTimerWheelValue(value, -1, maximum)
-        val next = stepTimerWheelValue(value, 1, maximum)
-        TextButton(onClick = { onValueChange(previous) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Text(previous.toString().padStart(2, '0'), style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
-        }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = colors.secondaryContainer,
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Text(
-                text = value.toString().padStart(2, '0'),
-                modifier = Modifier.padding(vertical = 4.dp),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSecondaryContainer,
-            )
-        }
-        TextButton(onClick = { onValueChange(next) }, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Text(next.toString().padStart(2, '0'), style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
-        }
-        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            onConfirm = { h, m, s ->
+                hours = h
+                minutes = m
+                seconds = s
+                pickerOpen = false
+                onStart(h * 3600 + m * 60 + s)
+            },
+        )
     }
 }
 
 @Composable
-private fun timerPresetLabel(seconds: Int): String = stringResource(
-    when (seconds) {
-        1800 -> R.string.timer_preset_30
-        3600 -> R.string.timer_preset_60
-        7200 -> R.string.timer_preset_120
-        else -> R.string.timer_preset_240
-    }
-)
-
-/**
- * Markt+ in vier Bereichen: Core (immer dabei), Android-Module (kompiliert, kein
- * Download), PC-Plugins (Pakete des PC-Agenten) und Cache-Status. Module und
- * PC-Plugins bleiben getrennt, damit nie unklar ist, woher ein Eintrag kommt.
- *
- * Ein Tipp auf eine Modul-Karte oeffnet die Detailseite (`Route.ModuleDetail`);
- * Installieren/Entfernen/Aktualisieren geht weiter direkt auf der Karte. PC-Plugins
- * werden hier nur angezeigt; Details und Start/Stop liegen auf der Plugins-Seite.
- */
-@Composable
-private fun MarketPage(
-    modules: List<CatalogModule>,
-    installed: Set<String>,
-    versions: Map<String, Int>,
-    source: String,
+private fun TimerPickerSheet(
+    initialHours: Int,
+    initialMinutes: Int,
+    initialSeconds: Int,
     busy: Boolean,
-    modulesLoading: Boolean,
-    pluginsLoading: Boolean,
-    busyKey: String?,
-    onRefresh: () -> Unit,
-    onOpenModule: (CatalogModule) -> Unit,
-    onInstall: (CatalogModule) -> Unit,
-    onUninstall: (CatalogModule) -> Unit,
-    onUpdate: (CatalogModule) -> Unit,
-    plugins: List<PluginInfo>,
-    pluginCatalog: List<PluginCatalogEntry>,
-    pluginsOffline: Boolean,
-    pluginsCachedAt: Long?,
-    routinesCachedAt: Long?,
-    onRefreshPlugins: () -> Unit,
-    onInstallPlugin: (PluginCatalogEntry) -> Unit,
-    onUpdatePlugin: (PluginCatalogEntry) -> Unit,
-    onOpenPlugins: () -> Unit,
-    onOpenRoutines: () -> Unit,
+    onDismiss: (Int, Int, Int) -> Unit,
+    onConfirm: (Int, Int, Int) -> Unit,
 ) {
+    var hours by rememberSaveable { mutableIntStateOf(initialHours) }
+    var minutes by rememberSaveable { mutableIntStateOf(initialMinutes) }
+    var seconds by rememberSaveable { mutableIntStateOf(initialSeconds) }
+    var jumpStamp by remember { mutableIntStateOf(0) }
+    var jumpHours by remember { mutableIntStateOf(-1) }
+    var jumpMinutes by remember { mutableIntStateOf(-1) }
+    var jumpSeconds by remember { mutableIntStateOf(-1) }
+    val total = hours * 3600 + minutes * 60 + seconds
+    val valid = timerRange(total) == TimerRange.OK
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // Hero wie im Entwurf: was der Marktplatz bietet, gross und vorneweg.
-        ExpressiveFeature {
-            Text("Marktplatz", style = MaterialTheme.typography.bodySmall)
-            Text(
-                text = stringResource(R.string.market_section_modules),
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(stringResource(R.string.market_intro), style = MaterialTheme.typography.bodyMedium)
-        }
+    val haptics = LocalHapticFeedback.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-        // ---------------- a) Core / Basis ----------------
-        ExpressiveBox {
-            ExpressiveHeading(stringResource(R.string.market_section_core))
-            Text(
-                text = stringResource(R.string.market_core_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    stringResource(R.string.market_core_onoff),
-                    stringResource(R.string.market_core_status),
-                    stringResource(R.string.market_core_hibernate),
-                    stringResource(R.string.market_core_power_plan),
-                ).forEach { label ->
-                    MarketChip(label)
-                }
-            }
-            OutlinedButton(
-                onClick = onOpenRoutines,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = RoundedCornerShape(24.dp),
-            ) {
-                Text(stringResource(R.string.market_open_routines))
-            }
-        }
-
-        // ---------------- b) Android-Module ----------------
-        ExpressiveBox {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    ExpressiveHeading(stringResource(R.string.market_section_modules))
-                    Text(
-                        text = stringResource(R.string.market_modules_note, source, modules.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-                ExpressiveRefreshButton(
-                    loading = modulesLoading,
-                    enabled = !busy,
-                    onClick = onRefresh,
-                    contentDescription = stringResource(R.string.plugins_refresh),
-                    containerColor = colors.secondaryContainer,
-                    contentColor = colors.onSecondaryContainer,
-                )
-            }
-            if (modules.isEmpty()) {
-                if (modulesLoading) {
-                    ExpressiveLoading(stringResource(R.string.market_modules_loading))
-                } else {
-                    Text(
-                        text = stringResource(R.string.market_modules_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        modules.forEachIndexed { index, module ->
-            val isInstalled = module.id in installed
-            ModuleCard(
-                module = module,
-                isInstalled = isInstalled,
-                // Ohne Installation gibt es keine gemerkte Version.
-                installedVersion = if (isInstalled) installedVersionOf(versions, module.id) else null,
-                index = index,
-                busy = busy,
-                onOpen = { onOpenModule(module) },
-                onInstall = { onInstall(module) },
-                onUninstall = { onUninstall(module) },
-                onUpdate = { onUpdate(module) },
-            )
-        }
-        Text(
-            text = stringResource(R.string.market_modules_footer),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-
-        // ---------------- c) PC-Plugins ----------------
-        ExpressiveBox {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    ExpressiveHeading(stringResource(R.string.market_section_pc_plugins))
-                    Text(
-                        text = stringResource(R.string.market_pc_plugins_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-                ExpressiveRefreshButton(
-                    loading = pluginsLoading,
-                    enabled = !busy,
-                    onClick = onRefreshPlugins,
-                    contentDescription = stringResource(R.string.plugins_refresh),
-                    containerColor = colors.secondaryContainer,
-                    contentColor = colors.onSecondaryContainer,
-                )
-            }
-            if (pluginCatalog.isEmpty()) {
-                if (pluginsLoading && !pluginsOffline) {
-                    ExpressiveLoading(stringResource(R.string.plugins_loading))
-                } else {
-                    Text(
-                        text = stringResource(
-                            if (pluginsOffline) R.string.cache_none_offline else R.string.plugins_empty
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        pluginCatalog.forEach { entry ->
-            PcPluginRow(
-                entry = entry,
-                installed = plugins.firstOrNull { it.id == entry.id },
-                offline = pluginsOffline,
-                busy = busy,
-                busyKey = busyKey,
-                onInstall = { onInstallPlugin(entry) },
-                onUpdate = { onUpdatePlugin(entry) },
-            )
-        }
-        Button(
-            onClick = onOpenPlugins,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            shape = RoundedCornerShape(24.dp),
-        ) {
-            Icon(Icons.Default.Build, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.market_open_plugins, plugins.size))
-        }
-
-        // ---------------- d) Cache- und Offline-Status ----------------
-        ExpressiveBox {
-            ExpressiveHeading(stringResource(R.string.market_section_cache))
-            if (pluginsOffline) {
-                OfflineNotice(cachedAt = pluginsCachedAt, hint = stringResource(R.string.market_offline_hint))
-            }
-            Text(
-                text = if (pluginsCachedAt != null) {
-                    stringResource(R.string.market_synced_at, stringResource(R.string.market_pc_plugins_label), formatCacheTime(pluginsCachedAt))
-                } else {
-                    stringResource(R.string.market_not_synced, stringResource(R.string.market_pc_plugins_label))
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-            Text(
-                text = if (routinesCachedAt != null) {
-                    stringResource(R.string.market_synced_at, stringResource(R.string.market_routines_label), formatCacheTime(routinesCachedAt))
-                } else {
-                    stringResource(R.string.market_not_synced, stringResource(R.string.market_routines_label))
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-            Text(
-                text = stringResource(R.string.market_cache_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-/** Ueberschrift eines Markt+-Bereichs (wie die Abschnittsueberschriften der Seiten). */
-@Composable
-private fun MarketSectionTitle(text: String) {
-    Text(
-        text = text,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.outline
-    )
-}
-
-/** Kleine Pille fuer Basis-Funktionen (nicht anklickbar). */
-@Composable
-private fun MarketChip(label: String) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-        )
-    }
-}
-
-/**
- * Karte eines PC-Plugins aus dem Katalog des Agenten. Status ehrlich: offline
- * ist Installieren/Aktualisieren gesperrt und der Zustand als Cache-Stand markiert.
- */
-@Composable
-private fun PcPluginRow(
-    entry: PluginCatalogEntry,
-    installed: PluginInfo?,
-    offline: Boolean,
-    busy: Boolean,
-    busyKey: String? = null,
-    onInstall: () -> Unit,
-    onUpdate: () -> Unit,
-) {
-    val installedVersion = installed?.version?.takeIf { it.isNotBlank() }
-        ?: entry.installedVersion.takeIf { it.isNotBlank() }
-    val state = pluginMarketState(entry, installedVersion)
-    val statusText = when {
-        state == PluginMarketState.UPDATE -> stringResource(R.string.market_plugin_status_update)
-        state == PluginMarketState.INSTALLED -> stringResource(R.string.market_plugin_status_installed)
-        offline -> stringResource(R.string.market_plugin_status_offline)
-        else -> stringResource(R.string.market_plugin_status_available)
-    }
-    val sourceText = when (entry.source) {
-        "pc-local" -> stringResource(R.string.market_source_pc_store)
-        "" -> stringResource(R.string.market_source_pc_agent)
-        else -> entry.source
-    }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth()
+    ModalBottomSheet(
+        onDismissRequest = { onDismiss(hours, minutes, seconds) },
+        sheetState = sheetState,
+        containerColor = colors.surfaceContainerLow,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entry.name,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = statusText,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            // Eigener Rad-Block statt Vollbild: kompakt, abgerundet, ohne Leerraum.
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surfaceContainerLowest,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TimerWheelLabel("Stunden", Modifier.weight(1f))
+                        Spacer(Modifier.width(18.dp))
+                        TimerWheelLabel("Minuten", Modifier.weight(1f))
+                        Spacer(Modifier.width(18.dp))
+                        TimerWheelLabel("Sekunden", Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TimerWheelColumn(
+                            value = hours,
+                            maximum = TIMER_MAX_HOURS,
+                            jumpStamp = jumpStamp,
+                            jumpTarget = jumpHours,
+                            onValueChange = { hours = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                        WheelColon()
+                        TimerWheelColumn(
+                            value = minutes,
+                            maximum = TIMER_MAX_MINUTES,
+                            jumpStamp = jumpStamp,
+                            jumpTarget = jumpMinutes,
+                            onValueChange = { minutes = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                        WheelColon()
+                        TimerWheelColumn(
+                            value = seconds,
+                            maximum = TIMER_MAX_SECONDS_FIELD,
+                            jumpStamp = jumpStamp,
+                            jumpTarget = jumpSeconds,
+                            onValueChange = { seconds = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
+            Spacer(Modifier.height(14.dp))
             Text(
-                text = entry.description.ifBlank { stringResource(R.string.market_plugin_no_description) },
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline
+                text = "Vorlagen",
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
             )
-            Text(
-                text = stringResource(
-                    R.string.market_plugin_meta,
-                    entry.version,
-                    if (entry.size > 0) pluginSizeText(entry.size) else stringResource(R.string.market_plugin_size_unknown),
-                ),
-                fontSize = 12.sp,
-            )
-            if (installedVersion != null) {
-                Text(
-                    text = stringResource(R.string.market_plugin_installed_version, installedVersion),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-            if (installed?.running == true) {
-                Text(
-                    text = stringResource(R.string.plugins_state_active),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Text(
-                text = stringResource(R.string.market_plugin_source, sourceText) +
-                    if (entry.bundled) " · " + stringResource(R.string.market_plugin_bundled) else "",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
-            if (entry.permissions.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.market_plugin_no_permissions),
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            } else {
+            Spacer(Modifier.height(8.dp))
+            TIMER_PRESETS.chunked(2).forEachIndexed { index, rowPresets ->
+                if (index > 0) Spacer(Modifier.height(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    entry.permissions.forEach { permission ->
+                    rowPresets.forEach { preset ->
+                        val selected = total == preset
                         Surface(
+                            onClick = {
+                                val h = preset / 3600
+                                val m = (preset % 3600) / 60
+                                val s = preset % 60
+                                hours = h
+                                minutes = m
+                                seconds = s
+                                jumpHours = h
+                                jumpMinutes = m
+                                jumpSeconds = s
+                                jumpStamp++
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                            color = if (selected) colors.secondaryContainer else colors.surfaceContainerHigh,
+                            contentColor = if (selected) colors.onSecondaryContainer else colors.onSurface,
+                            modifier = Modifier.weight(1f),
                         ) {
                             Text(
-                                text = permission,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                text = formatTimerClock(preset),
+                                modifier = Modifier.padding(vertical = 11.dp),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                             )
                         }
                     }
                 }
             }
-            when (state) {
-                PluginMarketState.INSTALLED -> Unit
-                PluginMarketState.UPDATE -> TextButton(
-                    enabled = !busy && !offline,
-                    onClick = onUpdate,
-                    modifier = Modifier.align(Alignment.End),
-                ) {
-                    // Paket wird geladen: Dauer real, Fortschritt unbekannt.
-                    if (busyKey == "update:${entry.id}") {
-                        ExpressiveButtonSpinner()
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.plugin_action_update))
-                }
-                PluginMarketState.AVAILABLE -> TextButton(
-                    enabled = !busy && !offline,
-                    onClick = onInstall,
-                    modifier = Modifier.align(Alignment.End),
-                ) {
-                    if (busyKey == "install:${entry.id}") {
-                        ExpressiveButtonSpinner()
-                    } else {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.plugins_install))
+            Spacer(Modifier.height(14.dp))
+            Button(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onConfirm(hours, minutes, seconds)
+                },
+                enabled = !busy && valid,
+                shape = RoundedCornerShape(28.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(R.string.timer_start),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.timer_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { onDismiss(hours, minutes, seconds) }) {
+                    Icon(Icons.Default.Close, contentDescription = "Schließen")
                 }
             }
         }
     }
 }
+
+@Composable
+private fun TimerWheelLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        modifier = modifier,
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun WheelColon() {
+    Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text = ":",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
 /**
- * Aktionsseite Plugins: 2-Spalten-Kachelraster der lokalen Plugins des Agenten.
- *
- * Jede Kachel oeffnet eine Detailseite (Start/Stop, Entfernen, Ausgabe). Dazu
- * kommen zwei Sonderkacheln ohne JS-Plugin - Steam und Spiele-Optimierung -,
- * weil beide einen eigenen Bereich mit eigener Seite haben. Der Marktplatz-
- * Katalog bleibt als Liste unter dem Raster.
+ * Durchgehend wischbares Zahlenrad wie beim Samsung-Timer: folgt dem Finger,
+ * laeuft mit Schwerkraft aus, rastet in der Mitte ein, skaliert und blendet
+ * die Nachbarzahlen ab. Jede neue Mittelzahl gibt einen Haptik-Tick.
  */
+@Composable
+private fun TimerWheelColumn(
+    value: Int,
+    maximum: Int,
+    jumpStamp: Int,
+    jumpTarget: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val count = maximum + 1
+    val loops = 400
+    val middleStart = (loops / 2) * count
+    val valuesEnd = loops * count
+    val rowHeight = 64.dp
+    val rowHeightPx = with(LocalDensity.current) { rowHeight.toPx() }
+    val state = rememberLazyListState(
+        initialFirstVisibleItemIndex = middleStart + value.coerceIn(0, maximum),
+    )
+    val flingBehavior = rememberSnapFlingBehavior(lazyListState = state, snapPosition = SnapPosition.Center)
+    val haptics = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
+    val currentValue by rememberUpdatedState(value)
+    val currentOnChange by rememberUpdatedState(onValueChange)
+    var programmatic by remember { mutableStateOf(false) }
+
+    val centeredItem by remember(state, count, valuesEnd) {
+        derivedStateOf {
+            val layout = state.layoutInfo
+            val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
+            layout.visibleItemsInfo
+                .filter { it.index in 1..valuesEnd }
+                .minByOrNull { item -> kotlin.math.abs(item.offset + item.size / 2f - center) }
+        }
+    }
+    val centeredValue = centeredItem?.let { (it.index - 1) % count }
+
+    LaunchedEffect(centeredValue) {
+        val centered = centeredValue ?: return@LaunchedEffect
+        if (programmatic || centered == currentValue) return@LaunchedEffect
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        currentOnChange(centered)
+    }
+
+    // Schnellwahl: Rad gleitet zum Zielwert statt zu springen.
+    LaunchedEffect(jumpStamp) {
+        if (jumpStamp == 0 || jumpTarget < 0) return@LaunchedEffect
+        val target = jumpTarget.coerceIn(0, maximum)
+        val centered = centeredItem ?: return@LaunchedEffect
+        val current = (centered.index - 1) % count
+        if (current == target) return@LaunchedEffect
+        var delta = target - current
+        if (delta > count / 2) delta -= count
+        if (delta < -count / 2) delta += count
+        val targetIndex = (centered.index + delta).coerceIn(1, valuesEnd)
+        programmatic = true
+        try {
+            state.animateScrollToItem(targetIndex - 1)
+        } finally {
+            programmatic = false
+        }
+        if (currentValue != target) currentOnChange(target)
+    }
+
+    LazyColumn(
+        state = state,
+        flingBehavior = flingBehavior,
+        modifier = modifier.height(rowHeight * 3),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        item { Spacer(Modifier.height(rowHeight)) }
+        items(count = valuesEnd) { valueIndex ->
+            val fullIndex = valueIndex + 1
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(rowHeight)
+                    .graphicsLayer {
+                        val layout = state.layoutInfo
+                        val info = layout.visibleItemsInfo.firstOrNull { it.index == fullIndex }
+                        if (info != null) {
+                            val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
+                            val distance = kotlin.math.abs(info.offset + info.size / 2f - center) / rowHeightPx
+                            val scale = (1f - 0.30f * distance).coerceIn(0.68f, 1f)
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = (1f - 0.55f * distance).coerceIn(0.12f, 1f)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = (valueIndex % count).toString().padStart(2, '0'),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.primary,
+                )
+            }
+        }
+        item { Spacer(Modifier.height(rowHeight)) }
+    }
+}
+
 /**
  * Offline-Hinweis (P2): zeigt den Zeitpunkt des letzten gespeicherten Stands,
  * sonst, dass noch gar nichts gespeichert ist. [hint] nennt, was ohne PC nicht geht.
  */
 @Composable
-private fun OfflineNotice(cachedAt: Long?, hint: String) {
+internal fun OfflineNotice(cachedAt: Long?, hint: String) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -4591,111 +4189,9 @@ private fun OfflineNotice(cachedAt: Long?, hint: String) {
     }
 }
 
-@Composable
-private fun PluginsPage(
-    plugins: List<PluginInfo>,
-    pluginCatalog: List<PluginCatalogEntry>,
-    busy: Boolean,
-    loading: Boolean,
-    busyKey: String?,
-    offline: Boolean,
-    cachedAt: Long?,
-    onRefresh: () -> Unit,
-    onOpenPlugin: (PluginInfo) -> Unit,
-    onInstall: (PluginCatalogEntry) -> Unit,
-    onUpdate: (PluginCatalogEntry) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val running = plugins.count { it.running }
-    val summary = when {
-        plugins.isEmpty() -> stringResource(R.string.plugins_empty)
-        running > 0 -> stringResource(R.string.tile_plugins_active, plugins.size, running)
-        else -> stringResource(R.string.tile_plugins_count, plugins.size)
-    }
-    // Listenlayout wie im Entwurf: grosse Kennzahl oben, darunter gruppierte
-    // Zeilen statt eines Kachelrasters.
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        ExpressiveFeature {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.plugins_section_title), style = MaterialTheme.typography.bodySmall)
-                    Text(summary, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                }
-                ExpressiveRefreshButton(
-                    loading = loading,
-                    enabled = !busy,
-                    onClick = onRefresh,
-                    contentDescription = stringResource(R.string.plugins_refresh),
-                    containerColor = colors.surfaceContainerHigh,
-                    contentColor = colors.onSurface,
-                )
-            }
-        }
-
-        if (offline) {
-            OfflineNotice(cachedAt = cachedAt, hint = stringResource(R.string.cache_hint_plugins))
-        }
-
-        if (plugins.isEmpty()) {
-            ExpressiveBox {
-                if (loading) {
-                    ExpressiveLoading(stringResource(R.string.plugins_loading))
-                } else {
-                    Text(
-                        text = stringResource(R.string.plugins_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            ExpressiveBox {
-                plugins.forEachIndexed { index, plugin ->
-                    if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                    ExpressiveRow(
-                        icon = Icons.Default.Build,
-                        title = plugin.name,
-                        subtitle = stringResource(
-                            R.string.plugins_tile_status,
-                            pluginStateText(plugin),
-                            pluginKindLabel(plugin),
-                        ),
-                        onClick = { onOpenPlugin(plugin) },
-                        trailing = { StatusDot(color = pluginDotColor(plugin), pulsing = plugin.running) },
-                    )
-                }
-            }
-        }
-
-        if (pluginCatalog.isNotEmpty()) {
-            ExpressiveHeading(stringResource(R.string.plugins_catalog_title))
-            pluginCatalog.forEach { entry ->
-                PluginCatalogRow(
-                    entry = entry,
-                    plugins = plugins,
-                    busy = busy,
-                    busyKey = busyKey,
-                    onInstall = { onInstall(entry) },
-                    onUpdate = { onUpdate(entry) },
-                )
-            }
-        }
-    }
-}
-
 /** Zustand eines Plugins als Text (Aktiv/Bereit/Fehlt) fuer Kachel und Detailseite. */
 @Composable
-private fun pluginStateText(plugin: PluginInfo): String = when {
+internal fun pluginStateText(plugin: PluginInfo): String = when {
     !plugin.installed -> stringResource(R.string.plugins_state_missing)
     plugin.running && plugin.uptime > 0 ->
         stringResource(R.string.plugins_state_active_since, fmtDuration(plugin.uptime))
@@ -4724,6 +4220,7 @@ private fun PluginDetailPage(
     plugin: PluginInfo?,
     output: String,
     busy: Boolean,
+    offline: Boolean,
     loading: Boolean,
     busyKey: String?,
     autoClose: Boolean,
@@ -4754,10 +4251,23 @@ private fun PluginDetailPage(
         }
         return
     }
-    val autoCloseHint = if (autoClose) {
-        stringResource(R.string.plugins_auto_close_off)
-    } else {
-        stringResource(R.string.plugins_auto_close_on)
+    val canChange = !busy && !offline && !loading
+    var confirmRemove by remember(plugin.id) { mutableStateOf(false) }
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text(stringResource(R.string.market_remove_title, plugin.name)) },
+            text = { Text(stringResource(R.string.market_remove_body)) },
+            confirmButton = {
+                TextButton(enabled = canChange && plugin.removable, onClick = {
+                    confirmRemove = false
+                    onRemove()
+                }) { Text(stringResource(R.string.plugins_remove), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.settings_reset_cancel)) }
+            },
+        )
     }
     val containerColor by animateColorAsState(
         targetValue = if (plugin.running) {
@@ -4776,6 +4286,7 @@ private fun PluginDetailPage(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (offline) Text(stringResource(R.string.market_load_failed))
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = containerColor,
@@ -4788,7 +4299,7 @@ private fun PluginDetailPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = plugin.name,
-                        fontSize = 17.sp,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
                     )
@@ -4856,9 +4367,9 @@ private fun PluginDetailPage(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (plugin.running) {
                 Button(
-                    enabled = !busy,
+                    enabled = canChange,
                     onClick = onStop,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
                     if (busyKey == "stop:${plugin.id}") {
                         ExpressiveButtonSpinner()
@@ -4868,9 +4379,9 @@ private fun PluginDetailPage(
                 }
             } else {
                 Button(
-                    enabled = !busy && plugin.installed,
+                    enabled = canChange && plugin.installed,
                     onClick = onStart,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
                     if (busyKey == "start:${plugin.id}") {
                         ExpressiveButtonSpinner()
@@ -4879,10 +4390,11 @@ private fun PluginDetailPage(
                     Text(stringResource(R.string.plugins_start))
                 }
             }
-            if (plugin.installed && !plugin.builtin) {
+            if (plugin.removable) {
                 OutlinedButton(
-                    enabled = !busy,
-                    onClick = onRemove,
+                    enabled = canChange,
+                    onClick = { confirmRemove = true },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     if (busyKey == "remove:${plugin.id}") {
                         ExpressiveButtonSpinner()
@@ -4897,11 +4409,11 @@ private fun PluginDetailPage(
         SettingsGroup {
             SettingsSwitchRow(
                 icon = Icons.Default.Build,
-                title = stringResource(R.string.plugins_auto_close),
-                subtitle = autoCloseHint,
-                checked = !autoClose,
+                title = stringResource(R.string.set_plugins_autoclose),
+                subtitle = stringResource(R.string.set_plugins_autoclose_sub),
+                checked = autoClose,
                 enabled = true,
-                onCheckedChange = { keepOpen -> onAutoCloseChange(!keepOpen) },
+                onCheckedChange = onAutoCloseChange,
             )
         }
 
@@ -4910,7 +4422,7 @@ private fun PluginDetailPage(
             PluginSettingsSection(
                 schema = settingsSchema,
                 values = settingsValues,
-                busy = busy,
+                busy = !canChange,
                 saving = busyKey == "settings:${plugin.id}",
                 notice = settingsNotice,
                 error = settingsError,
@@ -5204,353 +4716,6 @@ private fun pluginNumberErrorText(field: PluginSettingField, error: PluginNumber
         )
     }
 
-/** Zeile im Plugin-Katalog: Name, Beschreibung, Installieren-/Aktualisieren-Knopf. */
-@Composable
-private fun PluginCatalogRow(
-    entry: PluginCatalogEntry,
-    plugins: List<PluginInfo>,
-    busy: Boolean,
-    busyKey: String? = null,
-    onInstall: () -> Unit,
-    onUpdate: () -> Unit,
-) {
-    val installedPlugin = plugins.firstOrNull { it.id == entry.id }
-    val installedVersion = installedPlugin?.version.orEmpty()
-    val updateAvailable = entry.installed && installedPlugin != null &&
-        (entry.version.toIntOrNull() ?: 0) > (installedVersion.toIntOrNull() ?: 0)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = entry.name, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(
-                text = entry.description.ifBlank { "Plugin fuer den PC-Agenten." },
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
-            if (updateAvailable) {
-                Text(
-                    text = stringResource(
-                        R.string.plugin_update_hint,
-                        installedVersion,
-                        entry.version,
-                    ),
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                    maxLines = 1,
-                )
-            }
-        }
-        if (entry.installed && !updateAvailable) {
-            Text(
-                text = stringResource(R.string.plugins_installed),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-        } else if (updateAvailable) {
-            // Installation/Update laden ein Paket aus dem Store: echte Dauer,
-            // aber kein gemeldeter Fortschritt -> unbestimmter Indikator am Knopf.
-            val updating = busyKey == "update:${entry.id}"
-            TextButton(
-                enabled = !busy,
-                onClick = onUpdate
-            ) {
-                if (updating) {
-                    ExpressiveButtonSpinner()
-                } else {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.plugin_action_update))
-            }
-        } else {
-            val installing = busyKey == "install:${entry.id}"
-            TextButton(
-                enabled = !busy,
-                onClick = onInstall
-            ) {
-                if (installing) {
-                    ExpressiveButtonSpinner()
-                } else {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.plugins_install))
-            }
-        }
-    }
-}
-
-/**
- * Karte fuer ein Markt-Modul: erscheint gestaffelt (Kaskade) und animiert
- * die Auswahl-Farbe wie die Profil-Karten. Ein Tipp oeffnet die Detailseite.
- * Module, deren Feature-Code die App noch nicht kennt (SUPPORTED_MODULES),
- * zeigen einen Hinweis statt Buttons. Ist der Katalog neuer als die gemerkte
- * Version, erscheint "Update verfuegbar" plus Knopf (Phase F5).
- */
-@Composable
-private fun ModuleCard(
-    module: CatalogModule,
-    isInstalled: Boolean,
-    installedVersion: Int?,
-    index: Int,
-    busy: Boolean,
-    onOpen: () -> Unit,
-    onInstall: () -> Unit,
-    onUninstall: () -> Unit,
-    onUpdate: () -> Unit,
-) {
-    val updateAvailable = moduleUpdateAvailable(module, installedVersion)
-    val newerThanCatalog = catalogOlderThanInstalled(module, installedVersion)
-    Appearing(index = index) {
-        val containerColor by animateColorAsState(
-            targetValue = if (isInstalled) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            animationSpec = tween(320, easing = FastOutSlowInEasing),
-            label = "moduleCardColor"
-        )
-        Card(
-            onClick = onOpen,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = containerColor)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = module.name,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (module.version > 1 || isInstalled) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest
-                            ) {
-                                Text(
-                                    text = if (isInstalled) "installiert" else "v${module.version}",
-                                    fontSize = 10.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = module.description.ifBlank { "Zusaetzliches PC-Modul." },
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    if (updateAvailable) ModuleUpdateBadge()
-                    if (newerThanCatalog) {
-                        Text(
-                            text = stringResource(R.string.module_newer_than_catalog),
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                    if (module.id !in SUPPORTED_MODULES) {
-                        Text(
-                            text = stringResource(R.string.module_unsupported_hint),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                }
-                when {
-                    module.id !in SUPPORTED_MODULES -> Unit // Hinweis genuegt
-                    // Update zuerst: das Modul bleibt installiert, die Version wandert.
-                    updateAvailable -> TextButton(enabled = !busy, onClick = onUpdate) {
-                        Text(stringResource(R.string.module_action_update))
-                    }
-                    isInstalled -> TextButton(enabled = !busy, onClick = onUninstall) {
-                        Text(stringResource(R.string.module_action_uninstall))
-                    }
-                    else -> TextButton(enabled = !busy, onClick = onInstall) {
-                        Text(stringResource(R.string.module_action_install))
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Kleiner Hinweis "Update verfuegbar" - auf der Karte und in der Detailseite. */
-@Composable
-private fun ModuleUpdateBadge() {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.tertiaryContainer
-    ) {
-        Text(
-            text = stringResource(R.string.module_update_available),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onTertiaryContainer,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-        )
-    }
-}
-
-/**
- * Detailseite eines Markt-Moduls: Name, Beschreibung, Katalogversion, Status
- * ("Installiert (vN)" / "Nicht installiert"), was das Modul freischaltet und
- * genau eine Aktion (Installieren, Entfernen, Aktualisieren). Ist der Katalog
- * aelter als die Installation, gibt es bewusst keinen Knopf zum Zurueck.
- */
-@Composable
-private fun ModuleDetailPage(
-    module: CatalogModule?,
-    installed: Boolean,
-    installedVersion: Int?,
-    supported: Boolean,
-    busy: Boolean,
-    onInstall: () -> Unit,
-    onUninstall: () -> Unit,
-    onUpdate: () -> Unit,
-) {
-    if (module == null) {
-        // Modul ist aus dem Katalog verschwunden - kein Absturz, nur Hinweis.
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-            Text(
-                text = stringResource(R.string.module_detail_missing),
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
-        return
-    }
-    val updateAvailable = moduleUpdateAvailable(module, installedVersion)
-    val newerThanCatalog = catalogOlderThanInstalled(module, installedVersion)
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text(
-            text = module.name,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Text(
-            text = module.description.ifBlank { "Zusaetzliches PC-Modul." },
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        // Status und Versionen: was ist installiert, was bietet der Katalog?
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = if (installed) {
-                        stringResource(
-                            R.string.module_status_installed,
-                            installedVersion ?: MODULE_VERSION_FALLBACK
-                        )
-                    } else {
-                        stringResource(R.string.module_status_not_installed)
-                    },
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = stringResource(R.string.module_catalog_version, module.version),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-        }
-
-        Text(
-            text = stringResource(R.string.module_features_title),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.outline
-        )
-        Text(text = moduleFeatureText(module.id), fontSize = 14.sp)
-
-        if (updateAvailable) {
-            ModuleUpdateBadge()
-            Text(
-                text = stringResource(
-                    R.string.module_update_hint,
-                    module.version,
-                    installedVersion ?: MODULE_VERSION_FALLBACK
-                ),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
-        }
-        if (newerThanCatalog) {
-            Text(
-                text = stringResource(R.string.module_newer_than_catalog),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
-        }
-        if (!supported) {
-            Text(
-                text = stringResource(R.string.module_unsupported_hint),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.tertiary
-            )
-        }
-
-        when {
-            !supported -> Unit // Feature-Code fehlt noch, deshalb kein Knopf
-            updateAvailable -> Button(
-                onClick = onUpdate,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp)
-            ) { Text(stringResource(R.string.module_action_update)) }
-            installed -> OutlinedButton(
-                onClick = onUninstall,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp)
-            ) { Text(stringResource(R.string.module_action_remove)) }
-            else -> Button(
-                onClick = onInstall,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp)
-            ) { Text(stringResource(R.string.module_action_install)) }
-        }
-
-        Text(
-            text = stringResource(R.string.module_detail_hint),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline
-        )
-    }
-}
-
 @Composable
 private fun PlanTab(
     activePlan: String,
@@ -5641,1406 +4806,6 @@ private fun PlanTab(
     }
 }
 
-/**
- * Karte fuer ein PC-Profil: erscheint gestaffelt (Kaskade) und animiert die
- * Auswahl-Farbe weich. "deletable" verhindert das Loeschen der letzten Karte.
- */
-@Composable
-private fun ProfileCard(
-    profile: Profile,
-    isActive: Boolean,
-    index: Int,
-    deletable: Boolean,
-    onSwitch: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Appearing(index = index) {
-        val containerColor by animateColorAsState(
-            targetValue = if (isActive) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            animationSpec = tween(320, easing = FastOutSlowInEasing),
-            label = "profileCardColor"
-        )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = containerColor)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = profile.name + if (isActive) " (aktiv)" else "",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (profile.isComplete) {
-                            "${profile.host}:${profile.port}"
-                        } else {
-                            "noch nicht eingerichtet"
-                        },
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-                if (!isActive) {
-                    TextButton(onClick = onSwitch) { Text("Aktivieren") }
-                }
-                if (deletable) {
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = stringResource(R.string.delete_profile),
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private enum class SettingsDestination(
-    val title: String,
-    val subtitle: String,
-) {
-    PROFILE("PC-Profile", "Verbindung und Geräte verwalten"),
-    APPEARANCE("Darstellung", "Farbschema und Aktualisierung"),
-    HISTORY("Verlauf", "Aufbewahrung und Logzeilen"),
-    LIVE_CARD("Live-Karte", "Statusleisten-Benachrichtigung"),
-    RESET("Zurücksetzen", "Einstellungen zurücksetzen"),
-    BACKUP("Sicherung", "Einstellungen exportieren/importieren"),
-    ABOUT("Über die App", "Version, Aktualisierungen und weitere Informationen"),
-}
-
-@Composable
-private fun SettingsTab(
-    profiles: List<Profile>,
-    active: Profile,
-    busy: Boolean,
-    settings: AppSettings,
-    installedModules: Set<String>,
-    onSettingsChange: (AppSettings) -> Unit,
-    onModulesChange: (Set<String>) -> Unit,
-    versionName: String,
-    onSwitch: (String) -> Unit,
-    onAdd: () -> Unit,
-    onDelete: (String) -> Unit,
-    onSave: (Profile) -> Unit,
-    onTestConnection: () -> Unit,
-    onOpenPlugins: () -> Unit,
-    onBack: () -> Unit,
-) {
-    var destination by remember { mutableStateOf<SettingsDestination?>(null) }
-
-    var name by remember(active) { mutableStateOf(active.name) }
-    var host by remember(active) { mutableStateOf(active.host) }
-    var port by remember(active) { mutableStateOf(active.port) }
-    var miniPort by remember(active) { mutableStateOf(active.miniPort) }
-    var user by remember(active) { mutableStateOf(active.user) }
-    var pass by remember(active) { mutableStateOf(active.pass) }
-    var mac by remember(active) { mutableStateOf(active.mac) }
-    var broadcast by remember(active) { mutableStateOf(active.broadcast) }
-    var defaultDelay by remember(active) { mutableStateOf(active.defaultDelay) }
-    var showPass by remember { mutableStateOf(false) }
-    var macError by remember(active) { mutableStateOf<String?>(null) }
-    var scanError by remember { mutableStateOf<String?>(null) }
-    var showScanner by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf(false) }
-    var resetArea by remember { mutableStateOf<SettingsArea?>(null) }
-    var resetNotice by remember { mutableStateOf<SettingsArea?>(null) }
-    var fileNotice by remember { mutableIntStateOf(0) }
-    var importError by remember { mutableStateOf<String?>(null) }
-    var pendingImport by remember { mutableStateOf<SettingsImportResult.Ok?>(null) }
-    var pendingExport by remember { mutableStateOf("") }
-    val valid = host.isNotBlank() && isValidPort(port)
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-
-    BackHandler(enabled = destination != null) { destination = null }
-    BackHandler(enabled = showScanner) { showScanner = false }
-
-    // G3 Export: System-Dateidialog (SAF), kein Speicher-Recht noetig.
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri == null) {
-            fileNotice = R.string.settings_backup_export_cancelled
-        } else {
-            val text = pendingExport
-            scope.launch {
-                val written = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val out = context.contentResolver.openOutputStream(uri)
-                            ?: return@runCatching false
-                        out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                        true
-                    }.getOrDefault(false)
-                }
-                fileNotice = if (written) {
-                    R.string.settings_backup_export_done
-                } else {
-                    R.string.settings_backup_export_failed
-                }
-            }
-        }
-    }
-
-    // G3 Import: tolerant lesen (parseSettingsImport); Profile bleiben aussen vor.
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) {
-            fileNotice = R.string.settings_backup_import_cancelled
-        } else {
-            scope.launch {
-                val body = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)
-                            ?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                }
-                if (body == null) {
-                    importError = context.getString(R.string.settings_backup_import_unreadable)
-                } else when (val result = parseSettingsImport(body)) {
-                    is SettingsImportResult.Ok -> pendingImport = result
-                    is SettingsImportResult.Failed -> importError = context.getString(
-                        when (result.error) {
-                            SettingsImportError.WRONG_VERSION -> R.string.settings_backup_import_version
-                            else -> R.string.settings_backup_import_invalid
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showScanner) {
-        QrScannerScreen(
-            title = "QR-Code vom PC scannen",
-            onResult = { raw ->
-                showScanner = false
-                val pairing = parsePcSetupQr(raw)
-                if (pairing == null) {
-                    scanError = context.getString(R.string.qr_scan_invalid)
-                } else {
-                    name = pairing.name
-                    host = pairing.host
-                    port = pairing.port.toString()
-                    pairing.user?.let { user = it }
-                    pairing.password?.let { pass = it }
-                    scanError = null
-                    saved = false
-                }
-            },
-            onClose = { showScanner = false },
-        )
-        return
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        val page = destination
-        if (page == null) {
-            SettingsOverview(
-                active = active,
-                busy = busy,
-                settings = settings,
-                versionName = versionName,
-                profiles = profiles,
-                modules = installedModules,
-                onOpenPage = { destination = it },
-                onOpenPlugins = onOpenPlugins,
-                onTestConnection = onTestConnection,
-                onSettingsChange = onSettingsChange,
-                onModulesChange = onModulesChange,
-                onBack = onBack,
-            )
-        } else {
-            SettingsPageHeader(
-                title = page.title,
-                subtitle = page.subtitle,
-                onBack = { destination = null },
-            )
-
-            when (page) {
-                SettingsDestination.PROFILE -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = "Gespeicherte PCs",
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-
-                        profiles.forEachIndexed { index, profile ->
-                            ProfileCard(
-                                profile = profile,
-                                isActive = profile.id == active.id,
-                                index = index,
-                                deletable = profiles.size > 1,
-                                onSwitch = { onSwitch(profile.id) },
-                                onDelete = { onDelete(profile.id) },
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onAdd,
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("PC hinzufügen")
-                        }
-
-                        SettingsDetailCard {
-                            Text(
-                                text = "Profil bearbeiten: " + active.name,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedButton(
-                                onClick = { scanError = null; showScanner = true },
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                                shape = RoundedCornerShape(16.dp),
-                            ) {
-                                Text("QR-Code vom PC scannen")
-                            }
-                            Text(
-                                text = stringResource(R.string.qr_settings_import_hint),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.outline,
-                            )
-                            scanError?.let {
-                                Text(text = it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                            }
-                            OutlinedTextField(
-                                value = name,
-                                onValueChange = { name = it; saved = false },
-                                label = { Text("Name") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = host,
-                                onValueChange = { host = it; saved = false },
-                                label = { Text("IP des PCs") },
-                                placeholder = { Text("192.168.1.100") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = port,
-                                onValueChange = { port = it; saved = false },
-                                label = { Text("Port") },
-                                singleLine = true,
-                                isError = !isValidPort(port),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = miniPort,
-                                onValueChange = { miniPort = it.filter(Char::isDigit); saved = false },
-                                label = { Text(stringResource(R.string.settings_mini_port)) },
-                                supportingText = { Text(stringResource(R.string.settings_mini_port_hint)) },
-                                singleLine = true,
-                                isError = !isValidMiniPort(miniPort),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = user,
-                                onValueChange = { user = it; saved = false },
-                                label = { Text("Benutzername") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = pass,
-                                onValueChange = { pass = it; saved = false },
-                                label = { Text("Passwort") },
-                                singleLine = true,
-                                visualTransformation = if (showPass) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                trailingIcon = {
-                                    TextButton(onClick = { showPass = !showPass }) {
-                                        Text(if (showPass) "Verbergen" else "Anzeigen", fontSize = 12.sp)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = mac,
-                                onValueChange = { mac = it; macError = null; saved = false },
-                                label = { Text("MAC-Adresse (für WoL)") },
-                                placeholder = { Text("AA:BB:CC:DD:EE:FF") },
-                                singleLine = true,
-                                isError = macError != null,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            macError?.let {
-                                Text(text = it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                            }
-                            OutlinedTextField(
-                                value = broadcast,
-                                onValueChange = { broadcast = it; saved = false },
-                                label = { Text("Broadcast-Adresse (WoL)") },
-                                placeholder = { Text("255.255.255.255") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Standard-Timer beim Herunterfahren",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            DelayChips(
-                                selected = defaultDelay,
-                                onSelect = { defaultDelay = it; saved = false },
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                if (!isValidMac(mac)) {
-                                    macError = "Format: AA:BB:CC:DD:EE:FF"
-                                } else {
-                                    macError = null
-                                    onSave(
-                                        active.copy(
-                                            name = name.trim().ifBlank { "PC" },
-                                            host = host.trim(),
-                                            port = port.trim(),
-                                            miniPort = miniPort.trim(),
-                                            user = user.trim(),
-                                            pass = pass,
-                                            mac = mac.trim(),
-                                            broadcast = broadcast.trim().ifBlank { "255.255.255.255" },
-                                            defaultDelay = defaultDelay,
-                                        ),
-                                    )
-                                    saved = true
-                                }
-                            },
-                            enabled = valid,
-                            modifier = Modifier.fillMaxWidth().height(54.dp),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Text(stringResource(R.string.save_changes), fontSize = 16.sp)
-                        }
-                        if (saved) {
-                            Text(
-                                text = "Profil gespeichert.",
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onTestConnection,
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            if (busy) {
-                                LoadingIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                                                    )
-                                Spacer(modifier = Modifier.width(8.dp))
-                            }
-                            Text(stringResource(R.string.test_connection), fontSize = 15.sp)
-                        }
-                        Text(
-                            text = "Zugangsdaten einmalig in der Web-Oberfläche am PC anlegen: http://localhost:8000/",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
-                }
-
-                SettingsDestination.APPEARANCE -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SettingsDetailCard {
-                            Text("Hell / Dunkel", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Wähle, ob PC Steuerung dem System folgt oder immer hell bzw. dunkel bleibt.",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ThemeMode.entries.forEach { mode ->
-                                    FilterChip(
-                                        selected = settings.themeMode == mode,
-                                        onClick = { onSettingsChange(settings.copy(themeMode = mode)) },
-                                        label = { Text(themeModeLabel(mode)) },
-                                    )
-                                }
-                            }
-                        }
-
-                        SettingsDetailCard {
-                            Text(
-                                stringResource(R.string.settings_palette),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                stringResource(R.string.settings_palette_sub),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            // Drei Chips passen auf schmalen Screens nicht in eine
-                            // Zeile: FlowRow bricht sauber um statt rechts abzuschneiden.
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                PaletteMode.entries.forEach { palette ->
-                                    FilterChip(
-                                        selected = settings.paletteMode == palette,
-                                        onClick = { onSettingsChange(settings.copy(paletteMode = palette)) },
-                                        label = { Text(paletteModeLabel(palette)) },
-                                    )
-                                }
-                            }
-                        }
-
-                        SettingsDetailCard {
-                            Text(
-                                "Akzentfarbe",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                stringResource(R.string.settings_accent_color_sub),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            // Zwei Reihen: die fuenf Chips sind zusammen breiter als
-                            // das Karten-Innere und wuerden sonst umbrechen/ueberlaufen.
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    AccentColor.entries.take(3).forEach { color ->
-                                        FilterChip(
-                                            selected = settings.accentColor == color,
-                                            onClick = { onSettingsChange(settings.copy(accentColor = color)) },
-                                            label = { Text(accentColorLabel(color)) },
-                                        )
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    AccentColor.entries.drop(3).forEach { color ->
-                                        FilterChip(
-                                            selected = settings.accentColor == color,
-                                            onClick = { onSettingsChange(settings.copy(accentColor = color)) },
-                                            label = { Text(accentColorLabel(color)) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (settings.paletteMode != PaletteMode.MATERIAL_YOU) SettingsDetailCard {
-                            Text(
-                                stringResource(R.string.settings_tile_columns),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                stringResource(R.string.settings_tile_columns_sub),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(2 to stringResource(R.string.settings_tile_columns_2), 3 to stringResource(R.string.settings_tile_columns_3)).forEach { (columns, label) ->
-                                    FilterChip(
-                                        selected = settings.tileColumns == columns,
-                                        onClick = { onSettingsChange(settings.copy(tileColumns = columns)) },
-                                        label = { Text(label) },
-                                    )
-                                }
-                            }
-                        }
-
-                        SettingsDetailCard {
-                            Text(
-                                "Status-Aktualisierung",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                "Wie oft die App den PC-Status abfragt. Ein größeres Intervall spart Akku und Daten.",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                AppSettingsStore.REFRESH_CHOICES.forEach { seconds ->
-                                    FilterChip(
-                                        selected = settings.refreshSeconds == seconds,
-                                        onClick = {
-                                            onSettingsChange(settings.copy(refreshSeconds = seconds))
-                                        },
-                                        label = { Text("$seconds s") },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                SettingsDestination.HISTORY -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SettingsDetailCard {
-                            Text(
-                                stringResource(R.string.settings_history_lines),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                stringResource(R.string.settings_history_hint),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                HISTORY_LINES_CHOICES.forEach { lines ->
-                                    FilterChip(
-                                        selected = settings.historyLines == lines,
-                                        onClick = {
-                                            onSettingsChange(settings.copy(historyLines = lines))
-                                        },
-                                        label = {
-                                            Text(
-                                                stringResource(R.string.settings_history_value, lines),
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        SettingsDetailCard {
-                            Text(
-                                stringResource(R.string.settings_history_rotate_title),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                stringResource(R.string.settings_history_rotate),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(24.dp))
-                    }
-                }
-
-SettingsDestination.LIVE_CARD -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SettingsDetailCard {
-                            Text("Live-Karte in der Statusleiste", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Dauerkarte \"PC ist an\" mit Herunterfahren/Ruhezustand-Knöpfen.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Dauerkarte", subtitle = "PC ist an", checked = settings.onlineCard, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(onlineCard = it)) }, horizontalPadding = 0.dp)
-                        }
-                        SettingsDetailCard {
-                            Text("Live-Benachrichtigungen", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Downloads", subtitle = "", checked = settings.liveDownloads, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveDownloads = it)) }, horizontalPadding = 0.dp)
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Countdown", subtitle = "", checked = settings.liveCountdown, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveCountdown = it)) }, horizontalPadding = 0.dp)
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Warnungen", subtitle = "", checked = settings.liveWarnings, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveWarnings = it)) }, horizontalPadding = 0.dp)
-                            SettingsSwitchRow(icon = Icons.Default.Build, title = "Startphase", subtitle = "", checked = settings.liveStarting, enabled = true, onCheckedChange = { onSettingsChange(settings.copy(liveStarting = it)) }, horizontalPadding = 0.dp)
-                        }
-                        Spacer(modifier = Modifier.height(24.dp))
-                    }
-                }
-
-                SettingsDestination.RESET -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SettingsDetailCard {
-                            Text("Zurücksetzen", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Setzt nur die App-Einstellungen zurück, keine Profile.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            listOf(
-                                SettingsArea.APPEARANCE to stringResource(R.string.settings_area_appearance),
-                                SettingsArea.CONTROL to stringResource(R.string.settings_area_control),
-                                SettingsArea.LIVE_CARD to stringResource(R.string.settings_area_live_card),
-                                SettingsArea.HISTORY to stringResource(R.string.settings_area_history),
-                            ).forEach { (area, label) ->
-                                Button(
-                                    onClick = { resetArea = area },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                                ) {
-                                    Text(stringResource(R.string.settings_reset), fontSize = 15.sp)
-                                }
-                                Text(
-                                    text = label,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(24.dp))
-                    }
-                }
-
-                SettingsDestination.BACKUP -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SettingsDetailCard {
-                            Text(stringResource(R.string.settings_backup), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(stringResource(R.string.settings_backup_sub), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Button(
-                                onClick = {
-                                    pendingExport = settingsExportJson(
-                                        settings = settings,
-                                        modules = installedModules,
-                                        profiles = profiles,
-                                        exportedAt = LocalDateTime.now()
-                                            .format(
-                                                DateTimeFormatter.ofPattern(
-                                                    "yyyy-MM-dd HH:mm:ss",
-                                                    Locale.GERMANY,
-                                                ),
-                                            ),
-                                    )
-                                    fileNotice = 0
-                                    exportLauncher.launch(settingsExportFileName())
-                                },
-                                modifier = Modifier.fillMaxWidth().height(50.dp),
-                                shape = RoundedCornerShape(16.dp),
-                            ) {
-                                Text(stringResource(R.string.settings_backup_export), fontSize = 15.sp)
-                            }
-                            Button(
-                                onClick = {
-                                    fileNotice = 0
-                                    importLauncher.launch(arrayOf("*/*"))
-                                },
-                                modifier = Modifier.fillMaxWidth().height(50.dp),
-                                shape = RoundedCornerShape(16.dp),
-                            ) {
-                                Text(stringResource(R.string.settings_backup_import), fontSize = 15.sp)
-                            }
-                        }
-                        if (fileNotice != 0) {
-                            Text(
-                                text = stringResource(fileNotice),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(24.dp))
-                    }
-                }
-
-                SettingsDestination.ABOUT -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SettingsDetailCard {
-                            Text(
-                                text = stringResource(R.string.settings_about_title),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_subtitle),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_version, versionName),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_github_sub),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
-                        SettingsDetailCard {
-                            Text(
-                                text = stringResource(R.string.settings_about_credits_title),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_credits),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        SettingsDetailCard {
-                            Text(
-                                text = stringResource(R.string.settings_about_license_title),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_license),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        SettingsDetailCard {
-                            Text(
-                                text = stringResource(R.string.settings_about_permissions_title),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_permissions),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        val githubUrl = stringResource(R.string.settings_about_github_sub)
-                        // Wie in der Uebersicht: auch die einzelne Zeile auf der
-                        // About-Seite bekommt ihre eigene Karte.
-                        SettingsRowCard {
-                            SettingsOverviewRow(
-                                icon = Icons.Default.Info,
-                                title = stringResource(R.string.settings_about_github),
-                                subtitle = stringResource(R.string.settings_about_github_sub),
-                                onClick = {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(githubUrl)))
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Bereichs-Reset: Bestaetigung vor dem Zuruecksetzen (AlertDialog wie im Bestand).
-    resetArea?.let { area ->
-        AlertDialog(
-            onDismissRequest = { resetArea = null },
-            title = {
-                Text(stringResource(R.string.settings_reset_title, settingsAreaLabel(area)))
-            },
-            text = { Text(stringResource(R.string.settings_reset_text, settingsAreaLabel(area))) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        // Nur die Felder dieses Bereichs, sofort speichern.
-                        onSettingsChange(resetSettingsArea(settings, area))
-                        resetNotice = area
-                        fileNotice = 0
-                        resetArea = null
-                    },
-                ) { Text(stringResource(R.string.settings_reset)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { resetArea = null }) {
-                    Text(stringResource(R.string.settings_reset_cancel))
-                }
-            },
-        )
-    }
-
-    // G3: Import erst nach Bestaetigung uebernehmen (Profile bleiben aussen vor).
-    pendingImport?.let { imported ->
-        AlertDialog(
-            onDismissRequest = { pendingImport = null },
-            title = { Text(stringResource(R.string.settings_backup_import_title)) },
-            text = { Text(stringResource(R.string.settings_backup_import_text)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSettingsChange(imported.settings)
-                        onModulesChange(imported.modules)
-                        fileNotice = R.string.settings_backup_import_done
-                        pendingImport = null
-                    },
-                ) { Text(stringResource(R.string.settings_backup_import_apply)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingImport = null }) {
-                    Text(stringResource(R.string.settings_reset_cancel))
-                }
-            },
-        )
-    }
-
-    // G3: Die Datei war keine Einstellungsdatei (oder nicht lesbar).
-    importError?.let { text ->
-        AlertDialog(
-            onDismissRequest = { importError = null },
-            title = { Text(stringResource(R.string.settings_backup_import)) },
-            text = { Text(text) },
-            confirmButton = {
-                TextButton(onClick = { importError = null }) {
-                    Text(stringResource(R.string.games_cancel))
-                }
-            },
-        )
-    }
-
-}
-
-@Composable
-private fun SettingsOverview(
-    active: Profile,
-    busy: Boolean,
-    settings: AppSettings,
-    versionName: String,
-    profiles: List<Profile>,
-    modules: Set<String>,
-    onOpenPage: (SettingsDestination) -> Unit,
-    onOpenPlugins: () -> Unit,
-    onTestConnection: () -> Unit,
-    onSettingsChange: (AppSettings) -> Unit,
-    onModulesChange: (Set<String>) -> Unit,
-    onBack: () -> Unit,
-) {
-    // G1: Suchbegriff; gefiltert wird mit der reinen Funktion aus Settings.kt.
-    var query by remember { mutableStateOf("") }
-    val context = LocalContext.current
-
-    // G1: Die Bereiche mit ihren Eintraegen. Gesucht wird in Titel, Untertitel
-    // und Bereichsname (reine Funktion `searchSettings` in Settings.kt).
-    val connectionSection = stringResource(R.string.settings_section_connection)
-    val appearanceSection = stringResource(R.string.settings_section_appearance)
-    val controlSection = stringResource(R.string.settings_section_control)
-    val pluginsSection = stringResource(R.string.settings_section_plugins)
-    val historySection = stringResource(R.string.settings_section_history)
-    val dataSection = stringResource(R.string.settings_section_data)
-    val aboutSection = stringResource(R.string.settings_section_about)
-
-    fun searchEntry(key: String, title: String, subtitle: String, section: String) =
-        SettingsSearchEntry(key = key, title = title, subtitle = subtitle, section = section)
-
-    val profilesSubtitle = if (active.isComplete) {
-        active.name + "  ·  " + active.host + ":" + active.port
-    } else {
-        active.name + "  ·  " + stringResource(R.string.settings_profiles_not_setup)
-    }
-
-    // Bereich (fuer das Zuruecksetzen) plus seine Eintraege. `null` = Bereich
-    // ohne eigenen Reset-Knopf (Verbindung, Daten, Ueber die App).
-    val sections: List<Pair<SettingsArea?, SettingsSearchSection>> = listOf(
-        null to SettingsSearchSection(
-            title = connectionSection,
-            entries = listOf(
-                searchEntry(
-                    "profiles",
-                    stringResource(R.string.settings_profiles),
-                    profilesSubtitle,
-                    connectionSection,
-                ),
-                searchEntry(
-                    "test_connection",
-                    stringResource(R.string.settings_test_connection),
-                    stringResource(R.string.settings_test_connection_sub),
-                    connectionSection,
-                ),
-            ),
-        ),
-        SettingsArea.APPEARANCE to SettingsSearchSection(
-            title = appearanceSection,
-            entries = listOf(
-                searchEntry(
-                    "appearance",
-                    stringResource(R.string.settings_appearance),
-                    themeModeLabel(settings.themeMode),
-                    appearanceSection,
-                ),
-                searchEntry(
-                    "palette",
-                    stringResource(R.string.settings_palette),
-                    paletteModeLabel(settings.paletteMode),
-                    appearanceSection,
-                ),
-                searchEntry(
-                    "refresh",
-                    stringResource(R.string.settings_refresh),
-                    stringResource(R.string.settings_refresh_value, settings.refreshSeconds),
-                    appearanceSection,
-                ),
-            ),
-        ),
-        SettingsArea.CONTROL to SettingsSearchSection(
-            title = controlSection,
-            entries = listOf(
-                searchEntry(
-                    "online_card",
-                    stringResource(R.string.settings_online_card),
-                    if (settings.onlineCard) {
-                        stringResource(R.string.settings_online_card_on)
-                    } else {
-                        stringResource(R.string.settings_online_card_off)
-                    },
-                    controlSection,
-                ),
-                searchEntry(
-                    "mini_auto_start",
-                    stringResource(R.string.settings_mini_auto_start),
-                    if (settings.miniAutoStart) {
-                        stringResource(R.string.settings_mini_auto_start_on)
-                    } else {
-                        stringResource(R.string.settings_mini_auto_start_off)
-                    },
-                    controlSection,
-                ),
-                searchEntry(
-                    "live_card",
-                    "Live-Karte",
-                    "Statusleisten-Benachrichtigung",
-                    controlSection,
-                ),
-            ),
-        ),
-        SettingsArea.PLUGINS to SettingsSearchSection(
-            title = pluginsSection,
-            entries = listOf(
-                searchEntry(
-                    "plugins",
-                    "Plugins",
-                    "Plugin-Verwaltung",
-                    pluginsSection,
-                ),
-            ),
-        ),
-        SettingsArea.HISTORY to SettingsSearchSection(
-            title = historySection,
-            entries = listOf(
-                searchEntry(
-                    "history",
-                    stringResource(R.string.settings_history),
-                    stringResource(R.string.settings_history_value, settings.historyLines),
-                    historySection,
-                ),
-            ),
-        ),
-        null to SettingsSearchSection(
-            title = dataSection,
-            entries = listOf(
-                searchEntry("data_export", "Export", "Einstellungen exportieren", dataSection),
-                searchEntry("data_import", "Import", "Einstellungen importieren", dataSection),
-                searchEntry("data_reset", "Zuruecksetzen", "Alle Einstellungen zuruecksetzen", dataSection),
-            ),
-        ),
-        null to SettingsSearchSection(
-            title = aboutSection,
-            entries = listOf(
-                searchEntry(
-                    "about",
-                    stringResource(R.string.settings_about),
-                    "Version " + versionName,
-                    aboutSection,
-                ),
-                searchEntry(
-                    "updates",
-                    stringResource(R.string.settings_updates),
-                    "GitHub Releases · PC Steuerung " + versionName,
-                    aboutSection,
-                ),
-            ),
-        ),
-    )
-
-    val visible = searchSettings(sections.map { it.second }, query)
-    // Bereich eines sichtbaren Abschnitts (fuer den Reset-Knopf).
-    val resetTargets = sections.associate { (area, section) -> section.title to area }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 24.dp),
-    ) {
-        // Eine Titelquelle (Morphe-Vorbild): Zurueck-Pfeil + grosser Titel.
-        // Kompakt: 24sp Titel, schmalere Raender.
-        // Der fruehere ActionPage-Rahmen ist weg; die Insets liefert bereits
-        // der aeussere Scaffold in AppRoot.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                )
-            }
-            Text(
-                text = stringResource(R.string.settings_title),
-                modifier = Modifier.padding(start = 4.dp),
-                fontSize = 24.sp,
-                lineHeight = 30.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(top = 10.dp),
-            // 6dp zwischen den Kindern: zusammen mit dem 10dp-Oberrand des
-            // Gruppen-Labels ergibt sich zwischen Gruppen 16dp Luft.
-            verticalArrangement = Arrangement.spacedBy(UiTokens.GapCompact),
-        ) {
-            // Hero wie im Entwurf: aktives Profil gross, mit direktem Weg zu
-            // Profilbearbeitung und Verbindungstest.
-            val heroColors = MaterialTheme.colorScheme
-            ExpressiveFeature(color = heroColors.primaryContainer, contentColor = heroColors.onPrimaryContainer) {
-                Text("Aktives Profil", style = MaterialTheme.typography.bodySmall)
-                Text(
-                    text = active.name,
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = if (active.isComplete) "${active.host}:${active.port}" else stringResource(R.string.settings_profiles_not_setup),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = { onOpenPage(SettingsDestination.PROFILE) },
-                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                        shape = RoundedCornerShape(24.dp),
-                    ) { Text(stringResource(R.string.settings_profiles)) }
-                    FilledTonalButton(
-                        onClick = onTestConnection,
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                        shape = RoundedCornerShape(24.dp),
-                    ) {
-                        if (busy) {
-                            LoadingIndicator(modifier = Modifier.size(24.dp))
-                        } else {
-                            Text(stringResource(R.string.settings_test_connection))
-                        }
-                    }
-                }
-            }
-
-            // G1: Suchfeld ueber den Bereichen. Filtert Titel, Untertitel, Bereich.
-            // Kompakte Pill (48dp) mit Platzhalter; dezente Standardkontur in
-            // allen Paletten, damit sich das Feld ohne Polygon-Kontur abhebt.
-            val searchShape = RoundedCornerShape(UiTokens.RadiusStandard)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = searchShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        // Ganze 48dp-Pille antippen: Textfeld fuellt die Hoehe der Zeile.
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        decorationBox = { innerTextField ->
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (query.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.settings_search),
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        },
-                    )
-                    if (query.isNotEmpty()) {
-                        IconButton(
-                            onClick = { query = "" },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.settings_search_clear),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (visible.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.settings_search_empty),
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            visible.forEach { section ->
-                val area = resetTargets[section.title]
-                // Gruppen-Header mit kleinem Symbol. Zuordnung ueber den Bereichsnamen
-                // (nicht ueber die Trefferliste, damit die Suche das Symbol nicht aendert).
-                val sectionIcon = when (section.title) {
-                    connectionSection -> Icons.Default.Settings
-                    appearanceSection -> Icons.Default.Star
-                    controlSection -> Icons.Default.Build
-                    pluginsSection -> Icons.Default.ShoppingCart
-                    historySection -> Icons.AutoMirrored.Filled.List
-                    dataSection -> Icons.Default.Refresh
-                    aboutSection -> Icons.Default.Info
-                    else -> Icons.Default.Settings
-                }
-                SettingsSectionLabel(text = section.title, icon = sectionIcon)
-                // Morphe-Look: jede Zeile ist eine eigene abgerundete Karte.
-                // Die fruehere gemeinsame Gruppe mit Trennlinien entfaellt hier;
-                // SettingsGroup bleibt fuer die Plugins-Detailseite bestehen.
-                Column(verticalArrangement = Arrangement.spacedBy(UiTokens.GapCompact)) {
-                    section.entries.forEach { item ->
-                        SettingsRowCard {
-                            when (item.key) {
-                                "profiles" -> SettingsOverviewRow(
-                                    icon = Icons.Default.Settings,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    onClick = { onOpenPage(SettingsDestination.PROFILE) },
-                                )
-
-                                "test_connection" -> SettingsOverviewRow(
-                                    icon = Icons.Default.Refresh,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    enabled = !busy,
-                                    onClick = onTestConnection,
-                                    trailing = if (busy) {
-                                        {
-                                            LoadingIndicator(
-                                                modifier = Modifier.size(24.dp),
-                                                                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                )
-
-                                "appearance", "palette", "refresh" -> SettingsOverviewRow(
-                                    icon = if (item.key == "appearance" || item.key == "palette") {
-                                        Icons.Default.Star
-                                    } else {
-                                        Icons.Default.Refresh
-                                    },
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    onClick = { onOpenPage(SettingsDestination.APPEARANCE) },
-                                )
-
-                                "online_card" -> SettingsSwitchRow(
-                                    icon = Icons.Default.Build,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    checked = settings.onlineCard,
-                                    enabled = true,
-                                    onCheckedChange = {
-                                        onSettingsChange(settings.copy(onlineCard = it))
-                                    },
-                                )
-
-                                "mini_auto_start" -> SettingsSwitchRow(
-                                    icon = Icons.Default.PlayArrow,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    checked = settings.miniAutoStart,
-                                    enabled = true,
-                                    onCheckedChange = {
-                                        onSettingsChange(settings.copy(miniAutoStart = it))
-                                    },
-                                )
-
-                                "live_card" -> SettingsOverviewRow(
-                                    icon = Icons.Default.PlayArrow,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    onClick = { onOpenPage(SettingsDestination.LIVE_CARD) },
-                                )
-
-                                "history" -> SettingsOverviewRow(
-                                    icon = Icons.AutoMirrored.Filled.List,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    onClick = { onOpenPage(SettingsDestination.HISTORY) },
-                                )
-
-                                "about" -> SettingsOverviewRow(
-                                    icon = Icons.Default.Info,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    onClick = { onOpenPage(SettingsDestination.ABOUT) },
-                                )
-
-                                // AppUpdaterPanel hat weder Surface noch Padding (nur
-                                // eine Spalte) -> eigene Karte mit 12dp Innenabstand.
-                                "updates" -> Box(modifier = Modifier.padding(12.dp)) {
-                                    AppUpdaterPanel(
-                                        versionName = versionName,
-                                        settings = settings,
-                                        onSettingsChange = onSettingsChange,
-                                    )
-                                }
-
-                                "plugins" -> SettingsOverviewRow(
-                                    icon = Icons.Default.Build,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    onClick = onOpenPlugins,
-                                )
-
-                                "data_export", "data_import" -> SettingsOverviewRow(
-                                    icon = Icons.Default.Build,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    onClick = { onOpenPage(SettingsDestination.BACKUP) },
-                                )
-
-                                "data_reset" -> SettingsOverviewRow(
-                                    icon = Icons.Default.Build,
-                                    title = item.title,
-                                    subtitle = item.subtitle,
-                                    onClick = { onOpenPage(SettingsDestination.RESET) },
-                                )
-
-                                else -> Unit
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-}
-
-@Composable
-private fun SettingsPageHeader(
-    title: String,
-    subtitle: String,
-    onBack: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.action_back),
-            )
-        }
-        Column(modifier = Modifier.padding(start = 6.dp)) {
-            Text(
-                text = title,
-                fontSize = 22.sp,
-                lineHeight = 27.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-                text = subtitle,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
 /** Kleiner Gruppen-Header ueber einer Kartenliste: Symbol + Versalien-Text. */
 @Composable
 private fun SettingsSectionLabel(text: String, icon: ImageVector) {
@@ -7082,23 +4847,6 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-/**
- * Eine einzelne Einstellungszeile als eigene abgerundete Flaeche (16dp, ohne
- * Kontur). Nur in der Uebersicht verwenden: die Zeilen selbst
- * (SettingsOverviewRow/SettingsSwitchRow) bleiben nackte Zeilen, damit sie in
- * Detailseiten weiter in SettingsGroup/SettingsDetailCard passen.
- */
-@Composable
-private fun SettingsRowCard(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(26.dp)
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        content = content,
-    )
-}
-
 @Composable
 private fun SettingsDetailCard(content: @Composable ColumnScope.() -> Unit) {
     // Material 3 Expressive: grosse Rundung, Flaeche ohne Kontur.
@@ -7114,83 +4862,6 @@ private fun SettingsDetailCard(content: @Composable ColumnScope.() -> Unit) {
             content = content,
         )
     }
-}
-
-@Composable
-private fun SettingsOverviewRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
-    /** false fuer reine Aktionen (Export/Import): kein Pfeil nach rechts. */
-    showChevron: Boolean = true,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(24.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(1.dp))
-            Text(
-                text = subtitle,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        if (trailing != null) {
-            trailing()
-        } else if (showChevron) {
-            Text(
-                text = "›",
-                fontSize = 22.sp,
-                lineHeight = 22.sp,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-/** Deutscher Name eines Einstellungs-Bereichs (Dialog und Rueckmeldung). */
-@Composable
-private fun settingsAreaLabel(area: SettingsArea): String = when (area) {
-    SettingsArea.APPEARANCE -> stringResource(R.string.settings_area_appearance)
-    SettingsArea.CONTROL -> stringResource(R.string.settings_area_control)
-    SettingsArea.HISTORY -> stringResource(R.string.settings_area_history)
-    SettingsArea.PLUGINS -> stringResource(R.string.settings_area_plugins)
-    SettingsArea.LIVE_CARD -> stringResource(R.string.settings_area_live_card)
-    SettingsArea.UPDATES -> "Updates"
-}
-
-@Composable
-private fun SettingsGroupDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 16.dp),
-        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f),
-    )
 }
 
 @Composable
@@ -7257,30 +4928,6 @@ private fun SettingsSwitchRow(
     }
 }
 
-@Composable
-private fun themeModeLabel(mode: ThemeMode): String = when (mode) {
-    ThemeMode.SYSTEM -> "System"
-    ThemeMode.LIGHT -> "Hell"
-    ThemeMode.DARK -> "Dunkel"
-}
-
-@Composable
-private fun paletteModeLabel(palette: PaletteMode): String = when (palette) {
-    PaletteMode.MATERIAL_YOU -> stringResource(R.string.settings_palette_material_you)
-    PaletteMode.ONE_UI -> stringResource(R.string.settings_palette_oneui)
-    PaletteMode.POLYGON -> stringResource(R.string.settings_palette_polygon)
-}
-
-@Composable
-private fun accentColorLabel(color: AccentColor): String = when (color) {
-    AccentColor.PRIMARY -> stringResource(R.string.settings_accent_primary)
-    AccentColor.SECONDARY -> stringResource(R.string.settings_accent_secondary)
-    AccentColor.TERTIARY -> stringResource(R.string.settings_accent_tertiary)
-    AccentColor.ERROR -> stringResource(R.string.settings_accent_error)
-    AccentColor.SURFACE -> stringResource(R.string.settings_accent_surface)
-}
-
-// ---------------------------------------------------------------------------
 // Kachel-Startbildschirm und Aktionsseiten
 //
 // Bewusst ein eigener, kleiner Navigations-State statt einer Bibliothek: die
@@ -7297,7 +4944,6 @@ sealed interface Route {
     /** Systemwerte (CPU, RAM, GPU, Netzwerk, Datentraeger, Luefter, Temperaturen). */
     data object Sensors : Route
     data object Steam : Route
-    data object Plugins : Route
 
     /** Detailseite eines Plugins (Zustand, Start/Stop, Entfernen, Ausgabe). */
     data class PluginDetail(val id: String) : Route
@@ -7306,8 +4952,6 @@ sealed interface Route {
     data object GameOptimization : Route
     data object Market : Route
 
-    /** Detailseite eines Markt-Moduls (Status, freigeschaltete Funktion, Aktion). */
-    data class ModuleDetail(val id: String) : Route
     data object Routines : Route
     data object History : Route
     data object Energy : Route
@@ -7326,9 +4970,7 @@ sealed interface Route {
  * alle anderen Aktionsseiten zur Kachel-Startseite.
  */
 private fun backTarget(route: Route): Route = when (route) {
-    is Route.PluginDetail -> Route.Plugins
-    Route.GameOptimization -> Route.Plugins
-    is Route.ModuleDetail -> Route.Market
+    is Route.PluginDetail -> Route.Market
     Route.Chat -> Route.More
     Route.Home, Route.More, Route.Control, Route.Sensors -> Route.Home
     else -> Route.More
@@ -7651,8 +5293,6 @@ private fun HomeScreen(
     refreshSeconds: Int,
     refreshing: Boolean,
     plugins: List<PluginInfo>,
-    installedModules: Set<String>,
-    moduleCount: Int,
     routines: List<RoutineInfo>,
     events: List<AgentEvent>,
     warnings: WarningsStatus?,
@@ -7668,17 +5308,13 @@ private fun HomeScreen(
     onAbort: () -> Unit,
     onOpen: (Route) -> Unit,
 ) {
-    val runningPlugins = plugins.count { it.running }
+    val installedCount = plugins.count { it.installed }
+    val runningPlugins = plugins.count { it.installed && it.running }
     val pluginStatus = when {
-        plugins.isEmpty() -> stringResource(R.string.tile_no_plugins)
+        installedCount == 0 -> stringResource(R.string.tile_no_plugins)
         runningPlugins > 0 ->
-            stringResource(R.string.tile_plugins_active, plugins.size, runningPlugins)
-        else -> stringResource(R.string.tile_plugins_count, plugins.size)
-    }
-    val marketStatus = if (moduleCount <= 0) {
-        stringResource(R.string.plugins_empty)
-    } else {
-        stringResource(R.string.tile_modules_installed, installedModules.size, moduleCount)
+            stringResource(R.string.tile_plugins_active, installedCount, runningPlugins)
+        else -> stringResource(R.string.tile_plugins_count, installedCount)
     }
     val steamStatus = when {
         steam == null && steamLoading -> stringResource(R.string.tile_steam_checking)
@@ -7773,8 +5409,8 @@ private fun HomeScreen(
             dotColor = if (routines.isNotEmpty()) MaterialTheme.colorScheme.primary else null,
         ),
         HomeTileSpec(
-            route = Route.Plugins,
-            title = stringResource(R.string.tile_plugins),
+            route = Route.Market,
+            title = stringResource(R.string.tile_market),
             status = pluginStatus,
             icon = ExpressiveIcons.Grid,
             dotColor = if (runningPlugins > 0) statusColor(PcStatus.ONLINE) else null,
@@ -7794,12 +5430,6 @@ private fun HomeScreen(
             pulsing = warnings?.active?.isNotEmpty() == true,
         ),
         HomeTileSpec(
-            route = Route.Market,
-            title = stringResource(R.string.tile_market),
-            status = marketStatus,
-            icon = ExpressiveIcons.Download,
-        ),
-        HomeTileSpec(
             route = Route.History,
             title = stringResource(R.string.tile_history),
             status = historyStatus,
@@ -7813,8 +5443,8 @@ private fun HomeScreen(
         ),
     )
 
-    val orderedTiles = listOf(Route.Sensors, Route.Energy, Route.Routines, Route.Steam, Route.Plugins,
-        Route.Market, Route.GameOptimization, Route.Warnings, Route.WakeLogin, Route.History, Route.Chat, Route.Settings)
+    val orderedTiles = listOf(Route.Sensors, Route.Energy, Route.Routines, Route.Steam, Route.Market,
+        Route.GameOptimization, Route.Warnings, Route.WakeLogin, Route.History, Route.Chat, Route.Settings)
         .mapNotNull { target -> tiles.firstOrNull { it.route == target } }
     val visibleTiles = if (more || !expressive) orderedTiles else orderedTiles.drop(1).take(4)
     val pullState = rememberPullToRefreshState()
@@ -8152,18 +5782,16 @@ private fun SensorTiles(status: SensorsStatus, refreshing: Boolean, onRefresh: (
             }
         }
     }
-    SensorRow {
-        SensorGroupTile(
-            title = stringResource(R.string.sensors_tile_fans),
-            group = status.fans,
-            modifier = Modifier.weight(1f),
-        )
-        SensorGroupTile(
-            title = stringResource(R.string.sensors_tile_temperatures),
-            group = status.temperatures,
-            modifier = Modifier.weight(1f),
-        )
-    }
+    SensorGroupTile(
+        title = stringResource(R.string.sensors_tile_fans),
+        group = status.fans,
+        kind = SensorGroupKind.Fans,
+    )
+    SensorGroupTile(
+        title = stringResource(R.string.sensors_tile_temperatures),
+        group = status.temperatures,
+        kind = SensorGroupKind.Temperatures,
+    )
 }
 
 @Composable
@@ -8237,17 +5865,60 @@ private fun SensorNetworkTile(network: SensorNetwork, modifier: Modifier = Modif
     }
 }
 
+/** Luefter oder Temperaturen: Einheit fuer die Wertanzeige. */
+private enum class SensorGroupKind { Fans, Temperatures }
+
+/** Ein Wert eines Sensorblocks mit Einheit aus strings.xml. */
+@Composable
+private fun sensorGroupValueText(kind: SensorGroupKind, value: Double): String = when (kind) {
+    SensorGroupKind.Fans -> stringResource(R.string.sensors_rpm_value, fmtSensorRpm(value))
+    SensorGroupKind.Temperatures -> stringResource(R.string.sensors_temp_value, fmtSensorTemp(value))
+}
+
 @Composable
 private fun SensorGroupTile(
     title: String,
     group: SensorGroup,
+    kind: SensorGroupKind,
     modifier: Modifier = Modifier,
 ) {
     SensorTile(title = title, modifier = modifier) {
-        // Der Agent liefert hier aktuell nur die Verfuegbarkeit (available und
-        // reason). Ohne Messwert bleibt es bei "Nicht verfügbar" - nie eine
-        // erfundene Zahl.
-        SensorUnavailable(group.reason)
+        val entries = group.entries
+        // Ohne echte Werte bleibt es bei "Nicht verfügbar" - nie eine erfundene Zahl.
+        if (!group.available || entries.isEmpty()) {
+            SensorUnavailable(group.reason)
+        } else {
+            SensorValue(sensorGroupValueText(kind, entries.first().value), available = true)
+            SensorDetail(
+                if (kind == SensorGroupKind.Fans) {
+                    stringResource(R.string.sensors_fans_count, entries.size)
+                } else {
+                    stringResource(R.string.sensors_sensors_count, entries.size)
+                }
+            )
+            entries.forEach { entry ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = entry.name,
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = sensorGroupValueText(kind, entry.value),
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
     }
 }
 

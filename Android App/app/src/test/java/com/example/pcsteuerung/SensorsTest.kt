@@ -133,6 +133,53 @@ class SensorsTest {
     }
 
     @Test
+    fun sensors_parsesFanAndTemperatureEntries() {
+        val status = parseSensors(
+            """
+            {"fans":{"available":true,"entries":[
+                {"name":"Mainboard Fan #2","value":1672.9},
+                {"name":"","value":10.0},
+                {"name":"ohne Wert"}
+             ]},
+             "temperatures":{"available":true,"entries":[
+                {"name":"CPU Package","value":49.0},
+                {"name":"GPU Hot Spot","value":56.9}
+             ]}}
+            """.trimIndent()
+        )
+        assertTrue(status.fans.available)
+        assertEquals(1, status.fans.entries.size)
+        assertEquals("Mainboard Fan #2", status.fans.entries.first().name)
+        assertEquals(1672.9, status.fans.entries.first().value, 0.001)
+        assertTrue(status.temperatures.available)
+        assertEquals(2, status.temperatures.entries.size)
+        assertEquals("CPU Package", status.temperatures.entries.first().name)
+        assertEquals(49.0, status.temperatures.entries.first().value, 0.001)
+        assertFalse(status.isEmpty)
+    }
+
+    @Test
+    fun sensors_unavailableGroupDropsEntries() {
+        val status = parseSensors(
+            """{"fans":{"available":false,"reason":"Mini-Agent nicht erreichbar","entries":[{"name":"Fan","value":100.0}]}}"""
+        )
+        assertFalse(status.fans.available)
+        assertEquals("Mini-Agent nicht erreichbar", status.fans.reason)
+        assertTrue(status.fans.entries.isEmpty())
+    }
+
+    @Test
+    fun sensors_availableGroupWithoutEntriesStaysEmpty() {
+        // Aelterer Agent oder kaputte Liste: keine erfundenen Werte.
+        val status = parseSensors(
+            """{"fans":{"available":true},"temperatures":{"available":true,"entries":null}}"""
+        )
+        assertTrue(status.fans.available)
+        assertTrue(status.fans.entries.isEmpty())
+        assertTrue(status.temperatures.entries.isEmpty())
+    }
+
+    @Test
     fun sensors_blocksMayBeJsonNull() {
         val status = parseSensors("""{"cpu":null,"disks":null,"fans":null}""")
         assertFalse(status.cpu.available)
@@ -171,5 +218,9 @@ class SensorsTest {
         assertEquals("9.011", fmtSensorMb(9011L))
         assertEquals("0,1", fmtSensorRate(12000.0))
         assertEquals("0,0", fmtSensorRate(-3.0))
+        assertEquals("49,0", fmtSensorTemp(49.0))
+        assertEquals("56,9", fmtSensorTemp(56.94))
+        assertEquals("1.673", fmtSensorRpm(1672.9))
+        assertEquals("0", fmtSensorRpm(-5.0))
     }
 }

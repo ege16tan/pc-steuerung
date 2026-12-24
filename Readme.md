@@ -22,7 +22,8 @@
 | 📊 **Status** | PC an/aus, aktiver Plan und Live-Countdown (grün/gelb/rot) |
 | ⏱️ **Timer** | Herunterfahren in 1, 2, 4 oder 8 Stunden – oder eigene Zeit |
 | 🎮 **Game Optimization** | Plugin auf Knopfdruck: Spiele scannen, Energieplan hoch, Hintergrund-Apps zu, RAM frei (läuft nicht dauerhaft) |
-| 🧩 **Plugins** | JavaScript-Plugins laufen direkt im Agenten (Boa-Engine): eingebaute und Katalog-Plugins lassen sich in der App und Web-UI verwalten |
+| 🧩 **Markt+** | Unter **Mehr → Markt+ → Entdecken** prüfst du die Rechte und installierst PC-Plugins. **Meine Plugins** zeigt laufende Plugins, Einstellungen, Ausgaben und Updates. |
+| **Plugin-Katalog** | Der PC stellt die Pakete lokal bereit. Das Handy speichert die letzte Liste je PC. Nur „Katalog von GitHub abrufen“ lädt neue Pakete aus dem Internet. Ein Update kann die Einstellungen des Plugins ersetzen. |
 | 🎮 **Steam + Millennium** | Erkennt Steam, Millennium und aktive Downloads samt Spielname über den Agenten (`GET /steam`) – Steam selbst wird dabei nicht angefasst |
 | 🧱 **Kachel-Start** | Startbildschirm als Kachel-Raster mit Kurzstatus: jede Kachel öffnet ihre eigene Aktionsseite |
 | 🔔 **Live-Benachrichtigung** | Laufender Steam-Download mit Spielname, Shutdown-Countdown mit „Abbrechen“ und Startphase – auf Android 16 als Live Update mit Statusleisten-Chip, sonst als laufende Karte (Samsung Now Bar) |

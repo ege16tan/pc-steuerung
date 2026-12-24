@@ -25,13 +25,15 @@ import java.util.Locale
 
 /**
  * Ein Eintrag der Einstellungs-Uebersicht. [key] sagt der Oberflaeche, welche
- * Zeile gerendert wird; gesucht wird in [title], [subtitle] und [section].
+ * Zeile gerendert wird; gesucht wird in [title], [subtitle], [section] und
+ * [aliases] (alte Begriffe wie "Dauerkarte" oder "Live-Karte").
  */
 data class SettingsSearchEntry(
     val key: String,
     val title: String,
     val subtitle: String,
     val section: String,
+    val aliases: String = "",
 )
 
 /**
@@ -57,7 +59,8 @@ fun matchesSettingsQuery(entry: SettingsSearchEntry, query: String): Boolean {
     if (needle.isEmpty()) return true
     return entry.title.lowercase(Locale.ROOT).contains(needle) ||
         entry.subtitle.lowercase(Locale.ROOT).contains(needle) ||
-        entry.section.lowercase(Locale.ROOT).contains(needle)
+        entry.section.lowercase(Locale.ROOT).contains(needle) ||
+        entry.aliases.lowercase(Locale.ROOT).contains(needle)
 }
 
 /**
@@ -85,11 +88,11 @@ enum class SettingsArea { APPEARANCE, CONTROL, HISTORY, PLUGINS, LIVE_CARD, UPDA
 
 /** Felder eines Bereichs (Schluessel wie im Export, `settingsToJson`). */
 fun settingsAreaFields(area: SettingsArea): List<String> = when (area) {
-    SettingsArea.APPEARANCE -> listOf("theme_mode", "palette_mode", "refresh_seconds", "accent_color", "tile_columns")
-    SettingsArea.CONTROL -> listOf("online_card", "mini_auto_start")
+    SettingsArea.APPEARANCE -> listOf("theme_mode", "palette_mode", "accent_color", "tile_columns")
+    SettingsArea.CONTROL -> listOf("mini_auto_start", "refresh_seconds")
     SettingsArea.HISTORY -> listOf("history_lines")
     SettingsArea.PLUGINS -> listOf("plugin_auto_close")
-    SettingsArea.LIVE_CARD -> listOf("live_downloads", "live_countdown", "live_warnings", "live_starting")
+    SettingsArea.LIVE_CARD -> listOf("online_card", "live_downloads", "live_countdown", "live_warnings", "live_starting")
     SettingsArea.UPDATES -> listOf("update_install_method")
 }
 
@@ -104,18 +107,18 @@ fun resetSettingsArea(current: AppSettings, area: SettingsArea): AppSettings {
         SettingsArea.APPEARANCE -> current.copy(
             themeMode = defaults.themeMode,
             paletteMode = defaults.paletteMode,
-            refreshSeconds = defaults.refreshSeconds,
             accentColor = defaults.accentColor,
             tileColumns = defaults.tileColumns,
         )
 
         SettingsArea.CONTROL -> current.copy(
-            onlineCard = defaults.onlineCard,
             miniAutoStart = defaults.miniAutoStart,
+            refreshSeconds = defaults.refreshSeconds,
         )
         SettingsArea.HISTORY -> current.copy(historyLines = defaults.historyLines)
         SettingsArea.PLUGINS -> current.copy(pluginAutoClose = defaults.pluginAutoClose)
         SettingsArea.LIVE_CARD -> current.copy(
+            onlineCard = defaults.onlineCard,
             liveDownloads = defaults.liveDownloads,
             liveCountdown = defaults.liveCountdown,
             liveWarnings = defaults.liveWarnings,
@@ -149,22 +152,16 @@ fun settingsToJson(settings: AppSettings): JSONObject {
         .put("refresh_seconds", settings.refreshSeconds)
         .put("update_install_method", settings.updateInstallMethod.name.lowercase(Locale.ROOT))
         .put("online_card", settings.onlineCard)
+        .put("live_downloads", settings.liveDownloads)
+        .put("live_countdown", settings.liveCountdown)
+        .put("live_warnings", settings.liveWarnings)
+        .put("live_starting", settings.liveStarting)
         .put("mini_auto_start", settings.miniAutoStart)
         .put("plugin_auto_close", JSONObject(gson.toJson(settings.pluginAutoClose, mapType)))
         .put("history_lines", settings.historyLines)
         .put("accent_color", settings.accentColor.name.lowercase(Locale.ROOT))
         .put("tile_columns", settings.tileColumns)
 }
-
-/**
- * Ein Profil im Export: nur Name, Host, Port und MAC - rein informativ.
- * Benutzername, Passwort, Passwort-Hash und Token kommen nie in die Datei.
- */
-fun settingsExportProfile(profile: Profile): JSONObject = JSONObject()
-    .put("name", profile.name)
-    .put("host", profile.host)
-    .put("port", profile.port)
-    .put("mac", profile.mac)
 
 /** Dateiname des Exports: `pc-steuerung-einstellungen-YYYY-MM-DD.json`. */
 fun settingsExportFileName(date: LocalDate = LocalDate.now()): String =
@@ -177,20 +174,16 @@ fun settingsExportFileName(date: LocalDate = LocalDate.now()): String =
 fun settingsExportJson(
     settings: AppSettings,
     modules: Set<String>,
-    profiles: List<Profile>,
     exportedAt: String,
 ): String {
     val moduleArray = JSONArray()
     modules.sorted().forEach { moduleArray.put(it) }
-    val profileArray = JSONArray()
-    profiles.forEach { profileArray.put(settingsExportProfile(it)) }
     return JSONObject()
         .put("format", SETTINGS_EXPORT_FORMAT)
         .put("version", SETTINGS_EXPORT_VERSION)
         .put("exported_at", exportedAt)
         .put("settings", settingsToJson(settings))
         .put("modules", moduleArray)
-        .put("profiles", profileArray)
         .toString(2)
 }
 
@@ -289,6 +282,10 @@ fun parseSettingsImport(body: String): SettingsImportResult {
             ?.let { name -> UpdateInstallMethod.entries.firstOrNull { it.name.equals(name, true) } }
             ?: defaults.updateInstallMethod,
         onlineCard = jsonBoolean(raw.opt("online_card")) ?: defaults.onlineCard,
+        liveDownloads = jsonBoolean(raw.opt("live_downloads")) ?: defaults.liveDownloads,
+        liveCountdown = jsonBoolean(raw.opt("live_countdown")) ?: defaults.liveCountdown,
+        liveWarnings = jsonBoolean(raw.opt("live_warnings")) ?: defaults.liveWarnings,
+        liveStarting = jsonBoolean(raw.opt("live_starting")) ?: defaults.liveStarting,
         miniAutoStart = jsonBoolean(raw.opt("mini_auto_start")) ?: defaults.miniAutoStart,
         pluginAutoClose = {
             val rawValue = raw.opt("plugin_auto_close")

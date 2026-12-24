@@ -12,7 +12,7 @@ import java.util.Locale
  * Bewusst ohne Compose/Android, damit die Grenzwerte als JVM-Test pruefbar sind.
  */
 
-const val TIMER_MIN_SECONDS = 10
+const val TIMER_MIN_SECONDS = 0
 const val TIMER_MAX_SECONDS = 24 * 60 * 60
 const val TIMER_MAX_HOURS = 24
 const val TIMER_MAX_MINUTES = 59
@@ -25,6 +25,23 @@ val TIMER_PRESETS = listOf(1800, 3600, 7200, 14400)
 /** Wickelt einen Zahlenrad-Schritt innerhalb des inklusiven Bereichs. */
 fun stepTimerWheelValue(value: Int, delta: Int, maximum: Int): Int =
     (value + delta + maximum + 1) % (maximum + 1)
+
+/**
+ * Wandelt einen Wisch auf einem Zahlenrad in Schritte um. Negativer Weg
+ * (Wischen nach oben) erhoeht den Wert, positiver verringert ihn. Liefert
+ * den neuen Wert und den Restweg fuer die naechste Bewegung.
+ */
+fun stepTimerWheelDrag(value: Int, dragDistance: Float, threshold: Float, maximum: Int): Pair<Int, Float> {
+    if (threshold <= 0f) return value to 0f
+    var next = value
+    var rest = dragDistance
+    while (kotlin.math.abs(rest) >= threshold) {
+        val direction = if (rest < 0f) 1 else -1
+        next = stepTimerWheelValue(next, direction, maximum)
+        rest += direction * threshold
+    }
+    return next to rest
+}
 
 enum class TimerRange { TOO_SHORT, OK, TOO_LONG }
 
@@ -64,6 +81,12 @@ fun formatTimerDuration(totalSeconds: Int): String {
         if (sec > 0) add("$sec Sek.")
     }
     return parts.joinToString(" ").ifEmpty { "0 Sek." }
+}
+
+/** Dauer im Uhrzeitformat fuer die Schnellwahl: "00:30:00", "01:56:00". */
+fun formatTimerClock(totalSeconds: Int): String {
+    val s = totalSeconds.coerceAtLeast(0)
+    return "%02d:%02d:%02d".format(Locale.ROOT, s / 3600, (s % 3600) / 60, s % 60)
 }
 
 /**

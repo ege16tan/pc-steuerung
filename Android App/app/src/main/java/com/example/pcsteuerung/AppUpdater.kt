@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+)
 
 package com.example.pcsteuerung
 
@@ -17,19 +20,30 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -199,27 +213,83 @@ internal fun AppUpdaterPanel(
     versionName: String,
     settings: AppSettings,
     onSettingsChange: (AppSettings) -> Unit,
+    highlightKey: String? = null,
 ) {
     val context = LocalContext.current
     if (context.packageName.endsWith(".preview")) {
-        Text(stringResource(R.string.preview_update_hint))
+        SettingsCard(palette = settings.paletteMode) {
+            SettingsInfoRow(
+                title = stringResource(R.string.app_name),
+                subtitle = stringResource(R.string.set_about_app_sub, versionName),
+                icon = ExpressiveIcons.Info,
+            )
+            SettingsDivider()
+            SettingsNote(
+                text = stringResource(R.string.preview_update_hint),
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
+            )
+        }
         return
     }
+    UpdaterActivePanel(
+        versionName = versionName,
+        settings = settings,
+        onSettingsChange = onSettingsChange,
+        highlightKey = highlightKey,
+    )
+}
+
+@Composable
+private fun UpdaterActivePanel(
+    versionName: String,
+    settings: AppSettings,
+    onSettingsChange: (AppSettings) -> Unit,
+    highlightKey: String?,
+) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var release by remember { mutableStateOf<AppRelease?>(null) }
-    var apkFile by remember { mutableStateOf<File?>(null) }
-    var status by remember { mutableStateOf("Noch nicht nach Updates gesucht.") }
+    var checkedOnce by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
+    var checkFailed by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
+    var apkFile by remember { mutableStateOf<File?>(null) }
+    var installStatus by remember { mutableStateOf<String?>(null) }
+    var installFailed by remember { mutableStateOf(false) }
     var permissionGranted by remember {
-        mutableStateOf(runCatching {
-            Shizuku.pingBinder() &&
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false))
+        mutableStateOf(
+            runCatching {
+                Shizuku.pingBinder() &&
+                    Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false),
+        )
     }
     var waitingForShizukuPermission by remember { mutableStateOf(false) }
     var pendingShizukuApk by remember { mutableStateOf<File?>(null) }
+    var showMethodSheet by remember { mutableStateOf(false) }
+    var pendingInstall by remember { mutableStateOf<AppRelease?>(null) }
+    var shizukuRunning by remember { mutableStateOf(false) }
+    val methodSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    LaunchedEffect(settings.updateInstallMethod, showMethodSheet) {
+        shizukuRunning = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+    }
+
+    fun applyInstallResult(result: String) {
+        val ok = result.contains("installiert", ignoreCase = true) &&
+            !result.contains("fehlgeschlagen", ignoreCase = true)
+        if (ok) {
+            installFailed = false
+            installStatus = result
+            release = null
+            checkedOnce = false
+            apkFile = null
+        } else {
+            installFailed = true
+            installStatus = null
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -228,11 +298,16 @@ internal fun AppUpdaterPanel(
                 if (permissionGranted) {
                     pendingShizukuApk?.let { file ->
                         waitingForShizukuPermission = false
-                        ShizukuApkInstaller.install(context, file) { result -> status = result }
+                        installFailed = false
+                        installStatus = context.getString(R.string.set_updates_installing_shizuku)
+                        ShizukuApkInstaller.install(context, file) { result -> applyInstallResult(result) }
+                    } ?: run {
+                        waitingForShizukuPermission = false
                     }
                 } else {
                     waitingForShizukuPermission = false
-                    status = "Shizuku-Berechtigung wurde nicht erteilt."
+                    installFailed = true
+                    installStatus = null
                 }
             }
         }
@@ -241,6 +316,8 @@ internal fun AppUpdaterPanel(
     }
 
     fun installWithSelectedMethod(file: File) {
+        installFailed = false
+        installStatus = null
         when (settings.updateInstallMethod) {
             UpdateInstallMethod.SYSTEM -> {
                 try {
@@ -249,9 +326,9 @@ internal fun AppUpdaterPanel(
                             Intent(
                                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                 Uri.parse("package:${context.packageName}"),
-                            )
+                            ),
                         )
-                        status = "Bitte Installationen aus dieser Quelle erlauben und danach erneut tippen."
+                        installStatus = "Bitte Installationen aus dieser Quelle erlauben und danach erneut tippen."
                         return
                     }
                     val uri = FileProvider.getUriForFile(
@@ -264,16 +341,17 @@ internal fun AppUpdaterPanel(
                             setDataAndType(uri, "application/vnd.android.package-archive")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
+                        },
                     )
-                    status = "Android-Installationsdialog wurde geöffnet."
+                    installStatus = "Android-Installationsdialog wurde geöffnet."
                 } catch (error: Exception) {
-                    status = "System-Installation konnte nicht geöffnet werden: ${error.message}"
+                    installFailed = true
+                    installStatus = null
                 }
             }
+
             UpdateInstallMethod.SHIZUKU -> {
                 if (!Shizuku.pingBinder()) {
-                    status = "Shizuku läuft nicht. Bitte Shizuku starten und erneut versuchen."
                     return
                 }
                 if (!permissionGranted) {
@@ -282,130 +360,267 @@ internal fun AppUpdaterPanel(
                     Shizuku.requestPermission(SHIZUKU_REQUEST_CODE)
                     return
                 }
-                ShizukuApkInstaller.install(context, file) { result -> status = result }
-                status = "Installation über Shizuku wird gestartet …"
+                installStatus = context.getString(R.string.set_updates_installing_shizuku)
+                ShizukuApkInstaller.install(context, file) { result -> applyInstallResult(result) }
             }
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        HorizontalDivider()
-        Text(
-            text = "App-Update",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Text("Prüft GitHub Releases und lädt die APK direkt aus dem neuesten stabilen Release.", fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.outline)
+    fun checkUpdates() {
+        if (checking || downloading) return
+        checking = true
+        checkFailed = false
+        checkedOnce = false
+        release = null
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { GithubReleases.latest() } }
+                .onSuccess { found ->
+                    release = found
+                    checkedOnce = true
+                }
+                .onFailure {
+                    checkFailed = true
+                    checkedOnce = true
+                }
+            checking = false
+        }
+    }
 
-        Text("Installationsmethode", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(
-                selected = settings.updateInstallMethod == UpdateInstallMethod.SYSTEM,
-                onClick = {
-                    onSettingsChange(settings.copy(updateInstallMethod = UpdateInstallMethod.SYSTEM))
-                },
-            )
-            Text("Android-Systemdialog", modifier = Modifier.weight(1f), fontSize = 13.sp)
+    fun beginInstall(found: AppRelease) {
+        if (downloading || waitingForShizukuPermission) return
+        val existing = apkFile
+        if (existing != null) {
+            installWithSelectedMethod(existing)
+            return
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(
-                selected = settings.updateInstallMethod == UpdateInstallMethod.SHIZUKU,
-                onClick = {
-                    onSettingsChange(settings.copy(updateInstallMethod = UpdateInstallMethod.SHIZUKU))
-                },
-            )
-            Text("Shizuku", modifier = Modifier.weight(1f), fontSize = 13.sp)
-        }
-        if (settings.updateInstallMethod == UpdateInstallMethod.SHIZUKU) {
-            val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-            Text(
-                when {
-                    !running -> "Shizuku muss laufen und dieser App die Berechtigung erteilen."
-                    permissionGranted -> "Shizuku ist verbunden und autorisiert."
-                    else -> "Shizuku läuft; beim Installieren wird die Berechtigung angefragt."
-                },
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
-
-        Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
-        if (downloading) {
-            LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = {
-                    checking = true
-                    release = null
-                    apkFile = null
-                    status = "Suche auf GitHub …"
-                    scope.launch {
-                        runCatching { withContext(Dispatchers.IO) { GithubReleases.latest() } }
-                            .onSuccess { found ->
-                                release = found
-                                status = if (GithubReleases.isNewer(found.tag, versionName)) {
-                                    "Update verfügbar: ${found.tag}"
-                                } else {
-                                    "Du verwendest ${versionName}; aktuelles GitHub-Release: ${found.tag}."
-                                }
-                            }
-                            .onFailure { status = "Update-Prüfung fehlgeschlagen: ${it.message}" }
-                        checking = false
+        downloading = true
+        progress = 0f
+        installFailed = false
+        installStatus = null
+        scope.launch {
+            val file = runCatching {
+                withContext(Dispatchers.IO) {
+                    GithubReleases.download(context, found) { value ->
+                        scope.launch { progress = value }
                     }
-                },
-                enabled = !checking && !downloading,
-                modifier = Modifier.weight(1f),
-            ) {
-                if (checking) LoadingIndicator(modifier = Modifier.size(24.dp))
-                else Text("Updates suchen")
+                }
+            }.getOrNull()
+            downloading = false
+            if (file == null) {
+                installFailed = true
+                installStatus = null
+            } else {
+                apkFile = file
+                installWithSelectedMethod(file)
             }
-            val found = release
-            if (found != null && GithubReleases.isNewer(found.tag, versionName)) {
-                Button(
-                    onClick = {
-                        downloading = true
-                        progress = 0f
-                        status = "APK wird heruntergeladen …"
-                        scope.launch {
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    GithubReleases.download(context, found) { value ->
-                                        scope.launch { progress = value }
-                                    }
-                                }
-                            }.onSuccess {
-                                apkFile = it
-                                status = "${found.tag} geladen. Prüfsumme geprüft; bereit zur Installation."
-                            }.onFailure {
-                                status = "Download fehlgeschlagen: ${it.message}"
-                            }
-                            downloading = false
+        }
+    }
+
+    val found = release
+    val hasUpdate = found != null && GithubReleases.isNewer(found.tag, versionName)
+    val hasStatus = checking || checkFailed || checkedOnce || downloading || installFailed ||
+        installStatus != null
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SettingsCard(palette = settings.paletteMode) {
+            SettingsInfoRow(
+                title = stringResource(R.string.app_name),
+                subtitle = stringResource(R.string.set_about_app_sub, versionName),
+                icon = ExpressiveIcons.Info,
+            )
+            SettingsDivider()
+            if (hasStatus) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    when {
+                        checking -> Text(
+                            text = stringResource(R.string.set_updates_checking),
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        downloading -> {
+                            Text(
+                                text = stringResource(R.string.set_updates_downloading),
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LinearWavyProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
+
+                        checkFailed -> Text(
+                            text = stringResource(R.string.set_updates_failed),
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        hasUpdate && found != null -> Text(
+                            text = stringResource(R.string.set_updates_available, found.tag),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+
+                        checkedOnce -> Text(
+                            text = stringResource(R.string.set_updates_current),
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (installFailed) {
+                        if (checking || downloading || checkFailed || checkedOnce) Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.set_updates_install_failed),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else if (installStatus != null) {
+                        if (checking || downloading || checkFailed || checkedOnce) Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = installStatus!!,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                SettingsDivider()
+            }
+            if (hasUpdate && found != null) {
+                SettingsActionRow(
+                    text = if (waitingForShizukuPermission) {
+                        stringResource(R.string.set_updates_waiting_shizuku)
+                    } else {
+                        stringResource(R.string.set_updates_install)
                     },
-                    enabled = !downloading,
-                    modifier = Modifier.weight(1f),
-                ) { Text("Herunterladen") }
+                    icon = ExpressiveIcons.Download,
+                    onClick = { pendingInstall = found },
+                    enabled = !downloading && !waitingForShizukuPermission && !checking,
+                    loading = downloading,
+                )
+            } else {
+                SettingsActionRow(
+                    text = stringResource(R.string.set_updates_check),
+                    icon = Icons.Default.Refresh,
+                    onClick = { checkUpdates() },
+                    enabled = !checking && !downloading,
+                    loading = checking,
+                )
             }
         }
-        apkFile?.let { file ->
-            Button(
-                onClick = { installWithSelectedMethod(file) },
-                enabled = !waitingForShizukuPermission,
-                modifier = Modifier.fillMaxWidth(),
+
+        SettingsCard(palette = settings.paletteMode) {
+            SettingsNavRow(
+                title = stringResource(R.string.set_updates_install_method),
+                trailingText = stringResource(
+                    if (settings.updateInstallMethod == UpdateInstallMethod.SHIZUKU) {
+                        R.string.set_updates_method_shizuku
+                    } else {
+                        R.string.set_updates_method_system
+                    },
+                ),
+                onClick = { showMethodSheet = true },
+                highlighted = highlightKey == "install_method",
+            )
+            if (settings.updateInstallMethod == UpdateInstallMethod.SHIZUKU && !shizukuRunning) {
+                SettingsDivider()
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Text(
+                        text = stringResource(R.string.set_updates_shizuku_missing),
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = {
+                            onSettingsChange(settings.copy(updateInstallMethod = UpdateInstallMethod.SYSTEM))
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text(stringResource(R.string.set_updates_use_system))
+                    }
+                }
+            }
+        }
+    }
+
+    pendingInstall?.let { target ->
+        val methodLabel = stringResource(
+            if (settings.updateInstallMethod == UpdateInstallMethod.SHIZUKU) {
+                R.string.set_updates_method_shizuku
+            } else {
+                R.string.set_updates_method_system
+            },
+        )
+        AlertDialog(
+            onDismissRequest = { pendingInstall = null },
+            title = { Text(stringResource(R.string.set_updates_confirm_title)) },
+            text = {
+                Text(stringResource(R.string.set_updates_confirm_text, target.tag, methodLabel))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingInstall = null
+                    beginInstall(target)
+                }) {
+                    Text(stringResource(R.string.set_updates_confirm_apply))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingInstall = null }) {
+                    Text(stringResource(R.string.settings_reset_cancel))
+                }
+            },
+        )
+    }
+
+    if (showMethodSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMethodSheet = false },
+            sheetState = methodSheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             ) {
-                Text(if (waitingForShizukuPermission) "Shizuku-Freigabe abwarten …" else "Update installieren")
+                Text(
+                    text = stringResource(R.string.set_updates_install_method),
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+                )
+                SettingsRadioRow(
+                    title = stringResource(R.string.set_updates_method_system),
+                    subtitle = stringResource(R.string.set_updates_method_system_sub),
+                    selected = settings.updateInstallMethod == UpdateInstallMethod.SYSTEM,
+                    onClick = {
+                        onSettingsChange(settings.copy(updateInstallMethod = UpdateInstallMethod.SYSTEM))
+                        showMethodSheet = false
+                    },
+                )
+                SettingsRadioRow(
+                    title = stringResource(R.string.set_updates_method_shizuku),
+                    subtitle = stringResource(R.string.set_updates_method_shizuku_sub),
+                    selected = settings.updateInstallMethod == UpdateInstallMethod.SHIZUKU,
+                    onClick = {
+                        onSettingsChange(settings.copy(updateInstallMethod = UpdateInstallMethod.SHIZUKU))
+                        showMethodSheet = false
+                    },
+                )
             }
         }
-        release?.takeIf { it.notes.isNotBlank() && GithubReleases.isNewer(it.tag, versionName) }?.let {
-            Text("Release-Notizen: ${it.notes.take(500)}", fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline)
-        }
-        Spacer(modifier = Modifier.height(2.dp))
     }
 }
+
 
 /** Shizuku startet diese Binder-Klasse mit Shell- oder Root-Rechten. */
 class ShizukuInstallService : IUpdateInstaller.Stub() {

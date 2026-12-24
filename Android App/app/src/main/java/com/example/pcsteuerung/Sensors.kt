@@ -14,7 +14,7 @@ import java.util.Locale
  *         "memory_used_mb":2048,"memory_total_mb":8192},
  *  "network":{"available":true,"name":"Ethernet","rx_bps":12000.0,"tx_bps":3000.0},
  *  "disks":[{"name":"C:","total_gb":931.5,"free_gb":250.3,"percent":73.1}],
- *  "fans":{"available":false,"reason":"..."},
+ *  "fans":{"available":true,"entries":[{"name":"Mainboard Fan #2","value":1672.9}]},
  *  "temperatures":{"available":false,"reason":"..."}}
  *
  * Jeder Block darf fehlen, `available` darf false sein und einzelne Werte
@@ -22,10 +22,17 @@ import java.util.Locale
  * er null und die Oberflaeche zeigt "Nicht verfuegbar" statt einer Fantasiezahl.
  */
 
-/** Ein Block ohne Messwerte (Luefter, Temperaturen): nur Verfuegbarkeit + Grund. */
+/** Ein Luefter- oder Temperaturwert (Name, Wert in U/min bzw. °C). */
+data class SensorEntry(
+    val name: String = "",
+    val value: Double = 0.0,
+)
+
+/** Luefter oder Temperaturen: echte Einzelwerte oder Grund fuer Nichtverfuegbarkeit. */
 data class SensorGroup(
     val available: Boolean = false,
     val reason: String = "",
+    val entries: List<SensorEntry> = emptyList(),
 )
 
 /** CPU-Auslastung in Prozent, optionale Kernzahl. */
@@ -219,11 +226,28 @@ private fun readDisks(array: JSONArray?): List<SensorDisk> {
     return out
 }
 
+/** Eintraege ohne Namen oder mit ungueltigem Wert werden verworfen. */
+private fun readGroupEntries(array: JSONArray?): List<SensorEntry> {
+    if (array == null) return emptyList()
+    val out = ArrayList<SensorEntry>(array.length())
+    for (index in 0 until array.length()) {
+        val item = array.optJSONObject(index) ?: continue
+        val name = item.optString("name").trim()
+        if (name.isBlank()) continue
+        val value = item.optDoubleOrNull("value") ?: continue
+        out.add(SensorEntry(name = name, value = value))
+    }
+    return out
+}
+
 private fun readGroup(node: JSONObject?): SensorGroup {
     if (node == null) return SensorGroup()
+    val available = node.optBoolean("available", false)
     return SensorGroup(
-        available = node.optBoolean("available", false),
+        available = available,
         reason = node.optReason(),
+        // Werte eines nicht verfuegbaren Blocks werden bewusst verworfen.
+        entries = if (available) readGroupEntries(node.opt("entries") as? JSONArray) else emptyList(),
     )
 }
 
@@ -251,4 +275,12 @@ fun fmtSensorRate(bytesPerSecond: Double): String {
     val mbit = bytesPerSecond.coerceAtLeast(0.0) * 8.0 / 1_000_000.0
     return String.format(Locale.GERMANY, "%.1f", mbit)
 }
+
+/** Temperatur in °C mit einer Nachkommastelle ("49,0"). */
+fun fmtSensorTemp(value: Double): String =
+    String.format(Locale.GERMANY, "%.1f", value)
+
+/** Luefterdrehzahl in U/min, gerundet, mit Tausenderpunkt ("1.673"). */
+fun fmtSensorRpm(value: Double): String =
+    String.format(Locale.GERMANY, "%,d", Math.round(value.coerceAtLeast(0.0)))
 

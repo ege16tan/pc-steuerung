@@ -30,4 +30,46 @@ class ProfileStoreTest {
         assertEquals("192.168.1.2", profiles[0].host)
         assertTrue(profiles[0].miniPort.isNotEmpty())
     }
+
+    @Test
+    fun neues_profil_wird_angehaengt_und_aktiv() {
+        val a = Profile(id = "a", host = "192.168.1.2")
+        val b = Profile(id = "b", host = "192.168.1.3")
+        val (list, active) = ProfileStore.upsertProfiles(listOf(a), b, "a")
+        assertEquals(listOf("a", "b"), list.map { it.id })
+        assertEquals("b", active)
+    }
+
+    @Test
+    fun bearbeiten_laesst_den_aktiven_pc_unveraendert() {
+        val a = Profile(id = "a", name = "Wohnzimmer", host = "192.168.1.2")
+        val b = Profile(id = "b", name = "Arbeitszimmer", host = "192.168.1.3")
+        val (list, active) = ProfileStore.upsertProfiles(
+            listOf(a, b),
+            b.copy(name = "Büro"),
+            activeId = "a",
+        )
+        assertEquals("a", active)
+        assertEquals(listOf("Wohnzimmer", "Büro"), list.map { it.name })
+    }
+
+    @Test
+    fun letzter_pc_laesst_sich_nicht_entfernen() {
+        val a = Profile(id = "a", host = "192.168.1.2")
+        assertTrue(ProfileStore.removeProfile(listOf(a), "a", "a") == null)
+        assertTrue(ProfileStore.removeProfile(listOf(a), "unbekannt", "a") == null)
+    }
+
+    @Test
+    fun entfernen_des_aktiven_pc_wechselt_zum_naechsten() {
+        val a = Profile(id = "a", host = "192.168.1.2")
+        val b = Profile(id = "b", host = "192.168.1.3")
+        val result = ProfileStore.removeProfile(listOf(a, b), "a", "a")!!
+        assertEquals(listOf("b"), result.first.map { it.id })
+        assertEquals("b", result.second)
+        // Inaktiven PC entfernen laesst den aktiven PC stehen.
+        val other = ProfileStore.removeProfile(listOf(a, b), "b", "a")!!
+        assertEquals(listOf("a"), other.first.map { it.id })
+        assertEquals("a", other.second)
+    }
 }

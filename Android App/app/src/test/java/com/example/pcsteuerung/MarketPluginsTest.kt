@@ -6,6 +6,56 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MarketPluginsTest {
+    @Test
+    fun nur_entfernbare_js_pakete_bieten_loeschen_an() {
+        val entries = parsePlugins("""{"plugins":[
+            {"id":"legacy","pid":null,"available":true},
+            {"id":"builtin","kind":"javascript","builtin":true,"available":true},
+            {"id":"optional","kind":"javascript","available":true}
+        ]}""")
+        assertEquals("EXE", pluginKindLabel(entries.first()))
+        assertEquals(listOf("optional"), entries.filter { it.removable }.map { it.id })
+    }
+
+    @Test
+    fun leere_listen_sind_gueltig_fehler_behalten_den_cache() {
+        val empty = """{"plugins":[]}"""
+        assertEquals(PluginSnapshot(emptyList(), emptyList()), parsePluginSnapshot(empty, empty))
+        assertEquals(null, parsePluginSnapshot("HTTP 401", empty))
+        assertEquals(null, parsePluginSnapshot(empty, "{}"))
+        assertEquals(null, parsePluginSnapshot(empty, """{"plugins":[null]}"""))
+    }
+
+    @Test
+    fun markt_verbindet_katalog_und_pc_einmal_pro_id() {
+        val local = parsePlugins("""{"plugins":[
+            {"id":"custom","available":true,"running":true},
+            {"id":"monitor","available":true,"version":"2.9"},
+            {"id":"missing","available":false}
+        ]}""")
+        val catalog = parsePluginCatalog("""{"plugins":[
+            {"id":"monitor","version":"2.10"},
+            {"id":"steam"},{"id":"steam"},
+            {"id":"broken","available":false},
+            {"id":"old","installed":true,"installed_version":"3","version":"2"}
+        ]}""")
+        val items = marketItems(local, catalog)
+        assertEquals(4, items.size)
+        assertEquals(setOf("monitor", "old", "custom", "steam"), items.map { it.id }.toSet())
+        assertEquals("monitor", items.single { it.state == PluginMarketState.UPDATE }.id)
+        assertEquals("steam", items.single { it.state == PluginMarketState.AVAILABLE }.id)
+        assertTrue(items.single { it.id == "custom" }.plugin!!.running)
+        assertEquals(PluginMarketState.INSTALLED, items.single { it.id == "old" }.state)
+    }
+
+    @Test
+    fun defektes_paket_verdeckt_keine_lokale_installation() {
+        val local = parsePlugins("""{"plugins":[{"id":"local","available":true}]}""")
+        val catalog = parsePluginCatalog("""{"plugins":[{"id":"local","available":false,"version":"4"}]}""")
+        val item = marketItems(local, catalog).single()
+        assertEquals(PluginMarketState.INSTALLED, item.state)
+        assertEquals(null, item.entry)
+    }
 
     @Test
     fun katalog_mit_neuen_feldern_wird_gelesen() {

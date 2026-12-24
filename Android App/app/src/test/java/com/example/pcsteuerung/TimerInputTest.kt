@@ -41,9 +41,18 @@ class TimerInputTest {
     }
 
     @Test
-    fun range_limitsAreTenSecondsAnd24Hours() {
-        assertEquals(TimerRange.TOO_SHORT, timerRange(0))
-        assertEquals(TimerRange.TOO_SHORT, timerRange(9))
+    fun wheelDragStepsUpAndDownAndKeepsRest() {
+        assertEquals(11 to 0f, stepTimerWheelDrag(10, -28f, 28f, 59))
+        assertEquals(0 to -2f, stepTimerWheelDrag(59, -30f, 28f, 59))
+        assertEquals(59 to 2f, stepTimerWheelDrag(0, 30f, 28f, 59))
+        // Grosser Wisch nach oben: zehn Schritte, kein Endlos-Lauf.
+        assertEquals(10 to 0f, stepTimerWheelDrag(0, -280f, 28f, 59))
+    }
+
+    @Test
+    fun range_allowsZeroUpTo24Hours() {
+        assertEquals(TimerRange.OK, timerRange(0))
+        assertEquals(TimerRange.OK, timerRange(9))
         assertEquals(TimerRange.OK, timerRange(10))
         assertEquals(TimerRange.OK, timerRange(86400))
         assertEquals(TimerRange.TOO_LONG, timerRange(86401))
@@ -58,6 +67,14 @@ class TimerInputTest {
         assertEquals("1 Std.", formatTimerDuration(3600))
         assertEquals("2 Std.", formatTimerDuration(7200))
         assertEquals("4 Std.", formatTimerDuration(14400))
+    }
+
+    @Test
+    fun clockText_formatsHoursMinutesSeconds() {
+        assertEquals("00:00:00", formatTimerClock(0))
+        assertEquals("00:30:00", formatTimerClock(1800))
+        assertEquals("01:56:00", formatTimerClock(3600 + 56 * 60))
+        assertEquals("24:00:00", formatTimerClock(86400))
     }
 
     @Test
