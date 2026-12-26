@@ -27,8 +27,8 @@ android {
         applicationId = "com.example.pcsteuerung"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "0.21.0"
+        versionCode = 33
+        versionName = "0.22.0"
     }
 
     signingConfigs {
