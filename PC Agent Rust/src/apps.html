@@ -33,7 +33,14 @@
 </main>
 <script>
 const theme = localStorage.getItem('pcTheme');
-document.documentElement.dataset.theme = theme === 'dark' || theme === 'light'
+const neutral = theme === 'dark' || theme === 'light';
+document.documentElement.classList.toggle('neutral', neutral);
+const savedColor = localStorage.getItem('pcColor');
+if (!neutral && /^#[0-9a-f]{6}$/i.test(savedColor)) {
+  document.documentElement.style.setProperty('--chosen', savedColor);
+  document.documentElement.classList.add('custom');
+}
+document.documentElement.dataset.theme = neutral
   ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 
 'use strict';

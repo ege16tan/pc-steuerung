@@ -148,15 +148,15 @@ const state = {
 let phoneQrUrl = '';
 let setupLoginQrUrl = '';
 
-/* ---------------- Darstellung: Hell/Dunkel/System ---------------- */
+/* Blau folgt dem System. Weiß und Schwarz nutzen die bisherigen Speicherschlüssel. */
 
 const THEME_KEY = 'pcTheme';
 const THEME_ORDER = ['system', 'light', 'dark'];
-const THEME_LABEL = { system: '◐ System', light: '☀ Hell', dark: '☾ Dunkel' };
+let themeTransition;
 
 function currentTheme() {
   const stored = localStorage.getItem(THEME_KEY);
-  return THEME_LABEL[stored] ? stored : 'system';
+  return THEME_ORDER.includes(stored) ? stored : 'system';
 }
 
 function applyTheme() {
@@ -166,14 +166,41 @@ function applyTheme() {
     : false;
   const light = choice === 'light' || (choice === 'system' && prefersLight);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
-  const pill = $('themePill');
-  if (pill) pill.textContent = THEME_LABEL[choice];
+  document.documentElement.classList.toggle('neutral', choice !== 'system');
+  const picker = $('themeColor');
+  const color = localStorage.getItem('pcColor');
+  const custom = choice === 'system' && /^#[0-9a-f]{6}$/i.test(color)
+    && color.toLowerCase() !== picker.defaultValue;
+  $('palette').hidden = choice !== 'system';
+  picker.value = custom ? color : picker.defaultValue;
+  $('resetColor').disabled = !custom;
+  document.documentElement.style.setProperty('--chosen', custom ? color : '');
+  document.documentElement.classList.toggle('custom', custom);
+  const selected = $('themeOptions').querySelector(`input[value="${choice}"]`);
+  selected.checked = true;
+  $('themePill').textContent = selected.labels[0].querySelector('.theme-name').textContent;
+  $('palette').querySelectorAll('[data-color]').forEach(button => {
+    button.setAttribute('aria-pressed', button.dataset.color === picker.value);
+  });
 }
 
 function cycleTheme() {
   const next = THEME_ORDER[(THEME_ORDER.indexOf(currentTheme()) + 1) % THEME_ORDER.length];
-  localStorage.setItem(THEME_KEY, next);
-  applyTheme();
+  setTheme(next);
+}
+
+function setTheme(choice) {
+  localStorage.setItem(THEME_KEY, choice);
+  themeTransition?.skipTransition();
+  themeTransition = undefined;
+  if (!document.startViewTransition || !window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+    applyTheme();
+    return;
+  }
+  const transition = document.startViewTransition(() => {
+    if (themeTransition === transition) applyTheme();
+  });
+  themeTransition = transition;
 }
 
 /* ---------------- Hilfen ---------------- */
@@ -627,6 +654,19 @@ function mount() {
   });
 
   $('themePill').onclick = cycleTheme;
+  const setColor = color => {
+    localStorage.setItem('pcColor', color);
+    applyTheme();
+  };
+  $('themeColor').oninput = event => setColor(event.target.value);
+  $('palette').querySelectorAll('[data-color]').forEach(button => {
+    button.onclick = () => setColor(button.dataset.color);
+  });
+  $('resetColor').onclick = () => {
+    localStorage.removeItem('pcColor');
+    applyTheme();
+  };
+  $('themeOptions').onchange = event => setTheme(event.target.value);
   if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').addEventListener) {
     window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
   }
@@ -3624,6 +3664,7 @@ function selectTab(tab) {
   // Beim Verlassen der Einstellungen Login-QR und Passwortfeld leeren.
   if (state.activeTab === 'settings' && tab !== 'settings') hidePhoneQr(true);
   state.activeTab = tab;
+  $('mobileTab').value = tab;
   document.querySelectorAll('.tab').forEach((button) => {
     const on = button.dataset.tab === tab;
     button.classList.toggle('on', on);
@@ -5050,8 +5091,10 @@ async function boot() {
 
   // Tab-Switching (selectTab startet/stoppt auch die Tab-Abfragen)
   document.querySelectorAll('.tab').forEach((btn) => {
+    $('mobileTab').add(new Option(btn.textContent, btn.dataset.tab));
     btn.addEventListener('click', () => selectTab(btn.dataset.tab));
   });
+  $('mobileTab').onchange = event => selectTab(event.target.value);
   // Pfeiltasten sowie Pos1/Ende wechseln den Tab (Tastaturbedienung der Leiste).
   const tabList = document.querySelector('.tabs');
   if (tabList) {

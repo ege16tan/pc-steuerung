@@ -53,6 +53,7 @@
       <button class="tab" data-tab="log" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3"/></svg>Protokoll</button>
       <button class="tab" data-tab="settings" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4 M7 4h4v6H7z M13 14h4v6h-4z"/></svg>Einstellungen</button>
     </nav>
+    <select id="mobileTab" aria-label="Bereich wählen"></select>
     <div class="connection">
       <span class="conn-label">Verbindung</span>
       <span id="connPill"><span id="connText">Verbinde …</span></span>
@@ -65,7 +66,7 @@
         <h1 id="heading">Übersicht</h1>
       </div>
       <div class="head-actions">
-        <button id="themePill" title="Darstellung wechseln">System</button>
+        <button id="themePill" title="Darstellung wechseln">Blau</button>
         <button id="btnPhoneLogin" aria-label="Handy verbinden"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1z M11 18h2"/></svg> <span>Handy verbinden</span></button>
       </div>
     </header>
@@ -460,6 +461,39 @@
         <div id="userList" class="list"></div>
         <div id="userForm" class="row"><input id="newUserName" placeholder="Benutzername" autocomplete="off" aria-label="Neuer Benutzername"><input id="newUserPass" type="password" placeholder="Passwort (min. 8)" autocomplete="new-password" aria-label="Passwort für den neuen Benutzer"><select id="newUserRole" aria-label="Rolle des neuen Benutzers"><option value="viewer">Viewer</option><option value="admin">Admin</option></select><button id="btnAddUser">Anlegen</button></div>
         <p id="usersHint"></p>
+      </article>
+
+      <article>
+        <fieldset class="theme-options" id="themeOptions">
+          <legend>Darstellung</legend>
+          <div class="theme-grid">
+            <label class="theme-choice">
+              <input type="radio" name="theme" value="system" checked>
+              <span class="theme-preview" aria-hidden="true"><span></span></span>
+              <span class="theme-name">Blau</span>
+            </label>
+            <label class="theme-choice">
+              <input type="radio" name="theme" value="light">
+              <span class="theme-preview" aria-hidden="true"><span></span></span>
+              <span class="theme-name">Weiß</span>
+            </label>
+            <label class="theme-choice">
+              <input type="radio" name="theme" value="dark">
+              <span class="theme-preview" aria-hidden="true"><span></span></span>
+              <span class="theme-name">Schwarz</span>
+            </label>
+          </div>
+        </fieldset>
+        <div id="palette" hidden>
+          <div class="theme-swatches" role="group" aria-label="Farbvorlagen">
+            <button type="button" data-color="#2f63e8" style="--swatch:#2f63e8" aria-label="Blau" aria-pressed="true"></button>
+            <button type="button" data-color="#7654cb" style="--swatch:#7654cb" aria-label="Violett" aria-pressed="false"></button>
+            <button type="button" data-color="#17836f" style="--swatch:#17836f" aria-label="Grün" aria-pressed="false"></button>
+            <button type="button" data-color="#bd5c2e" style="--swatch:#bd5c2e" aria-label="Orange" aria-pressed="false"></button>
+          </div>
+          <label>Eigene Farbe<input type="color" id="themeColor" value="#2f63e8"></label>
+          <button type="button" id="resetColor">Blau wiederherstellen</button>
+        </div>
       </article>
     </section>
 
