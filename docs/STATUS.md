@@ -1,4 +1,4 @@
-# Projektstatus – 19.12.2026
+# Projektstatus – 27.12.2026
 
 Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orientierung, kein Ersatz für die technischen Details in `AGENTS.md` und den Komponenten-READMEs.
 
@@ -7,7 +7,7 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 - **Windows-Agent in Rust:** HTTP-API, lokale Web-UI, Status/Systemmesswerte, Steueraktionen, Benutzerrollen und Ereignisprotokoll.
 - **Windows-Desktop-App:** ein Fenster und Tray-Symbol in einer WinForms-EXE; startet und überwacht den Agenten.
 - **Android-App:** Jetpack-Compose-Oberfläche mit PC-Profilen, Wake-on-LAN, Steuerung, Routinen, Plugins, Warnungen und laufendem Status.
-- **Plugins:** JavaScript-Engine Boa mit eingeschränkter `pc.*`-Host-API, Manifest-Einstellungen, Katalog, Installation und Update-Endpunkten.
+- **PC-Apps:** JavaScript-Engine Boa mit eingeschränkter `pc.*`-Host-API und Manifest-Einstellungen; vier feste, nicht löschbare Apps (Game Optimization, System-Monitor, Steam + Millennium, Steam + Millennium live) mit An/Aus und Auto-Start beim Dienststart (`pc-apps.json`). Marktplatz, Entdecken, Installieren, Aktualisieren und Entfernen gibt es in Android und Web-UI nicht mehr; der interne Plugin-Store bleibt als Paketquelle.
 - **Routinen:** Uhrzeit-, manuelle und Ereignis-Auslöser, Bedingungen, Aktionsketten mit Wartezeiten sowie Laufverlauf.
 - **Warnungen:** Schwellenregeln mit Dauer, die vom Agenten ausgewertet und von Android gemeldet werden.
 - **Wake & Login:** optionaler einmaliger Windows-Login nach WoL über `\PC Agent WoL`.
@@ -19,13 +19,13 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 
 | Komponente | Versionswert im Repository | Quelle |
 |---|---:|---|
-| Rust-Agent | 0.21.0 | `PC Agent Rust/Cargo.toml` |
-| Desktop-App | 0.21.0 | `Desktop App/PcSteuerung.App.csproj` |
-| Android-App | 0.21.0, versionCode 32 | `Android App/app/build.gradle.kts` |
-| Installer | 0.21.0 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
-| Release-Notizen | bis v0.21.0 vorhanden | `docs/releases/` |
+| Rust-Agent | 0.23.0 | `PC Agent Rust/Cargo.toml` |
+| Desktop-App | 0.23.0 | `Desktop App/PcSteuerung.App.csproj` |
+| Android-App | 0.23.0, versionCode 34 | `Android App/app/build.gradle.kts` |
+| Installer | 0.23.0 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
+| Release-Notizen | bis v0.23.0 vorhanden | `docs/releases/` |
 
-Die Versionswerte sind seit 19.12.2026 auf 0.21.0 synchronisiert. Ältere Release-Notizen (bis v0.20.0) halten historische Release-Stände fest.
+Die Versionswerte sind seit 27.12.2026 auf 0.23.0 synchronisiert. Ältere Release-Notizen (bis v0.22.0) halten historische Release-Stände fest.
 
 ## Geprüfte Umgebung (19.12.2026)
 
@@ -41,7 +41,7 @@ Die Versionswerte sind seit 19.12.2026 auf 0.21.0 synchronisiert. Ältere Releas
 
 ## Bekannte offene Doku-/Produktarbeit
 
-- Release v0.21.0 (19.12.2026): Versionsnummern und Android-versionCode (32) sind abgestimmt; Installer und APK liegen als Assets im GitHub-Release.
+- Release v0.23.0 (27.12.2026): PC-Apps-Umbau, Web-UI-Darstellung mit Farbwahl und Android-versionCode (34); Installer und APK liegen als Assets im GitHub-Release.
 - Web-UI: Sichtprüfung auf Handy (390 px), Tablet (768 px) und Desktop (1440 px) sowie Tastaturfokus, `aria`-Schalter und Statusfarben sind am 18./19.12.2026 erfolgt und behoben (B1–B5, Kontraste ≥ 4,5:1 für Text, Schalter ≥ 3:1; finale Screenshots in `docs/screenshots/`).
 - Screenshots für das README: erstellt am 19.12.2026 (`docs/screenshots/`, in `Readme.md` eingebunden).
 - `docs/planung-webui.md`: alle Punkte erledigt, inklusive SSE für Sensoren und Plugin-Ausgabe (Live-`state` mit `sensors`, Event `plugin-output`), Offline-Katalog-Fallback, Barrierefreiheit und Screenshots.
