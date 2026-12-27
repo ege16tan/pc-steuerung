@@ -91,6 +91,7 @@
 - [x] CI über GitHub Actions (`.github/workflows/checks.yml`)
 - [x] Screenshots fürs README (19.12.2026: `docs/screenshots/`, eingebunden in `Readme.md`)
 - [x] Home-Assistant-/Tasker-Integration (19.12.2026: Doku + HA-Paket über die vorhandene REST-API, keine Änderung am Agenten)
+- [x] **PC-Apps (27.12.2026):** Markt+ und Plugin-Marktplatz in Android und Web-UI durch feste PC-Apps ersetzt. Die vier eingebauten Apps (Game Optimization, System-Monitor, Steam + Millennium, Steam + Millennium live) sind nicht löschbar, einzeln an/aus schaltbar und optional per Auto-Start beim Dienststart aktiv (`pc-apps.json`, `POST /plugins/{id}/autostart`); kein Idle-Stopp mehr.
 
 
 ## Stand 02.12.2026

@@ -109,6 +109,8 @@ fn main() {
     if let Err(error) = winlogon::prepare_elevated_import(shared.as_ref()) {
         eprintln!("Hinweis: elevated Task fuer AutoLogon-Import: {error}");
     }
+    // Auto-Start konfigurierter PC-Apps genau einmal beim Dienststart.
+    jsplugins::autostart(&shared);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -291,6 +293,7 @@ async fn run_server(shared: SharedApp, port: u16) {
         .route("/plugins/{id}", axum::routing::delete(routes::plugin_delete))
         .route("/plugins/{id}/start", axum::routing::post(routes::plugin_start))
         .route("/plugins/{id}/stop", axum::routing::post(routes::plugin_stop))
+        .route("/plugins/{id}/autostart", axum::routing::post(routes::plugin_autostart))
         .route("/plugins/{id}/output", axum::routing::get(routes::plugin_output))
         // Strukturierte Ereignisse eines Plugins (Phase M1).
         .route("/plugins/{id}/events", axum::routing::get(routes::plugin_events))

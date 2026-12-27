@@ -107,13 +107,6 @@ const state = {
   // und ob sie als Fehler (Ablehnung) statt als Hinweis gilt.
   scanPathHint: '',
   scanPathError: false,
-  // Marktplatz (Phase W1): Katalog nur bei offenem Plugins-Tab laden, kein Takt.
-  // `catalog` = null (noch nicht geladen) | [] (leer) | Einträge aus dem Katalog.
-  catalog: null,
-  catalogVersion: 0,
-  catalogError: '',
-  catalogSignature: '',
-  catalogInstalling: '',
   // Routinen (Phase E): Schritte des Formulars (Rohtexte, geprueft beim Speichern),
   // aufgeklappter Verlauf und die Vorlagen aus /routine-templates.
   routineSteps: [],
@@ -676,16 +669,23 @@ function mount() {
   $('btnScan').onclick = () => runAction(scanGames);
   $('btnCleanMem').onclick = () => runAction(cleanMemory);
 
-  // Plugins (Phasen B1/B2): Raster-Knoepfe oeffnen die Detailansicht im selben Tab.
-  $('pluginTiles').onclick = (event) => {
+  // PC-Apps: Karten oeffnen die Detailansicht, Schalter starten/stoppen bzw.
+  // setzen den Auto-Start.
+  $('pluginApps').onclick = (event) => {
+    const open = event.target.closest('button[data-open]');
+    if (open) { openPluginDetailFromKey(open.dataset.open); return; }
+    const start = event.target.closest('button[data-app-start]');
+    if (start) { toggleAppRunning(start.dataset.appStart); return; }
+    const autostart = event.target.closest('button[data-app-autostart]');
+    if (autostart) toggleAppAutoStart(autostart.dataset.appAutostart);
+  };
+  $('pluginToolsList').onclick = (event) => {
     const button = event.target.closest('button[data-open]');
     if (!button) return;
     openPluginDetailFromKey(button.dataset.open);
   };
   $('btnPluginBack').onclick = closePluginDetail;
   $('btnSaveSettings').onclick = () => savePluginSettings();
-  // Marktplatz (Phase W1): nur auf Knopfdruck neu laden – kein Takt.
-  $('btnCatalogRefresh').onclick = () => refreshCatalog();
   // Spiel-Optimierung: Verwaltung der Spiele und der Konfiguration.
   $('btnScanDetail').onclick = () => runAction(scanGamesFromDetail);
   $('btnRefreshGames').onclick = () => refreshGameDetail();
@@ -925,7 +925,6 @@ function render() {
   renderMetrics();
   renderTimer();
   renderPlugin();
-  renderCatalog();
   renderDevices();
   renderUsers();
   renderPhoneLogin();
@@ -1003,7 +1002,7 @@ const LOG_FILTERS = [
   { key: 'all', label: 'Alle' },
   { key: 'control', label: 'Steuerung' },
   { key: 'routine', label: 'Routine' },
-  { key: 'plugin', label: 'Plugin' },
+  { key: 'plugin', label: 'PC-App' },
   { key: 'warning', label: 'Warnung' },
   { key: 'error', label: 'Fehler' },
 ];
@@ -1569,9 +1568,9 @@ function renderPlugin() {
 
   const line = $('pluginState');
   if (!plugin) {
-    line.textContent = state.connected ? 'Plugin ist nicht installiert.' : 'Plugin wird geladen …';
+    line.textContent = state.connected ? 'PC-App ist nicht installiert.' : 'PC-App wird geladen …';
   } else if (!plugin.available) {
-    line.textContent = 'Plugin ist nicht installiert.';
+    line.textContent = 'PC-App ist nicht installiert.';
   } else if (running) {
     const game = plugin.game ? plugin.game.split('\\').pop() : 'ohne Spiel';
     line.innerHTML = '<span class="chip">aktiv</span> ' + esc(game) + ' · seit ' +
@@ -1579,8 +1578,8 @@ function renderPlugin() {
       (plugin.status ? ' · ' + esc(plugin.status) : '');
   } else {
     line.textContent = state.games.length
-      ? 'Plugin ist nicht aktiv. ' + state.games.length + ' Spiele gefunden.'
-      : 'Plugin ist nicht aktiv. Noch keine Spiele gescannt.';
+      ? 'PC-App ist nicht aktiv. ' + state.games.length + ' Spiele gefunden.'
+      : 'PC-App ist nicht aktiv. Noch keine Spiele gescannt.';
   }
   $('pluginLog').textContent = plugin && plugin.tail ? plugin.tail.join('\n') : '';
   renderPluginTiles();
@@ -1598,28 +1597,33 @@ function pluginKindText(item) {
   return item.kind === 'javascript' ? 'JS' : 'EXE';
 }
 
-/* ---------------- Plugins: Raster (Phase B1) ----------------
-   Installierte Plugins als Kacheln (2 Spalten) plus die zwei festen Kacheln
-   „Steam“ und „Spiel-Optimierung“. Das Plugin `game-optimizer` erscheint nicht
-   doppelt: seine Verwaltung liegt hinter der Kachel „Spiel-Optimierung“, die
-   Schnellaktionen bleiben in der Übersicht. */
+/* ---------------- PC-Apps: Karten und Werkzeuge (Phase B1) ----------------
+   Installierte Apps aus `/plugins` als Karten mit An/Aus- und Auto-Start-
+   Schalter; dazu zwei feste Werkzeug-Kacheln „Steam“ und „Spiel-Optimierung“.
+   Die App `game-optimizer` erscheint einmal als PC-App und einmal hinter der
+   Werkzeug-Kachel „Spiel-Optimierung“ (Spiele, Kill-Liste). */
 
-/// Kachel-Daten aus `/plugins` und `/steam` (reine Anzeige).
-function pluginTiles() {
-  const list = (state.plugins || []).filter((item) => item.id !== 'game-optimizer');
-  const tiles = list.map((item) => ({
-    key: 'plugin:' + item.id,
-    kind: 'plugin',
-    id: item.id,
-    kindText: pluginKindText(item) + ' · v' + (item.version || '1'),
-    name: item.name || item.id,
-    stateText: pluginStateText(item),
-    active: !!item.running,
-  }));
+/// Auto-Start ist nur für Apps vorgesehen, die der Agent dafür freigibt.
+/// `game-optimizer` hat bewusst keinen Auto-Start (Energieplan/Zurücksetzen).
+function autoStartAllowed(item) {
+  if (!item || item.id === 'game-optimizer') return false;
+  return item.auto_start_allowed === true;
+}
 
+/// Kurzer Hinweis unter dem Auto-Start-Schalter.
+function autoStartHint(item) {
+  if (!item) return 'Auto-Start nicht verfügbar.';
+  if (item.id === 'game-optimizer') return 'Die Spiel-Optimierung hat keinen Auto-Start.';
+  if (item.auto_start_allowed !== true) return 'Auto-Start ist für diese App nicht verfügbar (älterer Agent).';
+  return item.auto_start ? 'Startet beim Dienststart automatisch.' : 'Beim Dienststart automatisch starten.';
+}
+
+/// Werkzeug-Kacheln „Steam“ und „Spiel-Optimierung“ (reine Anzeige).
+function pluginTools() {
   const steam = state.steam;
   const downloads = steam && Array.isArray(steam.downloads) ? steam.downloads.length : 0;
-  tiles.push({
+  const tools = [];
+  tools.push({
     key: 'steam',
     kind: 'steam',
     id: '',
@@ -1634,7 +1638,7 @@ function pluginTiles() {
   });
 
   const optimizer = (state.plugins || []).find((item) => item.id === 'game-optimizer');
-  tiles.push({
+  tools.push({
     key: 'game',
     kind: 'game',
     id: '',
@@ -1643,39 +1647,84 @@ function pluginTiles() {
     stateText: optimizer ? pluginStateText(optimizer) : (state.connected ? 'nicht installiert' : 'wird geladen …'),
     active: !!(optimizer && optimizer.running),
   });
-  return tiles;
+  return tools;
 }
 
-function renderPluginTiles() {
-  const host = $('pluginTiles');
-  if (!host) return;
-  const tiles = pluginTiles();
-  const signature = JSON.stringify(tiles) + '#' + canWrite() + '#' +
-    (state.pluginDetail ? state.pluginDetail.kind + ':' + state.pluginDetail.id : '');
-  if (signature === state.pluginTileSignature) return;
-  state.pluginTileSignature = signature;
+const APP_TILE_ICONS = {
+  steam: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg>',
+  game: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6z M6 11h4m-2-2v4 M15 12h.2 M18 10h.2"/></svg>',
+};
 
-  const tileIcons = {
-    steam: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg>',
-    game: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6z M6 11h4m-2-2v4 M15 12h.2 M18 10h.2"/></svg>',
-    plugin: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg>',
-  };
-  host.innerHTML = tiles.map((tile) =>
-    '<div class="tile' + (tile.active ? ' active' : '') + '">' +
-    '<div class="tile-head"><span class="tile-icon">' + (tileIcons[tile.kind] || tileIcons.plugin) + '</span>' +
+/// Eine Werkzeug-Kachel im vorhandenen Kachel-Layout.
+function toolTile(tile) {
+  return '<div class="tile' + (tile.active ? ' active' : '') + '">' +
+    '<div class="tile-head"><span class="tile-icon">' + (APP_TILE_ICONS[tile.kind] || APP_TILE_ICONS.steam) + '</span>' +
     (tile.active ? '<span class="chip">' + esc(tile.stateText) + '</span>'
       : '<span class="pill-soft">' + esc(tile.stateText) + '</span>') + '</div>' +
     '<div class="tile-body"><div class="lab">' + esc(tile.kindText) + '</div>' +
     '<strong>' + esc(tile.name) + '</strong></div>' +
     '<div class="btns"><button type="button" class="ghost tile-open" data-open="' +
     esc(tile.key) + '">Öffnen <span aria-hidden="true">→</span></button></div>' +
-    '</div>'
-  ).join('');
+    '</div>';
+}
+
+/// Eine PC-App-Karte: Name, Zustand, An/Aus, Auto-Start und „Details“.
+function appCard(item, write) {
+  const running = !!item.running;
+  const available = item.available !== false;
+  const allowed = autoStartAllowed(item);
+  const kindText = pluginKindText(item) + ' · v' + (item.version || '1');
+  return '<div class="app-card' + (running ? ' active' : '') + '">' +
+    '<div class="app-main">' +
+      '<div class="app-name">' + esc(item.name || item.id) + '</div>' +
+      '<div class="app-sub">' + esc(kindText) + ' · ' + esc(pluginStateText(item)) + '</div>' +
+    '</div>' +
+    '<div class="app-controls">' +
+      '<div class="switch-row app-switch">' +
+        '<button type="button" role="switch" aria-checked="' + (running ? 'true' : 'false') + '"' +
+        ' data-app-start="' + esc(item.id) + '" aria-label="App „' + esc(item.name || item.id) +
+        '“ ein- oder ausschalten"' + (write && available ? '' : ' disabled') + '></button>' +
+        '<div><strong>' + (running ? 'An' : 'Aus') + '</strong><span class="sub">Aktueller Lauf</span></div>' +
+      '</div>' +
+      '<div class="switch-row app-switch">' +
+        '<button type="button" role="switch" aria-checked="' + (item.auto_start ? 'true' : 'false') + '"' +
+        ' data-app-autostart="' + esc(item.id) + '" aria-label="App „' + esc(item.name || item.id) +
+        '“ beim Dienststart starten"' + (write && allowed ? '' : ' disabled') + '></button>' +
+        '<div><strong>Beim Dienststart starten</strong><span class="sub">' +
+        esc(autoStartHint(item)) + '</span></div>' +
+      '</div>' +
+    '</div>' +
+    '<button type="button" class="ghost app-open" data-open="plugin:' + esc(item.id) + '">Details <span aria-hidden="true">→</span></button>' +
+    '</div>';
+}
+
+function renderPluginTiles() {
+  const appsHost = $('pluginApps');
+  const toolsHost = $('pluginToolsList');
+  if (!appsHost || !toolsHost) return;
+  const write = canWrite();
+  const apps = state.plugins || [];
+  const signature = apps.map((item) =>
+    [item.id, item.name, item.kind, item.version, item.running ? '1' : '0',
+     item.auto_start ? '1' : '0', item.auto_start_allowed ? '1' : '0',
+     item.available ? '1' : '0'].join('|')).join('#') +
+    '#' + JSON.stringify(state.steam || null) + '#' + write + '#' +
+    (state.connected ? '1' : '0') + '#' +
+    (state.pluginDetail ? state.pluginDetail.kind + ':' + state.pluginDetail.id : '');
+  if (signature === state.pluginTileSignature) return;
+  state.pluginTileSignature = signature;
+
+  appsHost.innerHTML = apps.length
+    ? apps.map((item) => appCard(item, write)).join('')
+    : '<div class="empty-state"><strong>Keine PC-Apps</strong>' +
+      '<span>Der Agent meldet keine installierten Apps.</span></div>';
+  toolsHost.innerHTML = pluginTools().map(toolTile).join('');
 
   const hint = $('pluginHint');
   if (hint) {
-    hint.textContent = 'Die Kachel „Spiel-Optimierung“ verwaltet Spiele, Kill-Liste und ' +
-      'eigene Einträge; gestartet wird sie weiterhin über die Übersicht.';
+    hint.textContent = 'Auto-Start gilt beim Start des PC-Dienstes: einmal manuell ' +
+      'ausgeschaltet bleibt die App aus, bis du sie wieder einschaltest oder der Dienst ' +
+      'neu startet. Ist der Dienst aus, sind alle Apps aus.';
   }
 }
 
@@ -1687,15 +1736,14 @@ function renderPluginTiles() {
 
 function applyPluginDetailVisibility() {
   const overview = $('pluginOverview');
+  const tools = $('pluginTools');
   const detail = $('pluginDetail');
   if (!overview || !detail) return;
   const onPluginsTab = state.activeTab === 'plugins';
   const showOverview = onPluginsTab && !state.pluginDetail;
   overview.hidden = !showOverview;
+  if (tools) tools.hidden = !showOverview;
   detail.hidden = !onPluginsTab || !state.pluginDetail;
-  // Der Marktplatz steht unter dem Raster und weicht der Detailansicht genauso.
-  const market = $('pluginMarket');
-  if (market) market.hidden = !showOverview;
 }
 
 function openPluginDetailFromKey(key) {
@@ -1759,8 +1807,8 @@ function closePluginDetail() {
 
 /// Zustandszeile eines Plugins in der Detailansicht (nur Anzeige).
 function pluginDetailStateText(item, id) {
-  if (!item) return 'Plugin „' + id + '“ ist nicht gemeldet – läuft der Agent?';
-  if (!item.available) return 'Plugin ist nicht installiert (Ordner fehlt im Datenordner).';
+  if (!item) return 'PC-App „' + id + '“ ist nicht gemeldet – läuft der Agent?';
+  if (!item.available) return 'App ist nicht installiert (Ordner fehlt im Datenordner).';
   if (!item.running) {
     return pluginKindText(item) + ' · bereit · v' + (item.version || '1');
   }
@@ -1781,14 +1829,17 @@ function renderPluginDetail() {
   $('detailOutputBox').hidden = !isPlugin;
   $('detailSteam').hidden = detail.kind !== 'steam';
   $('detailGames').hidden = detail.kind !== 'game';
-  // Idle-Timeout-Hinweis (Phase W3): nur bei einem Plugin, rein informativ.
+  // Auto-Start-Schalter nur bei einer PC-App (Spiel-Optimierung ist ausgenommen).
+  const autoStartBox = $('detailAutoStart');
+  if (autoStartBox) autoStartBox.hidden = !isPlugin;
+  // Hinweis: kein automatisches Beenden mehr – die App läuft bis Ausschalten/Dienstende.
   const idleInfo = $('detailIdleInfo');
   if (idleInfo) idleInfo.hidden = !isPlugin;
   const write = canWrite();
 
   if (isPlugin) {
     const item = (state.plugins || []).find((entry) => entry.id === detail.id) || null;
-    $('detailKind').textContent = 'Plugin · ' + pluginKindText(item);
+    $('detailKind').textContent = 'PC-App · ' + pluginKindText(item);
     $('detailTitle').textContent = (item && (item.name || item.id)) || detail.id;
     $('detailState').textContent = pluginDetailStateText(item, detail.id);
 
@@ -1802,11 +1853,6 @@ function renderPluginDetail() {
         (write && item && item.available ? '' : ' disabled') + '>Starten</button>';
     }
     html += '<button type="button" class="ghost" data-detail-act="refresh">Aktualisieren</button>';
-    // Entfernen gibt es nur fuer JavaScript-Plugins (Ordner im Datenordner).
-    if (item && item.kind === 'javascript') {
-      html += '<button type="button" class="ghost" data-detail-act="remove"' +
-        (write ? '' : ' disabled') + '>Entfernen</button>';
-    }
     const box = $('detailActions');
     box.innerHTML = html;
     box.querySelectorAll('button[data-detail-act]').forEach((button) => {
@@ -1815,12 +1861,11 @@ function renderPluginDetail() {
         button.onclick = () => runAction(() => pluginCommand('start', detail.id));
       } else if (act === 'stop') {
         button.onclick = () => runAction(() => pluginCommand('stop', detail.id));
-      } else if (act === 'remove') {
-        button.onclick = () => runAction(() => removePlugin(detail.id));
       } else if (act === 'refresh') {
         button.onclick = () => { refreshPluginOutput(); refreshPluginSettings(); };
       }
     });
+    renderDetailAutoStart(item);
     // Ohne Schema (404, alter Agent, leeres Schema) bleibt der Abschnitt aus.
     $('detailSettings').hidden = !(state.pluginSettings && state.pluginSettings.length);
     renderPluginOutput();
@@ -1842,17 +1887,18 @@ function renderPluginDetail() {
   const optimizer = (state.plugins || []).find((item) => item.id === 'game-optimizer') || null;
   $('detailKind').textContent = 'Spiel-Optimierung · Verwaltung';
   $('detailTitle').textContent = 'Spiele und Kill-Liste';
-  $('detailState').textContent = 'Plugin: ' + pluginStateText(optimizer) +
-    ' · Gestartet wird es in der Übersicht mit Spielauswahl.';
+  $('detailState').textContent = 'PC-App: ' + pluginStateText(optimizer) +
+    ' · Gestartet wird sie in der Übersicht mit Spielauswahl. ' +
+    'Auto-Start ist für die Spiel-Optimierung nicht verfügbar.';
   $('detailSettings').hidden = true;
   const box = $('detailActions');
   if (optimizer && optimizer.running) {
     box.innerHTML = '<button type="button" class="ghost" data-detail-act="stop"' +
-      (write ? '' : ' disabled') + '>Plugin beenden</button>';
+      (write ? '' : ' disabled') + '>App beenden</button>';
     box.querySelector('button[data-detail-act="stop"]').onclick =
       () => runAction(() => pluginCommand('stop', 'game-optimizer'));
   } else {
-    box.innerHTML = '<span class="mut">Das Optimierungs-Plugin läuft nicht.</span>';
+    box.innerHTML = '<span class="mut">Die Spiel-Optimierung läuft nicht.</span>';
   }
   renderGameDetail();
 }
@@ -1864,168 +1910,42 @@ async function pluginCommand(action, id) {
   if (state.pluginDetail && state.pluginDetail.kind === 'plugin') await refreshPluginOutput();
 }
 
-async function removePlugin(id) {
+/// Schaltet den aktuellen Lauf einer PC-App um (POST /plugins/{id}/start|stop).
+async function toggleAppRunning(id) {
   if (!guardWrite()) return;
-  const ok = await askConfirm({
-    title: 'Plugin entfernen',
-    text: 'Plugin „' + id + '“ entfernen?\nEingebaute Plugins legt der Agent beim nächsten Start neu an.',
-    ok: 'Entfernen',
-    danger: true,
-  });
-  if (!ok) return;
-  await api('/plugins/' + encodeURIComponent(id), { method: 'DELETE' });
+  const item = (state.plugins || []).find((entry) => entry.id === id);
+  if (!item) return;
+  await runAction(() => pluginCommand(item.running ? 'stop' : 'start', id));
+}
+
+/// Schaltet den Auto-Start einer PC-App um (POST /plugins/{id}/autostart?enabled=).
+async function toggleAppAutoStart(id) {
+  if (!guardWrite()) return;
+  const item = (state.plugins || []).find((entry) => entry.id === id);
+  if (!item || !autoStartAllowed(item)) return;
+  await runAction(() => setAppAutoStart(id, item.auto_start ? 0 : 1));
+}
+
+/// Sendet den Auto-Start-Wunsch und lädt die Liste neu.
+async function setAppAutoStart(id, enabled) {
+  await api('/plugins/' + encodeURIComponent(id) + '/autostart?enabled=' +
+    (enabled ? '1' : '0'), { method: 'POST' });
   await refreshPlugin();
-  // Marktplatz (Phase W1): die „installiert“-Markierung stimmt sonst nicht mehr.
-  await refreshCatalog();
-  if (state.pluginDetail && state.pluginDetail.id === id) closePluginDetail();
-  state.pluginTileSignature = '';
-  render();
 }
 
-/* ---------------- Plugins: Marktplatz (Phase W1) ----------------
-   Quelle: GET /plugin-catalog (`catalogVersion`, `plugins[]` mit `id`, `name`,
-   `description`, `version`, `installed`, `kind`). Geladen wird nur, solange der
-   Plugins-Tab offen ist: beim Tabwechsel, nach Aktionen und über
-   „Aktualisieren“ – kein Takt, kein Abruf im Hintergrund (Regel D1).
-   Ein leerer oder kaputter Katalog ist kein Absturz: der Abschnitt zeigt einen
-   ruhigen Hinweis, der Rest der Seite bleibt bedienbar. */
-
-const CATALOG_TEXT_MAX = 140;
-
-/// Beschreibung für die Zeile kürzen; der volle Text bleibt im Katalog.
-function catalogDescription(text) {
-  const value = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!value) return 'Keine Beschreibung im Katalog.';
-  return value.length > CATALOG_TEXT_MAX
-    ? value.slice(0, CATALOG_TEXT_MAX - 1).trim() + '…'
-    : value;
-}
-
-/// Zeile unter dem Namen: Art · Version · gekürzte Beschreibung.
-function catalogSubText(entry) {
-  return [pluginKindText(entry), 'v' + (entry.version || '1'),
-    catalogDescription(entry.description)].join(' · ');
-}
-
-/// Eine Katalogzeile: Name, Beschreibung, Version, Status und (nur `admin` und
-/// nicht installiert) der Knopf „Installieren“.
-function catalogRow(entry) {
-  const id = String(entry.id);
-  const installed = entry.installed === true;
-  const busy = state.catalogInstalling === id;
-  let action;
-  if (installed) {
-    action = '<span class="chip">installiert</span>';
-  } else if (canWrite()) {
-    action = '<button type="button" data-install="' + esc(id) + '"' + (busy ? ' disabled' : '') +
-      '>' + (busy ? 'Installiere …' : 'Installieren') + '</button>';
-  } else {
-    action = '<span class="mut">nicht installiert</span>';
-  }
-  return '<div class="market-card">' +
-    '<span class="market-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg></span>' +
-    '<div class="grow"><div class="market-title">' + esc(entry.name || id) + '</div>' +
-    '<div class="sub">' + esc(catalogSubText(entry)) + '</div></div>' +
-    '<div class="market-action">' + action + '</div>' +
-    '</div>';
-}
-
-/// Ruhezeile unter der Liste: Ladezustand, Fehler, leerer Katalog oder Stand.
-function catalogHintText(entries) {
-  if (state.catalogError) return state.catalogError;
-  if (state.catalog === null) return 'Marktplatz wird geladen …';
-  if (!entries.length) return 'Marktplatz nicht erreichbar – der Katalog ist leer.';
-  const count = entries.length === 1 ? '1 Eintrag' : entries.length + ' Einträge';
-  const version = state.catalogVersion ? ' · Katalog ' + state.catalogVersion : '';
-  return count + ' im Katalog' + version + '.';
-}
-
-function renderCatalog() {
-  const list = $('catalogList');
-  const hint = $('catalogHint');
-  if (!list || !hint) return;
-  const entries = Array.isArray(state.catalog) ? state.catalog : [];
-  const signature = JSON.stringify(entries) + '#' + canWrite() + '#' +
-    state.catalogInstalling + '#' + state.catalogError + '#' + state.catalogVersion;
-  if (signature !== state.catalogSignature) {
-    state.catalogSignature = signature;
-    list.innerHTML = entries.length ? entries.map(catalogRow).join('') : '';
-    list.hidden = !entries.length;
-    list.querySelectorAll('button[data-install]').forEach((button) => {
-      button.onclick = () => installPluginFromCatalog(button.dataset.install);
-    });
-    hint.textContent = catalogHintText(entries);
-    hint.className = state.catalogError ? 'mut err' : 'mut';
-  }
-}
-
-/// Lädt den Katalog – nur bei offenem Plugins-Tab und sichtbarer Seite.
-async function refreshCatalog() {
-  if (document.hidden || state.activeTab !== 'plugins') return;
-  if (!state.connected) {
-    state.catalog = null;
-    state.catalogVersion = 0;
-    state.catalogError = 'Marktplatz nicht erreichbar: keine Verbindung zum Agenten.';
-    renderCatalog();
-    return;
-  }
-  try {
-    const data = await api('/plugin-catalog');
-    const list = (data && Array.isArray(data.plugins)) ? data.plugins : [];
-    // Kaputte Einträge (ohne id) werden still übersprungen.
-    state.catalog = list.filter((entry) => entry && typeof entry.id === 'string' && entry.id);
-    state.catalogVersion =
-      (data && typeof data.catalogVersion === 'number') ? data.catalogVersion : 0;
-    state.catalogError = '';
-  } catch (error) {
-    // 404/500/Netzwerk: ruhiger Hinweis im Abschnitt, kein Banner.
-    state.catalog = null;
-    state.catalogVersion = 0;
-    state.catalogError = 'Marktplatz nicht erreichbar: ' + error.message;
-  }
-  renderCatalog();
-}
-
-/// „Installieren“ → POST /plugins/{id}/install; danach Katalog, Kacheln und eine
-/// offene Detailansicht neu laden. Erfolg im Banner, Fehler im Abschnitt.
-async function installPluginFromCatalog(id) {
-  if (!guardWrite()) return;
-  if (state.catalogInstalling) return;
-  const entry = (Array.isArray(state.catalog) ? state.catalog : [])
-    .find((item) => item.id === id) || null;
-  if (!entry || entry.installed === true) return;
-  const name = entry.name || id;
-  const ok = await askConfirm({
-    title: 'Plugin installieren',
-    text: 'Plugin „' + name + '“ aus dem Katalog installieren?\n' +
-      'Das Paket landet im Datenordner, gestartet wird es nicht.',
-    ok: 'Installieren',
-  });
-  if (!ok) return;
-
-  state.catalogInstalling = id;
-  state.catalogError = '';
-  renderCatalog();
-  try {
-    await api('/plugins/' + encodeURIComponent(id) + '/install', { method: 'POST' });
-    state.catalogError = '';
-    state.pluginTileSignature = '';
-    await refreshPlugin();
-    await refreshCatalog();
-    if (state.pluginDetail && state.pluginDetail.kind === 'plugin' &&
-        state.pluginDetail.id === id) {
-      await refreshPluginSettings();
-      await refreshPluginOutput();
-    }
-    showBanner('Plugin „' + name + '“ installiert.', 'ok');
-  } catch (error) {
-    // 403/400/422/500: `detail` des Agenten steht in `error.message`.
-    state.catalogError = 'Installation fehlgeschlagen: ' + error.message;
-  } finally {
-    state.catalogInstalling = '';
-    renderCatalog();
-    render();
-  }
+/// Auto-Start-Schalter in der Detailansicht einer PC-App (nur wenn erlaubt).
+function renderDetailAutoStart(item) {
+  const box = $('detailAutoStart');
+  const sw = $('detailAutoStartSwitch');
+  const hint = $('detailAutoStartHint');
+  if (!box || !sw || !hint) return;
+  const allowed = autoStartAllowed(item);
+  box.hidden = !allowed;
+  if (!allowed) return;
+  sw.setAttribute('aria-checked', item && item.auto_start ? 'true' : 'false');
+  sw.disabled = !canWrite();
+  hint.textContent = autoStartHint(item);
+  sw.onclick = () => toggleAppAutoStart(item.id);
 }
 
 /* ---- Plugin-Ausgabe (Live per SSE, 3-s-Fallback ohne SSE) ---- */
@@ -2188,7 +2108,7 @@ function renderPluginSettings() {
   $('btnSaveSettings').disabled = !write;
   $('detailSettingsHint').textContent = state.pluginSettingsError
     ? state.pluginSettingsError
-    : (write ? 'Die Werte gelten ab dem nächsten Start des Plugins.'
+    : (write ? 'Die Werte gelten ab dem nächsten Start der App.'
       : 'Diese Sitzung hat nur Lesezugriff.');
 }
 
@@ -3645,8 +3565,6 @@ function syncTabPolling() {
   else stopWarnings();
   // Plugins: Ausgabe-Takt nur bei offener Detailansicht (3 s), sonst gar nichts.
   syncPluginDetailPolling();
-  // Marktplatz (Phase W1): nur beim Wechsel auf den Plugins-Tab laden, kein Takt.
-  if (state.activeTab === 'plugins') refreshCatalog();
   // Routinen: Vorlagen und die Plugin-Auswahl der Bedingungen nachladen.
   if (state.activeTab === 'routines') {
     loadRoutineTemplates();
@@ -4339,12 +4257,6 @@ function resetData() {
   state.gameConfig = null;
   state.gameConfigError = '';
   state.gameDetailSignature = '';
-  // Marktplatz (Phase W1): der Katalog gehört zum alten Agenten.
-  state.catalog = null;
-  state.catalogVersion = 0;
-  state.catalogError = '';
-  state.catalogInstalling = '';
-  state.catalogSignature = '';
   stopPluginDetailPolling();
   stopPluginHeartbeat();
   // Routinen: Vorlagen erneut laden, Verlauf zuklappen.
@@ -4458,7 +4370,7 @@ function conditionsText(routine) {
   const parts = [];
   const days = Array.isArray(conditions.days) ? conditions.days : [];
   if (days.length) parts.push(days.map((day) => DAY_LABELS[day - 1]).join(', '));
-  if (conditions.plugin) parts.push('Plugin ' + conditions.plugin);
+  if (conditions.plugin) parts.push('PC-App ' + conditions.plugin);
   if (conditions.power_plan) {
     parts.push('Plan ' + (PLANS[conditions.power_plan] || conditions.power_plan));
   }
@@ -4795,7 +4707,7 @@ function renderRoutinePluginOptions() {
   if (signature === condPluginSignature) return;
   condPluginSignature = signature;
   const current = select.value;
-  select.innerHTML = '<option value="">Plugin: egal</option>' + plugins.map((item) =>
+  select.innerHTML = '<option value="">PC-App: egal</option>' + plugins.map((item) =>
     '<option value="' + esc(item.id) + '">' + esc(item.name || item.id) + '</option>').join('');
   select.value = plugins.some((item) => item.id === current) ? current : '';
 }

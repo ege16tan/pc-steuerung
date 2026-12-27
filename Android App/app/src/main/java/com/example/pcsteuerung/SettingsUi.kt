@@ -617,7 +617,7 @@ internal fun SettingsTab(
                     title = stringResource(R.string.set_plugins_manage),
                     subtitle = stringResource(R.string.set_plugins_manage_sub),
                     section = stringResource(R.string.set_page_plugins),
-                    aliases = "Plugin-Seite Marktplatz",
+                    aliases = "PC-Apps Seite PC-App Übersicht",
                 ),
                 SettingsSearchEntry(
                     key = "plugin_auto_close",

@@ -1479,19 +1479,17 @@ fun MainApp(
 
     // Alte Modul-IDs nur noch in Sicherungen erhalten.
     var installedModules by remember { mutableStateOf(ModuleStore.load(context)) }
-    var myPlugins by rememberSaveable(active.id) { mutableStateOf(false) }
 
-    // Plugins des PC-Agenten: Liste und Katalog kommen vom laufenden Agenten,
-    // nicht aus der App selbst. Nachgeladen, sobald die Startseite oder die
-    // Plugins-Seite sichtbar wird.
+    // PC-Apps des PC-Agenten: die Liste kommt vom laufenden Agenten, nicht aus
+    // der App selbst. Nachgeladen, sobald die Startseite oder die PC-Apps-Seite
+    // sichtbar wird.
     var plugins by remember { mutableStateOf<List<PluginInfo>>(emptyList()) }
-    var pluginCatalog by remember { mutableStateOf<List<PluginCatalogEntry>>(emptyList()) }
     var pluginRefresh by remember { mutableIntStateOf(0) }
-    // Kurze Wartezeit beim Laden/Abrufen der Plugin-Liste und des Katalogs.
+    // Kurze Wartezeit beim Laden/Abrufen der PC-App-Liste.
     var pluginsLoading by remember { mutableStateOf(true) }
-    // Welche Plugin-Aktion laeuft gerade ("install:<id>", "update:<id>",
-    // "start:<id>", "stop:<id>", "settings:<id>", "optimize")? Nur die
-    // betroffene Zeile/seite zeigt den Indikator, nicht die ganze Liste.
+    // Welche PC-App-Aktion laeuft gerade ("start:<id>", "stop:<id>",
+    // "autostart:<id>", "settings:<id>", "optimize")? Nur die betroffene
+    // Zeile/Seite zeigt den Indikator, nicht die ganze Liste.
     var pluginBusyKey by remember { mutableStateOf<String?>(null) }
     // Detailseite: Ausgabe/Einstellungen/Ereignisse/Daten werden beim Oeffnen
     // und bei "Aktualisieren" neu geholt.
@@ -1609,12 +1607,24 @@ fun MainApp(
 
     fun startPlugin(plugin: PluginInfo, autoClose: Boolean) {
         pluginAction("/plugins/${plugin.id}/start", "POST", "${plugin.name} gestartet", "start:${plugin.id}") {
-            if (autoClose && route == Route.PluginDetail(plugin.id)) route = Route.Market
+            if (autoClose && route == Route.PluginDetail(plugin.id)) route = Route.PcApps
         }
     }
 
     fun stopPlugin(plugin: PluginInfo) =
         pluginAction("/plugins/${plugin.id}/stop", "POST", "${plugin.name} beendet", "stop:${plugin.id}")
+
+    fun togglePluginRunning(plugin: PluginInfo) {
+        if (plugin.running) stopPlugin(plugin) else startPlugin(plugin, autoClose = false)
+    }
+
+    fun toggleAutoStart(plugin: PluginInfo, enabled: Boolean) =
+        pluginAction(
+            "/plugins/${plugin.id}/autostart?enabled=${if (enabled) 1 else 0}",
+            "POST",
+            if (enabled) "${plugin.name}: Auto-Start ein" else "${plugin.name}: Auto-Start aus",
+            "autostart:${plugin.id}",
+        )
 
     /**
      * "Optimieren" auf der Spiel-Detailseite: startet `game-optimizer` fuer
@@ -1660,20 +1670,6 @@ fun MainApp(
     fun stopOptimizer() =
         pluginAction("/plugins/game-optimizer/stop", "POST", context.getString(R.string.games_optimize_stopped), "optimize")
 
-    // Nach dem Entfernen existiert die Detailseite nicht mehr - zurueck zur Liste.
-    fun removePlugin(plugin: PluginInfo) =
-        pluginAction("/plugins/${plugin.id}", "DELETE", "${plugin.name} entfernt", "remove:${plugin.id}") {
-            route = Route.Market
-        }
-
-    fun installPlugin(entry: PluginCatalogEntry) =
-        pluginAction("/plugins/${entry.id}/install", "POST", "${entry.name} installiert", "install:${entry.id}") {
-            myPlugins = true
-        }
-
-    fun updatePlugin(entry: PluginCatalogEntry) =
-        pluginAction("/plugins/${entry.id}/update", "POST", "${entry.name} aktualisiert", "update:${entry.id}")
-
     LaunchedEffect(message) {
         message?.let {
             snackbarHostState.showSnackbar(it)
@@ -1697,7 +1693,7 @@ fun MainApp(
         bindNotice = null
     }
 
-    // Plugins immer frisch laden, wenn die Startseite oder die Plugins-Seite
+    // PC-Apps immer frisch laden, wenn die Startseite oder die PC-Apps-Seite
     // sichtbar ist (Kachel-Kurzstatus bzw. volle Liste).
     /**
      * Cache-first (P2): zeigt den letzten gespeicherten Stand dieses Profils,
@@ -1708,12 +1704,10 @@ fun MainApp(
         val profileId = active.id
         val cache = pluginCacheOf(context)
         val cachedPlugins = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_PLUGINS, ::parsePlugins) }
-        val cachedCatalog = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_PLUGIN_CATALOG, ::parsePluginCatalog) }
         val cachedRoutines = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_ROUTINES, ::parseRoutines) }
         val cachedTemplates = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_ROUTINE_TEMPLATES, ::parseRoutineTemplates) }
         if (!pluginsFresh) {
             cachedPlugins?.let { plugins = it.value; pluginsCachedAt = it.fetchedAt }
-            cachedCatalog?.let { pluginCatalog = it.value }
         }
         if (!routinesFresh) {
             cachedRoutines?.let {
@@ -1724,7 +1718,7 @@ fun MainApp(
         if (!templatesFresh) cachedTemplates?.let { routineTemplates = it.value }
     }
 
-    /** Plugins des PC-Agenten (`/plugins`, `/plugin-catalog`); Ausfall = Cache bleibt sichtbar. */
+    /** PC-Apps des PC-Agenten (`/plugins`); Ausfall = Cache bleibt sichtbar. */
     suspend fun loadPlugins() {
         pluginsLoading = true
         try {
@@ -1733,27 +1727,22 @@ fun MainApp(
             val base = active.base
             val auth = active.authHeader()
             val cache = pluginCacheOf(context)
-            val answer = withContext(Dispatchers.IO) {
+            val list = withContext(Dispatchers.IO) {
                 try {
-                    val list = httpCall(base, "/plugins", auth)
-                    val catalog = httpCall(base, "/plugin-catalog", auth)
-                    val snapshot = parsePluginSnapshot(list, catalog) ?: return@withContext null
-                    // Installiert wird direkt aus dem PC-Store. Auf dem Handy reichen die Metadaten.
-                    cache.write(profileId, CACHE_PLUGINS, list)
-                    cache.write(profileId, CACHE_PLUGIN_CATALOG, catalog)
-                    snapshot
+                    httpCall(base, "/plugins", auth)
                 } catch (e: Exception) {
-                    Log.e(TAG, "Plugins konnten nicht geladen werden", e)
-                    null
+                    Log.e(TAG, "PC-Apps konnten nicht geladen werden", e)
+                    return@withContext null
                 }
             }
-            if (answer == null) {
+            if (list == null || list.startsWith("HTTP ")) {
                 pluginsOffline = true
                 return
             }
+            val parsed = parsePlugins(list)
             pluginsOffline = false
-            plugins = answer.plugins
-            pluginCatalog = answer.catalog
+            plugins = parsed
+            cache.write(profileId, CACHE_PLUGINS, list)
             pluginsFresh = true
             pluginsCachedAt = System.currentTimeMillis()
         } finally {
@@ -1764,7 +1753,6 @@ fun MainApp(
     // Profilwechsel: Stand des vorigen Profils verwerfen, dann den Cache des neuen zeigen.
     LaunchedEffect(active.id) {
         plugins = emptyList()
-        pluginCatalog = emptyList()
         pluginsLoading = true
         pluginBusyKey = null
         pluginDetailLoading = false
@@ -2427,10 +2415,10 @@ fun MainApp(
                 loadAutoLogon()
             }
 
-            // Marktplatz zeigt PC-Plugins; "Aktualisieren" dort laedt sie neu.
-            Route.Market -> loadPlugins()
+            // PC-Apps zeigt die installierten PC-Apps; "Aktualisieren" dort laedt sie neu.
+            Route.PcApps -> loadPlugins()
 
-            // Einstellungen: Plugin-Schalter brauchen die Liste des PC-Agenten.
+            // Einstellungen: App-Schalter brauchen die Liste des PC-Agenten.
             Route.Settings -> loadPlugins()
 
             is Route.PluginDetail -> {
@@ -2467,7 +2455,7 @@ fun MainApp(
             Route.Routines -> {
                 loadRoutines()
                 loadRoutineTemplates()
-                // Plugins fuellen die Bedingung "Plugin muss laufen".
+                // PC-Apps fuellen die Bedingung "PC-App muss laufen".
                 loadPlugins()
             }
             Route.History -> {
@@ -3014,11 +3002,10 @@ fun MainApp(
                     }
 
                     is Route.PluginDetail -> {
-                        val item = marketItems(plugins, pluginCatalog).firstOrNull { it.id == screen.id }
-                        val plugin = item?.plugin
+                        val plugin = plugins.firstOrNull { it.id == screen.id }
                         ActionPage(
                             title = stringResource(R.string.plugins_detail_title),
-                            subtitle = stringResource(R.string.page_market_subtitle, active.name),
+                            subtitle = stringResource(R.string.page_pc_apps_subtitle, active.name),
                             onBack = { route = backTarget(screen) },
                         ) {
                             val pluginAutoClose = settings.pluginAutoClose[plugin?.id ?: ""]
@@ -3048,13 +3035,10 @@ fun MainApp(
                                 onSaveSettings = { savePluginSettings(screen.id) },
                                 onStart = { if (plugin != null) startPlugin(plugin, pluginAutoClose) },
                                 onStop = { plugin?.let(::stopPlugin) },
-                                onRemove = { plugin?.let(::removePlugin) },
+                                onToggleAutoStart = { enabled -> plugin?.let { toggleAutoStart(it, enabled) } },
                                 onRefresh = { pluginRefresh++ },
                                 events = pluginEvents,
                                 data = pluginData,
-                                updateAvailable = item?.state == PluginMarketState.UPDATE,
-                                installedVersion = plugin?.version.orEmpty(),
-                                catalogVersion = item?.entry?.version.orEmpty(),
                             )
                         }
                     }
@@ -3137,28 +3121,22 @@ fun MainApp(
                         )
                     }
 
-                    Route.Market -> ActionPage(
-                        title = stringResource(R.string.page_market_title),
-                        subtitle = stringResource(R.string.page_market_subtitle, active.name),
+                    Route.PcApps -> ActionPage(
+                        title = stringResource(R.string.page_pc_apps_title),
+                        subtitle = stringResource(R.string.page_pc_apps_subtitle, active.name),
                         onBack = { route = backTarget(screen) },
                     ) {
-                        MarketPage(
+                        PcAppsPage(
                             plugins = plugins,
-                            catalog = pluginCatalog,
-                            myPlugins = myPlugins,
-                            onFilter = { myPlugins = it },
                             busy = busy,
                             busyKey = pluginBusyKey,
                             loading = pluginsLoading,
                             offline = pluginsOffline,
                             cachedAt = pluginsCachedAt,
                             onRefresh = { pluginRefresh++ },
-                            onSync = {
-                                pluginAction("/plugin-catalog/refresh", "POST", context.getString(R.string.market_synced), "catalog")
-                            },
                             onOpen = { route = Route.PluginDetail(it.id) },
-                            onInstall = ::installPlugin,
-                            onUpdate = ::updatePlugin,
+                            onToggleRunning = ::togglePluginRunning,
+                            onToggleAutoStart = ::toggleAutoStart,
                         )
                     }
                     Route.Energy -> ActionPage(
@@ -3307,7 +3285,7 @@ fun MainApp(
                         onDelete = ::deleteProfile,
                         onSave = ::saveProfile,
                         onRefreshPlugins = { pluginRefresh++ },
-                        onOpenPlugins = { myPlugins = true; route = Route.Market },
+                        onOpenPlugins = { route = Route.PcApps },
                         onBack = { route = backTarget(screen) },
                     )
 
@@ -4233,13 +4211,10 @@ private fun PluginDetailPage(
     onSaveSettings: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
-    onRemove: () -> Unit,
+    onToggleAutoStart: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     events: List<PluginEvent> = emptyList(),
     data: PluginData? = null,
-    updateAvailable: Boolean = false,
-    installedVersion: String = "",
-    catalogVersion: String = "",
 ) {
     if (plugin == null) {
         Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
@@ -4252,23 +4227,6 @@ private fun PluginDetailPage(
         return
     }
     val canChange = !busy && !offline && !loading
-    var confirmRemove by remember(plugin.id) { mutableStateOf(false) }
-    if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text(stringResource(R.string.market_remove_title, plugin.name)) },
-            text = { Text(stringResource(R.string.market_remove_body)) },
-            confirmButton = {
-                TextButton(enabled = canChange && plugin.removable, onClick = {
-                    confirmRemove = false
-                    onRemove()
-                }) { Text(stringResource(R.string.plugins_remove), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.settings_reset_cancel)) }
-            },
-        )
-    }
     val containerColor by animateColorAsState(
         targetValue = if (plugin.running) {
             MaterialTheme.colorScheme.primaryContainer
@@ -4286,7 +4244,7 @@ private fun PluginDetailPage(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (offline) Text(stringResource(R.string.market_load_failed))
+        if (offline) Text(stringResource(R.string.pc_apps_load_failed))
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = containerColor,
@@ -4336,24 +4294,6 @@ private fun PluginDetailPage(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.outline,
                 )
-                if (updateAvailable && installedVersion.isNotBlank() && catalogVersion.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                R.string.plugin_update_available,
-                                installedVersion,
-                                catalogVersion,
-                            ),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
                 if (plugin.description.isNotBlank()) {
                     Text(
                         text = plugin.description,
@@ -4390,19 +4330,22 @@ private fun PluginDetailPage(
                     Text(stringResource(R.string.plugins_start))
                 }
             }
-            if (plugin.removable) {
-                OutlinedButton(
-                    enabled = canChange,
-                    onClick = { confirmRemove = true },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    if (busyKey == "remove:${plugin.id}") {
-                        ExpressiveButtonSpinner()
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text(stringResource(R.string.plugins_remove))
-                }
-            }
+        }
+
+        // Auto-Start beim Start des PC-Dienstes (gleiche Regeln wie in der Liste).
+        SettingsGroup {
+            SettingsSwitchRow(
+                icon = Icons.Default.Build,
+                title = stringResource(R.string.pc_apps_autostart),
+                subtitle = if (plugin.autoStartAllowed) {
+                    stringResource(R.string.pc_apps_autostart_sub)
+                } else {
+                    stringResource(R.string.pc_apps_autostart_unavailable)
+                },
+                checked = plugin.autoStart,
+                enabled = canChange && plugin.autoStartAllowed,
+                onCheckedChange = onToggleAutoStart,
+            )
         }
 
         // Der Schalter steht auch hier, weil er genau beim Start zaehlt.
@@ -4950,7 +4893,7 @@ sealed interface Route {
 
     /** Spiel-Optimierung: Spiele-Liste und Konfiguration (`GET /games`). */
     data object GameOptimization : Route
-    data object Market : Route
+    data object PcApps : Route
 
     data object Routines : Route
     data object History : Route
@@ -4970,7 +4913,7 @@ sealed interface Route {
  * alle anderen Aktionsseiten zur Kachel-Startseite.
  */
 private fun backTarget(route: Route): Route = when (route) {
-    is Route.PluginDetail -> Route.Market
+    is Route.PluginDetail -> Route.PcApps
     Route.Chat -> Route.More
     Route.Home, Route.More, Route.Control, Route.Sensors -> Route.Home
     else -> Route.More
@@ -5409,8 +5352,8 @@ private fun HomeScreen(
             dotColor = if (routines.isNotEmpty()) MaterialTheme.colorScheme.primary else null,
         ),
         HomeTileSpec(
-            route = Route.Market,
-            title = stringResource(R.string.tile_market),
+            route = Route.PcApps,
+            title = stringResource(R.string.tile_pc_apps),
             status = pluginStatus,
             icon = ExpressiveIcons.Grid,
             dotColor = if (runningPlugins > 0) statusColor(PcStatus.ONLINE) else null,
@@ -5443,7 +5386,7 @@ private fun HomeScreen(
         ),
     )
 
-    val orderedTiles = listOf(Route.Sensors, Route.Energy, Route.Routines, Route.Steam, Route.Market,
+    val orderedTiles = listOf(Route.Sensors, Route.Energy, Route.Routines, Route.Steam, Route.PcApps,
         Route.GameOptimization, Route.Warnings, Route.WakeLogin, Route.History, Route.Chat, Route.Settings)
         .mapNotNull { target -> tiles.firstOrNull { it.route == target } }
     val visibleTiles = if (more || !expressive) orderedTiles else orderedTiles.drop(1).take(4)

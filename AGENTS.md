@@ -114,6 +114,7 @@ Status).
   `POST /setup`, `GET /` (Web-UI-Gerüst),
   `GET /app.css`, `GET /app.js`, `POST /webui?enabled=`,
   `GET /plugins`, `POST /plugins/{id}/start?game=&auto=`, `POST /plugins/{id}/stop`,
+  `POST /plugins/{id}/autostart?enabled=1|0`,
   `GET /plugins/{id}/output?lines=`, `GET /plugins/{id}/bundle`,
   `GET /plugins/{id}/events`, `GET /plugins/{id}/data`,
   `GET /plugins/{id}/update`, `POST /plugins/{id}/update`,
@@ -138,11 +139,14 @@ Status).
   Benutzersitzung, im Konsolenmodus als Kindprozess, und
   beendet ihn per `taskkill`. `ServiceAutoStart` in `desktop-settings.json`
   laesst ihn einmalig je Anmeldung starten.
-- **Plugins (neu, 15.11.2026):** `src/jsplugins.rs` betreibt JavaScript-Plugins mit
-  der eingebetteten Engine **Boa** (reines Rust, kein C-Toolchain nötig). Ein Plugin
-  ist ein Ordner im Datenordner: `<Datenordner>\plugins\<id>\plugin.json` (Manifest:
+- **Plugins / PC-Apps (15.11.2026, PC-Apps seit 27.12.2026):** `src/jsplugins.rs`
+  betreibt die Apps mit der eingebetteten Engine **Boa** (reines Rust, kein C-Toolchain
+  nötig). In der Bedienung heißen sie **PC-Apps**; Marktplatz, Entdecken, Installieren
+  und Entfernen gibt es in Android und Web-UI nicht mehr. Ein Plugin ist ein Ordner im
+  Datenordner: `<Datenordner>\plugins\<id>\plugin.json` (Manifest:
   `id`, `name`, `entry`, `permissions`, `interval_ms`, `idle_timeout_s`, `builtin`) plus `main.js`.
-  Der Agent startet Plugins nur auf Anforderung, jeder Thread bekommt eine eigene
+  Der Agent startet Apps per Start/Stop oder einmalig beim Start des Hauptdienstes,
+  wenn für die App Auto-Start aktiv ist. Jeder Thread bekommt eine eigene
   `boa_engine::Context` und die freigegebenen Host-Funktionen (`pc.log`, `pc.metrics`,
   `pc.status`, `pc.powerPlan`/`setPowerPlan`, `pc.shutdown`/`abort`/`hibernate`,
   `pc.games`/`scanGames`/`gameConfig`, `pc.killProcesses`/`boost`/`cleanMemory`,
@@ -154,11 +158,23 @@ Status).
   `pc.settings()`, Endpunkte `GET/POST /plugins/{id}/settings` (POST nur `admin`,
   `settings.json` ist nicht im Bundle).
   Lebenszyklus: `activate()` beim Start, `tick()` alle `interval_ms`, `stop()` beim
-  Beenden; der vorherige Energieplan wird von `game-optimizer` zurückgesetzt.
+  Beenden; der vorherige Energieplan wird von `game-optimizer` zurückgesetzt. Apps
+  laufen bis zum manuellen Stop oder Dienstende; ein automatisches Idle-Beenden gibt
+  es nicht mehr (`idle_timeout_s` bleibt nur aus Kompatibilität im Manifest/Paket).
   Verzeichnis: `<Datenordner>\plugins\<id>` (Datenordner hat Vorrang vor `<EXE>\plugins`).
-  Eingebaute Plugins (`game-optimizer`, `system-monitor`) werden beim ersten Start
-  in den Datenordner geschrieben und sind danach normal bearbeitbar/deinstallierbar.
-  Pakete für den Marktplatz sind JSON (`plugin.json` + Dateien). **Plugin-Store** (Phase P1, 20.12.2026):
+  Feste eingebaute PC-Apps sind `game-optimizer`, `system-monitor`, `steam-millennium`
+  und `millennium-live`. `ensure_builtins` legt fehlende Apps an, aktualisiert ältere
+  builtin-Versionen und stellt frühere nicht-builtin-Installationen derselben ID auf
+  builtin um; `settings.json`/`data.json` bleiben erhalten. Builtin-Apps sind nicht
+  löschbar (`DELETE /plugins/{id}` verweigert das Entfernen).
+  **Auto-Start:** `<Datenordner>\pc-apps.json` (`{"version":1,"autostart":{"<id>":true}}`,
+  atomar, fehlend/kaputt = alle aus). Standard alle aus; erlaubt nur für JavaScript-Apps
+  außer `game-optimizer` (Aktions-App). `GET /plugins` liefert dafür `auto_start` und
+  `auto_start_allowed`; `POST /plugins/{id}/autostart?enabled=1|0` (WriteAuth) setzt den
+  Wert. Beim Dienststart werden konfigurierte erlaubte Apps einmal gestartet; manuelles
+  Stop lässt die Einstellung unverändert und es gibt keinen Watchdog, der nachstartet.
+  Pakete sind JSON (`plugin.json` + Dateien). **Plugin-Store** (Phase P1, 20.12.2026;
+  nur noch interner Paket-Store ohne Marktplatz-Bedienung):
   `<Datenordner>\plugin-store\plugin-bundles.json` (Index: `catalogVersion` 2, `source` `pc-local`,
   `synced_at`, `plugins[]` mit `sha256`/`file`/`builtin`) plus `<id>.json` je Paket. Die vier Pakete aus
   `plugin-catalog/` sind per `include_str!` eingebettet und beim Start (`jsplugins::seed_store`, idempotent,
@@ -176,9 +192,10 @@ Status).
   Fortschritt und Byte-Werte sind entfernt. `tasklist`-Prüfung 10 s gecacht.
   Millennium wird nur **erkannt** (`<Steam>\millennium` bzw. `<Steam>\plugins\*.json`),
   nichts installiert. Neue Endpunkte `GET /steam`, `GET /downloads`; neue
-  Plugin-Freigabe `steam` → `pc.steam()`. Marktplatz-Paket
-  `plugin-catalog/steam-millennium.json` (v3, bewusst nicht eingebaut), Doku
-  `plugin-catalog/README.md`, Vorlage `scripts/new-plugin.ps1`.
+  Plugin-Freigabe `steam` → `pc.steam()`. Die Pakete
+  `plugin-catalog/steam-millennium.json` (v3) und `millennium-live.json` sind
+  feste eingebaute PC-Apps; Doku `plugin-catalog/README.md`, Vorlage
+  `scripts/new-plugin.ps1`.
 - **Android-UI (18.11.2026):** Start ist ein Kachel-Raster (`HomeScreen`,
   `LazyVerticalGrid` 2 Spalten), jede Kachel öffnet eine Aktionsseite (eigener
   `Route`-State + `BackHandler`, keine Navigation-Bibliothek). `LiveStatus.kt`
@@ -255,8 +272,8 @@ Status).
   Plugin-Ausgabezeilen kommen sofort als Event `plugin-output` mit `{id, output}`
   (`push_line` verteilt den Ringpuffer). Die UI nutzt SSE live und schaltet die
   jeweiligen Takt-Fallbacks (Sensoren 5 s, Plugin-Ausgabe 3 s) nur ohne SSE ein;
-  ein 20-s-Heartbeat (`GET /plugins/{id}/output?lines=1`) hält bei offener
-  Plugin-Detailansicht den Idle-Timeout (D2) am Leben. Geräteliste im Browser
+  ein 20-s-Heartbeat (`GET /plugins/{id}/output?lines=1`) bleibt für ältere
+  Agenten erhalten; seit 27.12.2026 gibt es keinen Idle-Timeout mehr. Geräteliste im Browser
   (localStorage `pcDevices`/`pcActiveDevice`, fremde
   Agenten brauchen `PC_AGENT_CORS`), Rollen `admin`/`viewer` in `credentials.json`
   (`users`-Liste, `WriteAuth` → 403 für viewer; Kachel „Benutzer & Rechte“).
@@ -266,8 +283,8 @@ Status).
   Hintergrund), **Warnungen** (Regeln lesen,
   bearbeiten mit `POST /warnings`, aktive und ausgelöste Warnungen, Takt 30 s),
   Routinen (Ereignis-Auslöser, Bedingungen, Schritte mit Wartezeit, `next_run`,
-  Verlauf, Vorlagen aus `GET /routine-templates`), Plugins (Kachelraster, Detail mit
-  Ausgabe/Start/Stop/Entfernen, Einstellungen aus dem Manifest-Schema, Steam-Detail,
+  Verlauf, Vorlagen aus `GET /routine-templates`), PC-Apps (Karten mit An/Aus und
+  Auto-Start, Detail mit Ausgabe/Einstellungen, Werkzeuge Steam-Detail und
   Spiel-Verwaltung mit Ausblenden/Kill-Liste/eigenen Spielen), Log, Einstellungen.
   Polling alle 2 s (Live-Modus aus), Status/Plan/Timer/Ereignisse/Verlauf und die
   Game-Kachel (Auswahl, Start, Stop, Scan).
@@ -305,12 +322,11 @@ Status).
   SharedPreferences `pc_warnings` (Nachlauf hoechstens 5 Meldungen). Meldungen
   setzen den Live-Dienst voraus: mit abgeschalteter Dauerkarte und ohne laufenden
   Download/Countdown laeuft er nicht (bewusst kein zweiter Dauerlauf).
-- **Plugin-Idle-Timeout (Phase D2, 23.11.2026):** Manifest-/Paketfeld
-  `idle_timeout_s` (Standard 300 s, `0` = nie). Ohne Abruf von
-  `GET /plugins/{id}/output` beendet der Agent das Plugin selbst
-  (`jsplugins::idle_loop`, Takt 30 s). Nur der Ausgabe-Abruf gilt als Nutzung –
-  eigene Logzeilen halten ein Plugin nicht kuenstlich am Leben. `game-optimizer`
-  hat `0`, damit kein Timeout mitten im Spiel den Energieplan zuruecksetzt.
+- **Plugin-Idle-Timeout (Phase D2, 23.11.2026; seit 27.12.2026 deaktiviert):**
+  Manifest-/Paketfeld `idle_timeout_s` bleibt aus Kompatibilität erhalten, wird beim
+  Start aber ignoriert (Laufzeitwert `0`). Laufende PC-Apps werden nicht mehr
+  automatisch beendet; sie laufen bis zum manuellen Stop oder Dienstende. `idle_loop`
+  bleibt ohne Wirkung.
 - **Einschalten per Routine gibt es bewusst nicht:** Der Agent läuft nur, wenn der
   PC an ist; WoL bräuchte ein zweites Gerät oder einen RTC-Wake-Timer.
 - **Game Optimization:** JavaScript-Plugin `game-optimizer` (siehe oben), Quelltext
@@ -325,7 +341,8 @@ Status).
   bleiben in der Antwort, die Frontends filtern selbst.
 - Datenordner: `%LOCALAPPDATA%\PC Steuerung` (per `PC_AGENT_DATA` überschreibbar).
   Dort liegen `credentials.json`, `token.json`, `device.json`, `routines.json`,
-  `warnings.json`, `webui.json` (Web-UI-Zustand), `desktop-settings.json`
+  `warnings.json`, `webui.json` (Web-UI-Zustand), `pc-apps.json` (Auto-Start der
+  PC-Apps), `desktop-settings.json`
   (Desktop-App/Mini-Agent), `agent.log`, `agent-manager.log`, `mini-agent.log`.
   Alte Daten aus `PC App/` oder neben der EXE werden beim Start einmalig übernommen.
 - Logdatei: `agent.log` im Datenordner (Datum/Uhrzeit, Rotation nach `agent.log.1`,
@@ -461,13 +478,15 @@ Status).
   Warnungen und Verlauf. Regeln ersetzen (nur `admin`):
   `curl -X POST -H "X-PC-Steuerung: 1" -H "Content-Type: application/json" -d "{\"rules\":[{\"id\":\"cpu-high\",\"label\":\"CPU-Last\",\"metric\":\"cpu_percent\",\"op\":\">\",\"threshold\":90,\"duration_s\":30,\"enabled\":true}]}" http://127.0.0.1:8000/warnings`.
   Messwerte werden echt gelesen; `warnings.json` liegt im Datenordner.
-- **Plugins:** `curl http://127.0.0.1:8000/plugins`,
+- **PC-Apps:** `curl http://127.0.0.1:8000/plugins`,
   `curl -X POST -H "X-PC-Steuerung: 1" http://127.0.0.1:8000/plugins/system-monitor/start`,
   danach `curl "http://127.0.0.1:8000/plugins/system-monitor/output?lines=20"`;
-  `GET /plugins/{id}/bundle` liefert das Paket, `DELETE /plugins/{id}` entfernt es;
-  `curl http://127.0.0.1:8000/plugin-bundles` zeigt den lokalen Plugin-Store.
-  Eigene Plugins: Ordner im Datenordner anlegen, Manifest schreiben, Agent neu starten
-  (das Manifest wird beim Start gelesen, der Code erst beim Start des Plugins).
+  Auto-Start setzen: `curl -X POST -H "X-PC-Steuerung: 1" "http://127.0.0.1:8000/plugins/system-monitor/autostart?enabled=1"`;
+  `GET /plugins/{id}/bundle` liefert das Paket, `DELETE /plugins/{id}` verweigert das
+  Entfernen fester eingebauter Apps. `curl http://127.0.0.1:8000/plugin-bundles` zeigt
+  den internen Plugin-Store. Eigene Plugins: Ordner im Datenordner anlegen, Manifest
+  schreiben, Agent neu starten (das Manifest wird beim Start gelesen, der Code erst
+  beim Start des Plugins).
 - **CSRF:** schreibende Aufrufe von `localhost` brauchen die Kopfzeile
   `X-PC-Steuerung: 1`, sonst antwortet der Agent mit 403 (Schutz gegen fremde
   Webseiten, weil localhost ohne Login erreichbar ist):

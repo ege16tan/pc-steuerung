@@ -5,21 +5,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
-import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
  * Offline-Cache (Phase P2). Alles liegt app-privat unter `filesDir`:
- *   plugin-cache/<profileId>/plugin-catalog.json   (GET /plugin-catalog)
  *   plugin-cache/<profileId>/plugins.json          (GET /plugins)
  *   plugin-cache/<profileId>/routines.json         (GET /routines)
  *   plugin-cache/<profileId>/routine-templates.json
- *   plugin-cache/<profileId>/bundles/<id>/<version>.json
  *   module-cache.json                              (Remote-Modulkatalog, profilunabhaengig)
  * Jede Datei ist eine Huelle `{"fetchedAt": <epoch_ms>, "data": <Antwort>}`.
  * Die Antwort bleibt als JSON-Text, damit die bestehenden Parser (optJSON*)
@@ -32,18 +28,14 @@ data class CacheEntry(val fetchedAt: Long, val data: String)
 /** Geparster Stand eines Caches inklusive Zeitpunkt (fuer den Offline-Hinweis). */
 data class Cached<T>(val fetchedAt: Long, val value: T)
 
-/** Obergrenze fuer ein Plugin-Paket (Bytes, UTF-8). */
-const val BUNDLE_MAX_BYTES = 1024 * 1024
-
 /** Dateinamen im Profil-Ordner bzw. im Datenordner der App. */
-const val CACHE_PLUGIN_CATALOG = "plugin-catalog.json"
 const val CACHE_PLUGINS = "plugins.json"
 const val CACHE_ROUTINES = "routines.json"
 const val CACHE_ROUTINE_TEMPLATES = "routine-templates.json"
 const val CACHE_MODULES = "module-cache.json"
 
 /**
- * Macht aus einer Profil- oder Paket-Kennung einen sicheren Dateinamen
+ * Macht aus einer Profil-Kennung einen sicheren Dateinamen
  * (keine Pfadtrenner, kein `.`/`..`). Leer ergibt "default".
  */
 fun safeCacheName(raw: String): String {
@@ -88,21 +80,6 @@ internal fun writeAtomic(target: File, text: String): Boolean {
     }
 }
 
-/** SHA-256 als Kleinbuchstaben-Hex. */
-fun sha256Hex(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
-/**
- * Prueft ein Paket: nicht leer, nicht groesser als [BUNDLE_MAX_BYTES] und der
- * SHA-256 stimmt (Gross-/Kleinschreibung egal). Ohne erwarteten Hash gilt
- * nichts als geprueft - dann wird nichts gespeichert.
- */
-fun bundleIntegrityOk(bytes: ByteArray, expectedSha256: String): Boolean {
-    val expected = expectedSha256.trim()
-    if (expected.isEmpty() || bytes.isEmpty() || bytes.size > BUNDLE_MAX_BYTES) return false
-    return sha256Hex(bytes).equals(expected, ignoreCase = true)
-}
-
 /** Datum/Uhrzeit fuer "Zuletzt bekannter Stand: ..." (deutsches Format). */
 fun formatCacheTime(epochMs: Long): String =
     SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY).format(Date(epochMs))
@@ -133,35 +110,6 @@ class PluginCache(private val root: File) {
     fun writeModules(data: String, now: Long = System.currentTimeMillis()): Boolean =
         writeEntry(File(root, CACHE_MODULES), data, now)
 
-    fun hasBundle(profileId: String, id: String, version: String): Boolean =
-        bundleFile(profileId, id, version).isFile
-
-    /**
-     * Paket speichern, wenn der Hash stimmt. Danach bleibt nur diese Version
-     * desselben Plugins im Cache (alte Versionen werden geloescht).
-     */
-    fun storeBundle(
-        profileId: String,
-        id: String,
-        version: String,
-        body: String,
-        expectedSha256: String,
-        now: Long = System.currentTimeMillis(),
-    ): Boolean {
-        if (!bundleIntegrityOk(body.toByteArray(Charsets.UTF_8), expectedSha256)) return false
-        val target = bundleFile(profileId, id, version)
-        if (!writeEntry(target, body, now)) return false
-        // Jedes Plugin hat einen eigenen Ordner: aehnliche IDs ("a" und "a-b")
-        // koennen sich beim Aufraeumen nicht gegenseitig die Pakete loeschen.
-        target.parentFile?.listFiles { f ->
-            f.name.endsWith(".json") && f != target
-        }?.forEach { it.delete() }
-        return true
-    }
-
-    fun bundleFile(profileId: String, id: String, version: String): File =
-        File(profileDir(profileId), "bundles/${safeCacheName(id)}/${safeCacheName(version)}.json")
-
     private fun readEntry(file: File): CacheEntry? = try {
         if (file.isFile) unwrapEntry(file.readText(Charsets.UTF_8)) else null
     } catch (e: Exception) {
@@ -176,26 +124,3 @@ class PluginCache(private val root: File) {
 
 /** Cache des Geraets (Datenordner der App). */
 fun pluginCacheOf(context: Context): PluginCache = PluginCache(context.filesDir)
-
-/**
- * Paket vom PC holen (`GET /plugin-bundles/{id}`) und nur mit gueltigem Hash
- * speichern. Gibt false zurueck, wenn der PC nicht antwortet, der Hash nicht
- * passt oder das Paket zu gross ist.
- */
-fun downloadPluginBundle(
-    cache: PluginCache,
-    profileId: String,
-    base: String,
-    auth: AuthHeader?,
-    id: String,
-    version: String,
-    expectedSha256: String,
-): Boolean {
-    val body = try {
-        httpCall(base, "/plugin-bundles/${URLEncoder.encode(id, "UTF-8")}", auth)
-    } catch (e: Exception) {
-        return false
-    }
-    if (body.startsWith("HTTP ")) return false
-    return cache.storeBundle(profileId, id, version, body, expectedSha256)
-}

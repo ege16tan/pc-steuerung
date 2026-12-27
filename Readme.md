@@ -21,9 +21,8 @@
 | ⚡ **Energieplan** | Höchstleistung, Ausbalanciert oder Energiesparen |
 | 📊 **Status** | PC an/aus, aktiver Plan und Live-Countdown (grün/gelb/rot) |
 | ⏱️ **Timer** | Herunterfahren in 1, 2, 4 oder 8 Stunden – oder eigene Zeit |
-| 🎮 **Game Optimization** | Plugin auf Knopfdruck: Spiele scannen, Energieplan hoch, Hintergrund-Apps zu, RAM frei (läuft nicht dauerhaft) |
-| 🧩 **Markt+** | Unter **Mehr → Markt+ → Entdecken** prüfst du die Rechte und installierst PC-Plugins. **Meine Plugins** zeigt laufende Plugins, Einstellungen, Ausgaben und Updates. |
-| **Plugin-Katalog** | Der PC stellt die Pakete lokal bereit. Das Handy speichert die letzte Liste je PC. Nur „Katalog von GitHub abrufen“ lädt neue Pakete aus dem Internet. Ein Update kann die Einstellungen des Plugins ersetzen. |
+| 🎮 **Game Optimization** | PC-App auf Knopfdruck: Spiele scannen, Energieplan hoch, Hintergrund-Apps zu, RAM frei (kein Auto-Start) |
+| 🧩 **PC-Apps** | Unter **Mehr → PC-Apps** schaltest du die festen Apps wie System-Monitor und Steam + Millennium ein/aus und stellst **Auto-Start beim Dienststart** ein. Ist der PC-Dienst aus, sind alle Apps aus; ein manuelles Ausschalten bleibt bis zum nächsten Dienststart oder manuellen Einschalten. |
 | 🎮 **Steam + Millennium** | Erkennt Steam, Millennium und aktive Downloads samt Spielname über den Agenten (`GET /steam`) – Steam selbst wird dabei nicht angefasst |
 | 🧱 **Kachel-Start** | Startbildschirm als Kachel-Raster mit Kurzstatus: jede Kachel öffnet ihre eigene Aktionsseite |
 | 🔔 **Live-Benachrichtigung** | Laufender Steam-Download mit Spielname, Shutdown-Countdown mit „Abbrechen“ und Startphase – auf Android 16 als Live Update mit Statusleisten-Chip, sonst als laufende Karte (Samsung Now Bar) |
@@ -49,7 +48,7 @@ Web-UI im Browser – dunkel/hell, auf Desktop, Tablet und Handy (Stand 19.12.20
 |---|---|
 | ![Web-UI Systemwerte](docs/screenshots/webui-desktop-dark-system.png) | ![Web-UI Warnungen und Regeln](docs/screenshots/webui-desktop-dark-warnings.png) |
 
-| Plugin-Detail mit Live-Ausgabe | Tablet-Übersicht |
+| PC-Apps-Detail mit Live-Ausgabe | Tablet-Übersicht |
 |---|---|
 | ![Web-UI Plugin-Detail](docs/screenshots/webui-desktop-dark-plugin-detail.png) | ![Web-UI Übersicht Tablet dunkel](docs/screenshots/webui-tablet-dark-overview.png) |
 
@@ -139,8 +138,8 @@ Er braucht einmalig Administratorrechte (UAC) und installiert nach
 `HKLM\SOFTWARE\PC Steuerung` ein und entfernt den alten HKCU-Run `PCMiniAgent`;
 das Desktop-Symbol ist optional. Der Installer ist **updatefähig**: Eine neue
 Setup-Datei einfach über die bestehende Installation laufen lassen – laufende
-App, Service und Mini-Agent werden beendet, der Datenordner mit Zugangsdaten,
-Einstellungen, Routinen und Plugins bleibt erhalten, danach startet die App
+  App, Service und Mini-Agent werden beendet, der Datenordner mit Zugangsdaten,
+  Einstellungen, Routinen und PC-Apps bleibt erhalten, danach startet die App
 wieder. Bei der Deinstallation fragt das Setup, ob der Datenordner gelöscht werden
 soll (Standard: Nein). Einen In-App-Updater der Desktop-App gibt es bewusst nicht.
 

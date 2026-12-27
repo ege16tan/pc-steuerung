@@ -16,10 +16,6 @@ class PluginCacheTest {
 
     private fun cache() = PluginCache(tmp.root)
 
-    private val bundleBody = """{"id":"game-optimizer","version":"3","files":{"plugin.json":"{}"}}"""
-
-    private fun bundleHash(body: String) = sha256Hex(body.toByteArray(Charsets.UTF_8))
-
     @Test
     fun huelle_schreiben_und_lesen() {
         val c = cache()
@@ -92,90 +88,6 @@ class PluginCacheTest {
     }
 
     @Test
-    fun paket_mit_richtigem_hash_wird_gespeichert() {
-        val c = cache()
-        assertTrue(c.storeBundle("p1", "game-optimizer", "3", bundleBody, bundleHash(bundleBody)))
-        assertTrue(c.hasBundle("p1", "game-optimizer", "3"))
-        assertEquals("3", org.json.JSONObject(c.read(
-            "p1", "bundles/game-optimizer/3.json"
-        )?.data ?: "{}").optString("version"))
-    }
-
-    @Test
-    fun paket_hash_vergleich_ignoriert_gross_und_kleinschreibung() {
-        val c = cache()
-        assertTrue(c.storeBundle("p1", "game-optimizer", "3", bundleBody, bundleHash(bundleBody).uppercase()))
-    }
-
-    @Test
-    fun paket_mit_falschem_hash_wird_abgelehnt() {
-        val c = cache()
-        val manipuliert = bundleBody.replace("\"{}\"", "\"{\\\"evil\\\":1}\"")
-        assertFalse(c.storeBundle("p1", "game-optimizer", "3", manipuliert, bundleHash(bundleBody)))
-        assertFalse(c.hasBundle("p1", "game-optimizer", "3"))
-    }
-
-    @Test
-    fun paket_ohne_erwarteten_hash_wird_abgelehnt() {
-        val c = cache()
-        assertFalse(c.storeBundle("p1", "game-optimizer", "3", bundleBody, ""))
-        assertFalse(c.hasBundle("p1", "game-optimizer", "3"))
-    }
-
-    @Test
-    fun hash_pruefung_bekannter_vektor() {
-        val abc = "abc".toByteArray(Charsets.UTF_8)
-        val expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        assertTrue(bundleIntegrityOk(abc, expected))
-        assertTrue(bundleIntegrityOk(abc, expected.uppercase()))
-        assertFalse(bundleIntegrityOk("abd".toByteArray(), expected))
-        assertFalse(bundleIntegrityOk(ByteArray(0), sha256Hex(ByteArray(0))))
-    }
-
-    @Test
-    fun paket_groessenlimit() {
-        val erlaubt = ByteArray(BUNDLE_MAX_BYTES)
-        assertTrue(bundleIntegrityOk(erlaubt, sha256Hex(erlaubt)))
-
-        val zuGross = ByteArray(BUNDLE_MAX_BYTES + 1)
-        assertFalse(bundleIntegrityOk(zuGross, sha256Hex(zuGross)))
-
-        val c = cache()
-        val grossJson = "{\"d\":\"" + "a".repeat(BUNDLE_MAX_BYTES) + "\"}"
-        assertFalse(c.storeBundle("p1", "game-optimizer", "3", grossJson, bundleHash(grossJson)))
-    }
-
-    @Test
-    fun alte_paket_versionen_werden_aufgeraeumt() {
-        val c = cache()
-        val v2 = """{"id":"game-optimizer","version":"2"}"""
-        val other = """{"id":"system-monitor","version":"1"}"""
-        assertTrue(c.storeBundle("p1", "game-optimizer", "2", v2, bundleHash(v2)))
-        assertTrue(c.storeBundle("p1", "system-monitor", "1", other, bundleHash(other)))
-        assertTrue(c.storeBundle("p1", "game-optimizer", "3", bundleBody, bundleHash(bundleBody)))
-
-        assertFalse(c.bundleFile("p1", "game-optimizer", "2").exists())
-        assertTrue(c.bundleFile("p1", "game-optimizer", "3").exists())
-        assertTrue("fremdes Plugin bleibt", c.bundleFile("p1", "system-monitor", "1").exists())
-    }
-
-    @Test
-    fun ids_mit_gemeinsamem_praefix_loeschen_sich_nicht_gegenseitig() {
-        val c = cache()
-        val a1 = """{"id":"a","version":"1"}"""
-        val ab1 = """{"id":"a-b","version":"1"}"""
-        val a2 = """{"id":"a","version":"2"}"""
-        assertTrue(c.storeBundle("p1", "a", "1", a1, bundleHash(a1)))
-        assertTrue(c.storeBundle("p1", "a-b", "1", ab1, bundleHash(ab1)))
-        assertTrue(c.storeBundle("p1", "a", "2", a2, bundleHash(a2)))
-
-        assertFalse("alte Version von a wird entfernt", c.bundleFile("p1", "a", "1").exists())
-        assertTrue(c.bundleFile("p1", "a", "2").exists())
-        assertTrue("a-b bleibt erhalten", c.bundleFile("p1", "a-b", "1").exists())
-        assertTrue(c.hasBundle("p1", "a-b", "1"))
-    }
-
-    @Test
     fun modul_katalog_persistieren_und_lesen() {
         val c = cache()
         val body = """{"modules":[{"id":"timer","name":"Zeitschaltuhr","description":"x","version":2}]}"""
@@ -197,16 +109,14 @@ class PluginCacheTest {
 
     @Test
     fun alte_agenten_ohne_neue_felder_werden_toleriert() {
-        // Plugin ohne version/kind/permissions und Katalog ohne sha256 (alter Agent)
+        // App ohne version/kind/permissions und ohne auto_start (alter Agent)
         val plugins = parsePlugins("""{"plugins":[{"id":"x"}]}""")
         assertEquals(1, plugins.size)
         assertEquals("1", plugins[0].version)
         assertEquals("javascript", plugins[0].kind)
         assertEquals(emptyList<String>(), plugins[0].permissions)
-
-        val catalog = parsePluginCatalog("""{"plugins":[{"id":"x","installed":true}]}""")
-        assertEquals("", catalog.single().sha256)
-        assertEquals("abc", parsePluginCatalog("""{"plugins":[{"id":"x","sha256":" abc "}]}""").single().sha256)
+        assertFalse(plugins[0].autoStart)
+        assertFalse(plugins[0].autoStartAllowed)
     }
 
     @Test

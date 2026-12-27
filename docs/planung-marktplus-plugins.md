@@ -1,5 +1,9 @@
 # Markt+ & Plugins – Offline-Architektur (Arbeitsplan)
 
+> **Historisch seit 27.12.2026:** Markt+ und der Plugin-Marktplatz wurden aus
+> Android und Web-UI entfernt. Die vier eingebauten Plugins sind jetzt feste,
+> nicht löschbare PC-Apps mit An/Aus- und Auto-Start (siehe `AGENTS.md`).
+
 Stand: **2026-12-20** · Status: **P1–P3 umgesetzt und getestet (nicht deployed); P3-Geräte-Check, Offline-Test am Handy und P4 offen** – Details in [`../TODO.md`](../TODO.md)
 Letzte Analyse: Claude-Review (`claude-marktplus`) + Code-Prüfung im Repo.
 

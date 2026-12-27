@@ -1444,6 +1444,41 @@ pub async fn plugin_stop(
     Json(json!({ "ok": true, "id": id, "detail": detail })).into_response()
 }
 
+/// POST /plugins/{id}/autostart?enabled=1|0 — Auto-Start einer JavaScript-App
+/// setzen (nur `admin`, CSRF/Auth wie Start/Stop). `game-optimizer` und
+/// unbekannte/EXE-Apps werden abgelehnt. Manuelles Start/Stop aendert diese
+/// Einstellung nicht; sie greift nur einmal beim Dienststart.
+pub async fn plugin_autostart(
+    State(app): State<SharedApp>,
+    Path(id): Path<String>,
+    Query(query): Query<Vec<(String, String)>>,
+    _auth: WriteAuth,
+) -> Response {
+    let enabled = match first_query(&query, "enabled").and_then(parse_query_bool) {
+        Some(enabled) => enabled,
+        None => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "enabled muss 1/0 oder true/false sein".to_string(),
+            )
+        }
+    };
+    match crate::jsplugins::set_autostart(&app, &id, enabled) {
+        Ok(auto_start) => {
+            let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+            log_event(
+                &app,
+                &mut guard,
+                "plugin",
+                &format!("{id}: Auto-Start {}", if auto_start { "an" } else { "aus" }),
+                true,
+            );
+            Json(json!({ "ok": true, "id": id, "auto_start": auto_start })).into_response()
+        }
+        Err(message) => error_response(StatusCode::BAD_REQUEST, message),
+    }
+}
+
 /// GET /plugins/{id}/output?lines= — Ausgabe des Plugins als reiner Text.
 pub async fn plugin_output(
     State(app): State<SharedApp>,

@@ -48,7 +48,7 @@
       <span class="tab-label" role="presentation">Automatisierung</span>
       <button class="tab" data-tab="routines" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7 M4 5v6h6 M12 8v5l3 2"/></svg>Routinen</button>
       <button class="tab" data-tab="wake" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 13a5 5 0 1 0-3-3L3 18v3h4v-3h3v-2z M16 7h.1"/></svg>Wake &amp; Login</button>
-      <button class="tab" data-tab="plugins" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg>Plugins</button>
+      <button class="tab" data-tab="plugins" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg>PC-Apps</button>
       <span class="tab-label" role="presentation">System</span>
       <button class="tab" data-tab="log" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3"/></svg>Protokoll</button>
       <button class="tab" data-tab="settings" role="tab" aria-selected="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4 M7 4h4v6H7z M13 14h4v6h-4z"/></svg>Einstellungen</button>
@@ -135,7 +135,7 @@
             <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6z M6 11h4m-2-2v4 M15 12h.2 M18 10h.2"/></svg></span>
             <div>
               <h2>Spieloptimierung</h2>
-              <p class="card-sub">Erhöht die Leistung, schließt ausgewählte Apps und gibt Speicher frei. Spiele und Programme verwaltest du unter Plugins.</p>
+              <p class="card-sub">Erhöht die Leistung, schließt ausgewählte Apps und gibt Speicher frei. Spiele und Programme verwaltest du unter PC-Apps.</p>
             </div>
           </div>
           <p id="pluginState" class="state-line"></p>
@@ -280,7 +280,7 @@
               <div class="btns day-picker" id="routineCondDays"><button data-day="1" aria-pressed="false">Mo</button><button data-day="2" aria-pressed="false">Di</button><button data-day="3" aria-pressed="false">Mi</button><button data-day="4" aria-pressed="false">Do</button><button data-day="5" aria-pressed="false">Fr</button><button data-day="6" aria-pressed="false">Sa</button><button data-day="7" aria-pressed="false">So</button></div>
             </div>
             <div class="form-grid two">
-              <label>Plugin läuft <select id="routineCondPlugin" aria-label="Bedingung: Plugin läuft"></select></label>
+              <label>PC-App läuft <select id="routineCondPlugin" aria-label="Bedingung: PC-App läuft"></select></label>
               <label>Energieplan <select id="routineCondPlan" aria-label="Bedingung: Energieplan"></select></label>
             </div>
           </div>
@@ -304,28 +304,26 @@
           <div class="card-title">
             <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg></span>
             <div>
-              <h2>Installiert</h2>
-              <p class="card-sub">Erweiterungen für deinen PC – sie laufen nur auf Anforderung.</p>
+              <h2>PC-Apps</h2>
+              <p class="card-sub">Installierte Apps auf diesem PC. Sie laufen nur, wenn du sie einschaltest – ist der Dienst aus, sind alle Apps aus.</p>
             </div>
           </div>
         </div>
-        <div id="pluginTiles" class="tiles"></div>
+        <div id="pluginApps" class="app-list"></div>
         <p id="pluginHint"></p>
       </article>
 
-      <article id="pluginMarket">
+      <article id="pluginTools">
         <div class="card-head">
           <div class="card-title">
             <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg></span>
             <div>
-              <h2>Marktplatz</h2>
-              <p class="card-sub">Verfügbare Pakete aus dem lokalen Plugin-Store.</p>
+              <h2>Werkzeuge</h2>
+              <p class="card-sub">Steam-Status und Spiel-Optimierung (Spiele, Kill-Liste, eigene Einträge).</p>
             </div>
           </div>
-          <button id="btnCatalogRefresh" class="ghost">Katalog aktualisieren</button>
         </div>
-        <div id="catalogList" class="market-list"></div>
-        <p id="catalogHint"></p>
+        <div id="pluginToolsList" class="tiles"></div>
       </article>
 
       <article id="pluginDetail" class="plugin-detail" hidden>
@@ -338,7 +336,11 @@
         </div>
         <div class="detail-status"><span id="detailState"></span></div>
         <div id="detailActions" class="btns action-bar"></div>
-        <p id="detailIdleInfo" class="hint" hidden>Ohne Abruf der Ausgabe endet das Plugin nach der im Manifest festgelegten Zeit. Die Spieloptimierung hat kein Zeitlimit.</p>
+        <div id="detailAutoStart" class="switch-row app-switch" hidden>
+          <button type="button" role="switch" aria-checked="false" id="detailAutoStartSwitch" aria-label="Beim Dienststart starten"></button>
+          <div><strong>Beim Dienststart starten</strong><span id="detailAutoStartHint" class="sub"></span></div>
+        </div>
+        <p id="detailIdleInfo" class="hint" hidden>Die App läuft, bis du sie ausschaltest oder der PC-Dienst endet – ein automatisches Beenden gibt es nicht. Ist der Dienst aus, sind alle Apps aus.</p>
 
         <div id="detailOutputBox" class="detail-block" hidden>
           <div class="block-head"><h3>Ausgabe</h3><span class="live-note">Live, solange die Ansicht offen ist</span></div>
@@ -601,7 +603,7 @@
         </div>
         <div class="log-toolbar">
           <div class="btns chip-row" id="logFilterChips">
-            <button data-filter="all">Alle</button><button data-filter="control">Steuerung</button><button data-filter="routine">Routinen</button><button data-filter="plugin">Plugins</button><button data-filter="warning">Warnungen</button><button data-filter="error">Fehler</button>
+            <button data-filter="all">Alle</button><button data-filter="control">Steuerung</button><button data-filter="routine">Routinen</button><button data-filter="plugin">PC-Apps</button><button data-filter="warning">Warnungen</button><button data-filter="error">Fehler</button>
           </div>
           <div class="row log-actions">
             <input id="logSearch" type="search" placeholder="Suchen (Aktion oder Text)" aria-label="Ereignisse durchsuchen" autocomplete="off">

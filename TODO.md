@@ -5,6 +5,12 @@
 Details, Architektur, Datenformate und Abnahmekriterien:
 [`docs/planung-marktplus-plugins.md`](docs/planung-marktplus-plugins.md).
 
+> **Abgelöst am 27.12.2026:** Markt+ und der Plugin-Marktplatz sind aus Android
+> und Web-UI entfernt. Die vorhandenen Plugins sind jetzt feste, nicht löschbare
+> **PC-Apps** mit An/Aus- und Auto-Start-Schalter; siehe `AGENTS.md`. Die offenen
+> Marktplatz-Punkte (Import, signierter Index, Komfort) entfallen; diese Datei
+> bleibt als historischer Plan liegen.
+
 ## Zugriff / Arbeitsweise
 
 - Diese Datei ist der lokale Spiegel: offene Punkte `[ ]`, erledigte `[x]`.

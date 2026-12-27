@@ -5,6 +5,7 @@
 //! ```text
 //! <Datenordner>\plugins\<id>\plugin.json   Manifest
 //! <Datenordner>\plugins\<id>\main.js       Code (Einstiegspunkt)
+//! <Datenordner>\pc-apps.json               Auto-Start-Konfiguration
 //! ```
 //!
 //! Der Agent startet das Plugin **nur auf Anforderung** und haelt es in einem
@@ -21,9 +22,10 @@
 //! Es gibt bewusst keinen Zugriff auf Dateien, Netzwerk oder Prozesse – nur die
 //! hier registrierten Host-Funktionen.
 //!
-//! Pflichtregel D2: Wird die Ausgabe eines Plugins laenger als
-//! `idle_timeout_s` (Manifest, Standard 5 Minuten, `0` = nie) nicht abgerufen,
-//! beendet der Agent es von selbst ([`idle_loop`]).
+//! Laufende Apps werden nicht mehr automatisch beendet: sie laufen bis zum
+//! manuellen Stop oder bis der Dienst endet. `idle_timeout_s` bleibt aus
+//! Kompatibilitaet im Manifest/Paket erhalten, wird beim Start aber mit `0`
+//! ueberschrieben, sodass [`idle_loop`] nichts mehr beendet.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -53,7 +55,8 @@ pub const DEFAULT_ENTRY: &str = "main.js";
 /// Standard-Takt in Millisekunden.
 pub const DEFAULT_INTERVAL_MS: u64 = 1000;
 
-/// Standard-Timeout ohne Abruf der Ausgabe (Pflichtregel D2).
+/// Standard-Wert fuer Manifest/Paket. Bleibt aus Kompatibilitaet erhalten;
+/// laufende Apps werden nicht mehr automatisch beendet (siehe [`start`]).
 pub const DEFAULT_IDLE_TIMEOUT_S: u64 = 300;
 
 /// Datei mit den gespeicherten Einstellungen eines Plugins (Phase G4).
@@ -104,8 +107,9 @@ pub struct Manifest {
     pub permissions: Vec<String>,
     /// Abstand der `tick()`-Aufrufe; 0 = kein Takt.
     pub interval_ms: u64,
-    /// Beenden, wenn die Ausgabe so viele Sekunden nicht abgerufen wurde
-    /// (0 = nie). Ohne Angabe gelten [`DEFAULT_IDLE_TIMEOUT_S`] (Pflichtregel D2).
+    /// Historisches Feld aus Phase D2. Wird zur Laufzeit nicht mehr genutzt:
+    /// laufende Apps laufen bis zum manuellen Stop. Bleibt im Paket, damit
+    /// vorhandene Marktplatz-Pakete unveraendert bleiben.
     pub idle_timeout_s: u64,
     /// Vom Agenten mitgeliefert (wird beim ersten Start geschrieben).
     pub builtin: bool,
@@ -239,7 +243,7 @@ pub struct JsRun {
     pub auto: bool,
     /// Wird vom Thread gesetzt, sobald er fertig ist.
     pub done: Arc<AtomicBool>,
-    /// Manifest-Wert fuer den Idle-Timeout (0 = nie beenden).
+    /// Immer `0`: laufende Apps werden nicht mehr automatisch beendet.
     pub idle_timeout_s: u64,
     /// Letzter Abruf der Ausgabe bzw. Start (Pflichtregel D2).
     pub last_seen: Arc<Mutex<Instant>>,
@@ -340,11 +344,29 @@ pub fn is_installed(app: &App, id: &str) -> bool {
 
 // ---------------- Eingebaute Plugins ----------------
 
-/// Die eingebauten Plugins werden beim ersten Start in den Datenordner
-/// geschrieben und sind danach ganz normale Plugins (deinstallierbar,
-/// bearbeitbar, austauschbar).
+/// Die vier fest eingebauten PC-Apps. `game-optimizer` und `system-monitor`
+/// bleiben Rust-Bundles; die beiden Steam-Pakete kommen exakt aus
+/// `plugin-catalog/*.json` (include_str + Deserialisierung) und sind damit
+/// identisch zum lokalen Store.
 pub fn builtin_bundles() -> Vec<Bundle> {
-    vec![game_optimizer_bundle(), system_monitor_bundle()]
+    vec![
+        game_optimizer_bundle(),
+        system_monitor_bundle(),
+        embedded_bundle(
+            "steam-millennium",
+            include_str!("../../plugin-catalog/steam-millennium.json"),
+        ),
+        embedded_bundle(
+            "millennium-live",
+            include_str!("../../plugin-catalog/millennium-live.json"),
+        ),
+    ]
+}
+
+/// Deserialisiert ein zur Compile-Zeit eingebettetes Marktplatz-Paket.
+fn embedded_bundle(id: &str, text: &str) -> Bundle {
+    serde_json::from_str(text)
+        .unwrap_or_else(|error| panic!("eingebettetes Paket '{id}' ist kaputt: {error}"))
 }
 
 fn game_optimizer_bundle() -> Bundle {
@@ -537,7 +559,15 @@ function tick() {
 }
 "#;
 
-/// Schreibt fehlende eingebaute Plugins in den Datenordner.
+/// Schreibt die vier fest eingebauten PC-Apps in den Datenordner.
+///
+/// - Fehlende Apps werden neu angelegt.
+/// - Aeltere eingebaute Versionen werden aktualisiert.
+/// - Eine bestehende Installation derselben ID mit `builtin=false` (z. B. frueher
+///   aus dem Store installiert) wird auf builtin umgestellt.
+///
+/// `install_bundle` schreibt nur Paketdateien und Manifest, daher bleiben
+/// `settings.json`/`data.json` usw. erhalten.
 pub fn ensure_builtins(app: &App) {
     for bundle in builtin_bundles() {
         let dir = plugin_dir(app, &bundle.id);
@@ -549,13 +579,15 @@ pub fn ensure_builtins(app: &App) {
         } else {
             None
         };
-        // Eingebaute Plugins mit aelterer Version aktualisieren (z. B. neue
+        // Eingebaute Apps mit aelterer Version aktualisieren (z. B. neue
         // Spiel-Profile in game-optimizer), damit ein Agent-Update ohne
         // manuelles Loeschen des Datenordners wirkt.
         let upgrade = existing.as_ref().is_some_and(|manifest| {
             manifest.builtin && version_newer(&bundle.version, &manifest.version)
         });
-        if existing.is_some() && !upgrade {
+        // Nicht-builtin-Installationen derselben ID werden auf builtin umgestellt.
+        let convert = existing.as_ref().is_some_and(|manifest| !manifest.builtin);
+        if existing.is_some() && !upgrade && !convert {
             continue;
         }
         let manifest = Manifest {
@@ -565,9 +597,11 @@ pub fn ensure_builtins(app: &App) {
         if install_bundle(app, &bundle, manifest).is_ok() {
             let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
             let text = if upgrade {
-                format!("{}: eingebautes Plugin aktualisiert", bundle.name)
+                format!("{}: eingebaute App aktualisiert", bundle.name)
+            } else if convert {
+                format!("{}: auf eingebaute App umgestellt", bundle.name)
             } else {
-                format!("{}: eingebautes Plugin bereit", bundle.name)
+                format!("{}: eingebaute App bereit", bundle.name)
             };
             log_event(app, &mut guard, "plugin", &text, true);
         }
@@ -647,7 +681,8 @@ pub fn bundle_of(app: &App, id: &str) -> Result<Bundle, String> {
     })
 }
 
-/// Plugin entfernen (Ordner im Datenordner). Eingebaut -> beim Start neu.
+/// Plugin entfernen (Ordner im Datenordner). Feste eingebaute Apps werden
+/// verweigert und bleiben unangetastet.
 /// Ein laufendes Plugin wird zuerst gestoppt; laesst es sich nicht beenden,
 /// bleibt der Ordner erhalten und es wird ein Fehler gemeldet.
 pub fn uninstall(app: &Arc<App>, id: &str) -> Result<(), String> {
@@ -657,6 +692,19 @@ pub fn uninstall(app: &Arc<App>, id: &str) -> Result<(), String> {
     let dir = data_plugin_dir(app, id);
     if !dir.is_dir() {
         return Err(format!("Plugin '{id}' ist nicht installiert"));
+    }
+    // Feste eingebaute Apps sind nicht loeschbar: der Ordner bleibt unangetastet.
+    if let Some(manifest) = installed_manifest(app, id) {
+        if manifest.builtin {
+            let name = if manifest.name.trim().is_empty() {
+                id.to_string()
+            } else {
+                manifest.name.clone()
+            };
+            return Err(format!(
+                "'{name}' ist eine fest eingebaute App und kann nicht entfernt werden"
+            ));
+        }
     }
     let running = {
         let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
@@ -1775,11 +1823,123 @@ fn version_newer(catalog: &str, installed: &str) -> bool {
     false
 }
 
+// ---------------- Auto-Start (PC-Apps) ----------------
+
+/// Datei mit der Auto-Start-Konfiguration (atomar geschrieben).
+pub const AUTOSTART_FILE: &str = "pc-apps.json";
+
+/// Formatversion der Auto-Start-Konfiguration.
+pub const AUTOSTART_VERSION: u64 = 1;
+
+/// Auto-Start ist nur fuer JavaScript-Apps erlaubt, nicht fuer die Aktions-App
+/// `game-optimizer` (die wuerde beim Dienststart ungefragt optimieren).
+pub fn autostart_allowed(id: &str) -> bool {
+    id != "game-optimizer"
+}
+
+fn autostart_file(app: &App) -> PathBuf {
+    app.data_dir.join(AUTOSTART_FILE)
+}
+
+/// Persistente Auto-Start-Konfiguration: `{"version":1,"autostart":{"id":true}}`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AutoStartConfig {
+    #[serde(default = "default_autostart_version")]
+    pub version: u64,
+    #[serde(default)]
+    pub autostart: HashMap<String, bool>,
+}
+
+fn default_autostart_version() -> u64 {
+    AUTOSTART_VERSION
+}
+
+impl Default for AutoStartConfig {
+    fn default() -> Self {
+        Self {
+            version: AUTOSTART_VERSION,
+            autostart: HashMap::new(),
+        }
+    }
+}
+
+/// Liest die Auto-Start-Konfiguration. Fehlende oder kaputte Datei = alle aus.
+pub fn load_autostart(app: &App) -> AutoStartConfig {
+    std::fs::read_to_string(autostart_file(app))
+        .ok()
+        .and_then(|text| serde_json::from_str::<AutoStartConfig>(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Schreibt die Auto-Start-Konfiguration atomar (tmp + rename).
+fn save_autostart(app: &App, config: &AutoStartConfig) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(config).map_err(|error| {
+        format!("Auto-Start-Konfiguration konnte nicht geschrieben werden: {error}")
+    })?;
+    write_atomic(&autostart_file(app), &text)
+}
+
+/// Setzt den Auto-Start fuer eine App. Erlaubt sind nur installierte
+/// JavaScript-Apps ausser `game-optimizer`; alles andere wird abgelehnt.
+pub fn set_autostart(app: &App, id: &str, enabled: bool) -> Result<bool, String> {
+    if !safe_component(id) {
+        return Err("Ungueltige App-ID".to_string());
+    }
+    if !autostart_allowed(id) {
+        return Err("game-optimizer ist eine Aktions-App und erlaubt keinen Auto-Start".to_string());
+    }
+    if !manifests(app).iter().any(|manifest| manifest.id == id) {
+        return Err(format!(
+            "Auto-Start ist nur fuer installierte JavaScript-Apps erlaubt; '{id}' ist unbekannt oder keine JavaScript-App"
+        ));
+    }
+    let mut config = load_autostart(app);
+    config.autostart.insert(id.to_string(), enabled);
+    save_autostart(app, &config)?;
+    Ok(enabled)
+}
+
+/// IDs, die beim Dienststart wirklich gestartet werden duerfen: nur konfigurierte,
+/// erlaubte und installierte JavaScript-Apps. `game-optimizer` wird nie
+/// beruecksichtigt, auch wenn die Datei manipuliert wurde.
+fn autostart_ids(app: &App) -> Vec<String> {
+    let config = load_autostart(app);
+    let known: Vec<String> = manifests(app).into_iter().map(|manifest| manifest.id).collect();
+    let mut ids: Vec<String> = config
+        .autostart
+        .into_iter()
+        .filter_map(|(id, enabled)| {
+            (enabled && autostart_allowed(&id) && known.iter().any(|known| known == &id))
+                .then_some(id)
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Startet einmal beim Dienststart alle erlaubten Auto-Start-Apps. Fehler werden
+/// geloggt statt zu panicken; `game-optimizer` wird nie autogestartet.
+pub fn autostart(app: &Arc<App>) {
+    for id in autostart_ids(app) {
+        if let Err(error) = start(app, &id, None, false) {
+            let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+            log_event(
+                app,
+                &mut guard,
+                "plugin",
+                &format!("Auto-Start '{id}': {error}"),
+                false,
+            );
+        }
+    }
+}
+
 // ---------------- Laufzeit ----------------
 
 /// Zustand aller Plugins fuer `GET /plugins`.
 pub fn describe(app: &Arc<App>) -> Vec<Value> {
     let manifests = manifests(app);
+    let autostart_cfg = load_autostart(app);
     let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
     manifests
         .into_iter()
@@ -1812,6 +1972,8 @@ pub fn describe(app: &Arc<App>) -> Vec<Value> {
                 "uptime": uptime,
                 "game": state.runs.get(&manifest.id).and_then(|run| run.game.clone()),
                 "auto": state.runs.get(&manifest.id).map(|run| run.auto).unwrap_or(false),
+                "auto_start": autostart_cfg.autostart.get(&manifest.id).copied().unwrap_or(false),
+                "auto_start_allowed": autostart_allowed(&manifest.id),
                 "status": state.status.get(&manifest.id).cloned().unwrap_or_default(),
                 "tail": tail,
             })
@@ -1882,7 +2044,9 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
                 game: game.clone(),
                 auto,
                 done: Arc::clone(&done),
-                idle_timeout_s: manifest.idle_timeout_s,
+                // Kein Idle-Timeout mehr: laufende Apps laufen bis zum manuellen
+                // Stop oder Dienstende (0 = idle_loop beendet nichts).
+                idle_timeout_s: 0,
                 last_seen: Arc::new(Mutex::new(Instant::now())),
                 host: Arc::clone(&host),
             },
@@ -1988,8 +2152,8 @@ pub fn stop(app: &Arc<App>, id: &str) -> Result<String, String> {
 /// Letzte Ausgabezeilen eines Plugins.
 pub fn output(app: &Arc<App>, id: &str, lines: usize) -> String {
     let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
-    // Ein Abruf gilt als Nutzung: solange die App die Ausgabe liest, laeuft das
-    // Plugin weiter (Pflichtregel D2).
+    // Frueher galt ein Abruf als Nutzung (Pflichtregel D2). Heute laeuft jede
+    // App bis zum manuellen Stop; der Stempel bleibt nur defensiv bestehen.
     if let Some(run) = state.runs.get(id) {
         if let Ok(mut seen) = run.last_seen.lock() {
             *seen = Instant::now();
@@ -2008,13 +2172,16 @@ pub fn output(app: &Arc<App>, id: &str, lines: usize) -> String {
 
 // ---------------- Idle-Timeout (Pflichtregel D2) ----------------
 
-/// Reine Zeitpruefung: ist der Timeout ohne Abruf abgelaufen? (0 = nie)
+/// Reine Zeitpruefung (bleibt fuer Tests erhalten): ist der Timeout ohne Abruf
+/// abgelaufen? (0 = nie). Laufende Apps tragen inzwischen immer `0`.
 pub fn idle_expired(last_seen: Instant, now: Instant, timeout_s: u64) -> bool {
     timeout_s > 0
         && now.saturating_duration_since(last_seen) >= Duration::from_secs(timeout_s)
 }
 
-/// Beendet Plugins, deren Ausgabe zu lange niemand abgerufen hat.
+/// Beendet Plugins, deren Ausgabe zu lange niemand abgerufen hat. Laufende
+/// Apps tragen inzwischen immer `idle_timeout_s = 0`, daher findet diese
+/// Schleife keine Kandidaten mehr.
 pub fn stop_idle(app: &Arc<App>) {
     let due: Vec<(String, u64)> = {
         let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
@@ -2037,7 +2204,8 @@ pub fn stop_idle(app: &Arc<App>) {
     }
 }
 
-/// Hintergrund-Schleife fuer [`stop_idle`] (Takt 30 s).
+/// Hintergrund-Schleife fuer [`stop_idle`] (Takt 30 s). Bleibt aktiv, beendet
+/// aber nichts mehr, weil laufende Apps keinen Idle-Timeout mehr haben.
 pub async fn idle_loop(app: Arc<App>) {
     let mut ticker = tokio::time::interval(IDLE_CHECK);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -3691,6 +3859,150 @@ mod tests {
         let (app, dir) = test_app("store-import-bad-json");
         let error = import_bundle(&app, "test-plugin", "{ kaputt").unwrap_err();
         assert!(error.contains("gueltiges Plugin"), "unerwartet: {error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn vier_builtins_werden_installiert_und_sind_nicht_loeschbar() {
+        let (app, dir) = test_app("builtin-four");
+        ensure_builtins(&app);
+        for id in [
+            "game-optimizer",
+            "system-monitor",
+            "steam-millennium",
+            "millennium-live",
+        ] {
+            let manifest = installed_manifest(&app, id).unwrap_or_else(|| panic!("{id} fehlt"));
+            assert!(manifest.builtin, "{id} muss builtin sein");
+        }
+        // Feste Apps sind nicht loeschbar und bleiben erhalten.
+        for id in ["game-optimizer", "steam-millennium"] {
+            let error = uninstall(&app, id).unwrap_err();
+            assert!(error.contains("fest eingebaute App"), "unerwartet: {error}");
+            assert!(plugin_dir(&app, id).is_dir(), "{id} wurde entfernt");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nicht_builtin_steam_installation_wird_umgestellt_und_settings_bleiben() {
+        let (app, dir) = test_app("builtin-convert");
+        seed_store(&app).unwrap();
+        // Frueher aus dem Store installierte Steam-App: builtin=false.
+        install_from_store(&app, "steam-millennium").unwrap();
+        assert!(!installed_manifest(&app, "steam-millennium").unwrap().builtin);
+        // Nutzer-Einstellungen anlegen, die beim Umstellen erhalten bleiben muessen.
+        let settings_path = settings_file(&app, "steam-millennium");
+        std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        std::fs::write(&settings_path, r#"{"notify":true}"#).unwrap();
+
+        ensure_builtins(&app);
+
+        let manifest = installed_manifest(&app, "steam-millennium").unwrap();
+        assert!(manifest.builtin, "Steam-App muss auf builtin umgestellt werden");
+        assert_eq!(std::fs::read_to_string(&settings_path).unwrap(), r#"{"notify":true}"#);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn autostart_konfiguration_roundtrip_und_defaults() {
+        let (app, dir) = test_app("autostart-roundtrip");
+        ensure_builtins(&app);
+        // Standard: alle aus, Datei fehlt.
+        assert!(!load_autostart(&app).autostart.contains_key("system-monitor"));
+        assert!(!autostart_file(&app).exists());
+
+        assert_eq!(set_autostart(&app, "system-monitor", true).unwrap(), true);
+        assert!(autostart_file(&app).exists());
+        let loaded = load_autostart(&app);
+        assert_eq!(loaded.version, 1);
+        assert_eq!(loaded.autostart.get("system-monitor"), Some(&true));
+
+        assert_eq!(set_autostart(&app, "system-monitor", false).unwrap(), false);
+        assert_eq!(load_autostart(&app).autostart.get("system-monitor"), Some(&false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn kaputte_autostart_datei_ergibt_alle_aus() {
+        let (app, dir) = test_app("autostart-broken");
+        std::fs::write(autostart_file(&app), "{ kaputt").unwrap();
+        let config = load_autostart(&app);
+        assert!(config.autostart.is_empty());
+        assert_eq!(config.version, 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn autostart_lehnt_game_optimizer_und_unbekannte_ab() {
+        let (app, dir) = test_app("autostart-deny");
+        ensure_builtins(&app);
+        assert!(set_autostart(&app, "game-optimizer", true)
+            .unwrap_err()
+            .contains("Aktions-App"));
+        assert!(set_autostart(&app, "gibt-es-nicht", true)
+            .unwrap_err()
+            .contains("unbekannt"));
+        // Nichts gespeichert, daher keine Datei angelegt.
+        assert!(!autostart_file(&app).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn autostart_ids_enthalten_nur_konfigurierte_erlaubte_apps() {
+        let (app, dir) = test_app("autostart-ids");
+        ensure_builtins(&app);
+        let config = AutoStartConfig {
+            version: AUTOSTART_VERSION,
+            autostart: HashMap::from([
+                ("system-monitor".to_string(), true),
+                ("game-optimizer".to_string(), true),
+                ("unbekannt".to_string(), true),
+                ("steam-millennium".to_string(), false),
+            ]),
+        };
+        save_autostart(&app, &config).unwrap();
+        assert_eq!(autostart_ids(&app), vec!["system-monitor".to_string()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn autostart_startet_erlaubte_app_nicht_game_optimizer() {
+        let (app, dir) = test_app("autostart-run");
+        ensure_builtins(&app);
+        // Manipulierte Datei: game-optimizer ist an, darf aber nie autostarten.
+        let config = AutoStartConfig {
+            version: AUTOSTART_VERSION,
+            autostart: HashMap::from([
+                ("system-monitor".to_string(), true),
+                ("game-optimizer".to_string(), true),
+            ]),
+        };
+        save_autostart(&app, &config).unwrap();
+
+        autostart(&app);
+
+        let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(state.runs.contains_key("system-monitor"), "system-monitor muss starten");
+        assert!(!state.runs.contains_key("game-optimizer"), "game-optimizer darf nie autostarten");
+        drop(state);
+
+        let _ = stop(&app, "system-monitor");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn describe_enthaelt_autostart_felder() {
+        let (app, dir) = test_app("describe-autostart");
+        ensure_builtins(&app);
+        set_autostart(&app, "system-monitor", true).unwrap();
+        let list = describe(&app);
+        let system = list.iter().find(|entry| entry["id"] == "system-monitor").unwrap();
+        assert_eq!(system["auto_start"], json!(true));
+        assert_eq!(system["auto_start_allowed"], json!(true));
+        let game = list.iter().find(|entry| entry["id"] == "game-optimizer").unwrap();
+        assert_eq!(game["auto_start_allowed"], json!(false));
+        assert_eq!(game["auto_start"], json!(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
