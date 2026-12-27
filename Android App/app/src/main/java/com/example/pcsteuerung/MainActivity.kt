@@ -4185,7 +4185,7 @@ private fun pluginDotColor(plugin: PluginInfo): Color = when {
 }
 
 /**
- * Detailseite eines Plugins: Zustand, Start/Stop, Entfernen und die letzten
+ * Detailseite einer PC-App: Zustand, Start/Stop, Auto-Start und die letzten
  * Ausgabezeilen (`GET /plugins/{id}/output?lines=...`). Damit bleiben die
  * Aktionen der frueheren Karte in der Uebersicht erreichbar.
  *
@@ -4888,7 +4888,7 @@ sealed interface Route {
     data object Sensors : Route
     data object Steam : Route
 
-    /** Detailseite eines Plugins (Zustand, Start/Stop, Entfernen, Ausgabe). */
+    /** Detailseite einer PC-App (Zustand, Start/Stop, Auto-Start, Ausgabe). */
     data class PluginDetail(val id: String) : Route
 
     /** Spiel-Optimierung: Spiele-Liste und Konfiguration (`GET /games`). */

@@ -138,8 +138,8 @@ Er braucht einmalig Administratorrechte (UAC) und installiert nach
 `HKLM\SOFTWARE\PC Steuerung` ein und entfernt den alten HKCU-Run `PCMiniAgent`;
 das Desktop-Symbol ist optional. Der Installer ist **updatefähig**: Eine neue
 Setup-Datei einfach über die bestehende Installation laufen lassen – laufende
-  App, Service und Mini-Agent werden beendet, der Datenordner mit Zugangsdaten,
-  Einstellungen, Routinen und PC-Apps bleibt erhalten, danach startet die App
+App, Service und Mini-Agent werden beendet, der Datenordner mit Zugangsdaten,
+Einstellungen, Routinen und PC-Apps bleibt erhalten, danach startet die App
 wieder. Bei der Deinstallation fragt das Setup, ob der Datenordner gelöscht werden
 soll (Standard: Nein). Einen In-App-Updater der Desktop-App gibt es bewusst nicht.
 

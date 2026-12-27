@@ -1614,7 +1614,7 @@ function autoStartAllowed(item) {
 function autoStartHint(item) {
   if (!item) return 'Auto-Start nicht verfügbar.';
   if (item.id === 'game-optimizer') return 'Die Spiel-Optimierung hat keinen Auto-Start.';
-  if (item.auto_start_allowed !== true) return 'Auto-Start ist für diese App nicht verfügbar (älterer Agent).';
+  if (item.auto_start_allowed !== true) return 'Auto-Start ist für diese App nicht verfügbar.';
   return item.auto_start ? 'Startet beim Dienststart automatisch.' : 'Beim Dienststart automatisch starten.';
 }
 

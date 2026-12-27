@@ -1831,6 +1831,9 @@ pub const AUTOSTART_FILE: &str = "pc-apps.json";
 /// Formatversion der Auto-Start-Konfiguration.
 pub const AUTOSTART_VERSION: u64 = 1;
 
+/// Serialisiert Read-Modify-Write der Auto-Start-Konfiguration.
+static AUTOSTART_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
 /// Auto-Start ist nur fuer JavaScript-Apps erlaubt, nicht fuer die Aktions-App
 /// `game-optimizer` (die wuerde beim Dienststart ungefragt optimieren).
 pub fn autostart_allowed(id: &str) -> bool {
@@ -1893,6 +1896,7 @@ pub fn set_autostart(app: &App, id: &str, enabled: bool) -> Result<bool, String>
             "Auto-Start ist nur fuer installierte JavaScript-Apps erlaubt; '{id}' ist unbekannt oder keine JavaScript-App"
         ));
     }
+    let _guard = AUTOSTART_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut config = load_autostart(app);
     config.autostart.insert(id.to_string(), enabled);
     save_autostart(app, &config)?;
