@@ -2,7 +2,7 @@
 
 Dieser Ordner enthält die technische Dokumentation des Projekts. Für den schnellen Einstieg:
 
-1. [`../Readme.md`](../Readme.md) – Projektüberblick, Funktionen und Schnellstart.
+1. [`../README.md`](../README.md) – Projektüberblick, Funktionen und Schnellstart.
 2. [`../AGENTS.md`](../AGENTS.md) – verbindliche Projektregeln und Befehle.
 3. [`../ROADMAP.md`](../ROADMAP.md) – erledigte und geplante Arbeiten.
 4. [`../SECURITY.md`](../SECURITY.md) – Sicherheitsmodell und Betriebshinweise.
@@ -21,7 +21,7 @@ Dieser Ordner enthält die technische Dokumentation des Projekts. Für den schne
 
 | Pfad | Inhalt |
 |---|---|
-| [`architecture/steam-plugin-und-kacheln.md`](architecture/steam-plugin-und-kacheln.md) | Abgeschlossene technische Checkliste; Steam zeigt aktuell nur Ladezustand und Spielname |
+| [`architecture/steam-plugin-und-kacheln.md`](architecture/steam-plugin-und-kacheln.md) | Historische Checkliste; die Steam-Integration wurde am 28.12.2026 entfernt |
 | [`architecture/webui-konzept.md`](architecture/webui-konzept.md) | Historischer Entwurf und Abgleich der Web-UI-Phasen 1–4 |
 | [`architecture/mini-agent-android.md`](architecture/mini-agent-android.md) | Mini-Agent, Service-Autostart, Android-Anbindung, Web-UI getrennt |
 | [`architecture/installer-und-updates.md`](architecture/installer-und-updates.md) | Updatefähiger Inno-Setup-Installer (Upgrade, Prozesse stoppen, Daten erhalten) |

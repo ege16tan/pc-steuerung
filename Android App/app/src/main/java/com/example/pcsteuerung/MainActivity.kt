@@ -30,7 +30,6 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -67,7 +66,6 @@ import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -80,14 +78,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -102,7 +98,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -112,11 +107,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -146,12 +138,13 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -445,21 +438,89 @@ private fun StatusDot(color: Color, pulsing: Boolean) {
     }
 }
 
+/** Liefert die aktuelle Zeit im Sekundentakt, solange die App sichtbar ist (STARTED). */
+@Composable
+private fun rememberNowTick(): Long {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(1000L)
+                now = System.currentTimeMillis()
+            }
+        }
+    }
+    return now
+}
+
+/** "zuletzt geprueft"-Text aus dem letzten Abfragezeitpunkt und der laufenden Uhr. */
+private fun lastUpdatedLabel(lastUpdatedAt: Long, now: Long): String = when {
+    lastUpdatedAt == 0L -> "gerade eben"
+    else -> {
+        val age = ((now - lastUpdatedAt) / 1000).coerceAtLeast(0)
+        if (age < 2) "gerade eben" else "vor $age s"
+    }
+}
+
 /**
- * Lässt Inhalte gestaffelt (Kaskade) einfliegen. Index bestimmt die
- * Verzoegerung in Millisekunden.
+ * Uhrzeitabhaengige Zeile "zuletzt aktualisiert" fuer das Status-Panel.
+ * Liest den Sekundentakt nur hier, damit nicht die ganze Startseite jede
+ * Sekunde neu zusammengesetzt wird.
  */
 @Composable
-private fun Appearing(index: Int, content: @Composable () -> Unit) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
-    val delay = (index * 70).coerceAtMost(350)
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(300, delayMillis = delay, easing = FastOutSlowInEasing)) +
-            expandVertically(tween(340, delayMillis = delay, easing = FastOutSlowInEasing))
-    ) {
-        content()
+private fun LastUpdatedInfo(lastUpdatedAt: Long) {
+    val now = rememberNowTick()
+    Text(
+        text = stringResource(R.string.home_updated, lastUpdatedLabel(lastUpdatedAt, now)),
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+/** Uhrzeitabhaengige Fusszeile der Steuerungsseite (gleiche Idee wie LastUpdatedInfo). */
+@Composable
+private fun RefreshFooterText(lastUpdatedAt: Long, refreshSeconds: Int, modifier: Modifier = Modifier) {
+    val now = rememberNowTick()
+    Text(
+        text = "Zuletzt geprüft: ${lastUpdatedLabel(lastUpdatedAt, now)} · alle $refreshSeconds s",
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
+/** Knopfinhalt fuer "PC wecken": zeigt den Spinner nur waehrend eines laufenden Wake-Vorgangs. */
+@Composable
+private fun WakeStartButtonContent(wakePendingUntil: Long) {
+    if (wakePendingUntil > rememberNowTick()) {
+        LoadingIndicator(
+            modifier = Modifier.size(24.dp),
+            color = MaterialTheme.colorScheme.onPrimary,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("PC startet ...", textAlign = TextAlign.Center)
+    } else {
+        Text(stringResource(R.string.home_wake), textAlign = TextAlign.Center)
+    }
+}
+
+/** Hinweiszeile samt "Jetzt pruefen"-Knopf unter den Offline-Aktionen. */
+@Composable
+private fun WakePendingHint(wakePendingUntil: Long, busy: Boolean, onRefresh: () -> Unit) {
+    val wakePending = wakePendingUntil > rememberNowTick()
+    Text(
+        text = if (wakePending) {
+            "Wake-on-LAN gesendet. Der PC braucht oft 10–30 Sekunden."
+        } else {
+            "Wake-on-LAN: Ethernet empfohlen; WoL im BIOS/UEFI und im Netzwerkadapter aktivieren."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+    )
+    if (wakePending) {
+        TextButton(onClick = onRefresh, enabled = !busy) {
+            Text(stringResource(R.string.check_now))
+        }
     }
 }
 
@@ -1273,7 +1334,7 @@ fun SetupScreen(profile: Profile, onSave: (Profile) -> Unit, onCancel: (() -> Un
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Text(
-                                    text = "Zugangsdaten einmalig in der Web-Oberfläche am PC anlegen: http://localhost:8000/",
+                                    text = "Zugangsdaten einmalig in der Web-Oberfläche am PC anlegen (Port ${profile.port}, z. B. http://localhost:${profile.port}/).",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.outline
                                 )
@@ -1379,7 +1440,6 @@ fun MainApp(
     var busy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var lastUpdatedAt by remember { mutableLongStateOf(0L) }
-    var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var wakePendingUntil by remember { mutableLongStateOf(0L) }
     var pendingLeft by remember { mutableIntStateOf(0) }
     // Mini-Agent (`pc-mini-agent.exe`): letzte Antwort von GET /mini/ping.
@@ -1648,21 +1708,26 @@ fun MainApp(
      * wird nicht mehr ueberschrieben.
      */
     suspend fun showCachedAgentData() {
+        // Schon frische Bereiche nicht noch einmal von Platte lesen: der Aufruf
+        // laeuft auch aus dem 15-s-Poll von loadPlugins()/loadRoutines().
+        if (pluginsFresh && routinesFresh && templatesFresh) return
         val profileId = active.id
         val cache = pluginCacheOf(context)
-        val cachedPlugins = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_PLUGINS, ::parsePlugins) }
-        val cachedRoutines = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_ROUTINES, ::parseRoutines) }
-        val cachedTemplates = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_ROUTINE_TEMPLATES, ::parseRoutineTemplates) }
         if (!pluginsFresh) {
+            val cachedPlugins = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_PLUGINS, ::parsePlugins) }
             cachedPlugins?.let { plugins = it.value; pluginsCachedAt = it.fetchedAt }
         }
         if (!routinesFresh) {
+            val cachedRoutines = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_ROUTINES, ::parseRoutines) }
             cachedRoutines?.let {
                 routines = it.value
                 routinesCachedAt = it.fetchedAt
             }
         }
-        if (!templatesFresh) cachedTemplates?.let { routineTemplates = it.value }
+        if (!templatesFresh) {
+            val cachedTemplates = withContext(Dispatchers.IO) { cache.readList(profileId, CACHE_ROUTINE_TEMPLATES, ::parseRoutineTemplates) }
+            cachedTemplates?.let { routineTemplates = it.value }
+        }
     }
 
     /** PC-Apps des PC-Agenten (`/plugins`); Ausfall = Cache bleibt sichtbar. */
@@ -1719,6 +1784,11 @@ fun MainApp(
         gamesLoading = true
         gamesScanning = false
         historyLoading = false
+        // Profilbezogene Zusatzstaende zuruecksetzen, sonst gehoeren
+        // Bind-Hinweis bzw. Wake-&-Login-Status noch zum vorigen Profil.
+        lastBind = null
+        bindNotice = null
+        autoLogonStatus = null
         showCachedAgentData()
     }
 
@@ -2324,7 +2394,10 @@ fun MainApp(
                 loadRoutines()
                 loadSensors()
                 loadWarnings()
-                loadAutoLogon()
+                // GET /auto-logon startet am PC mehrere Prozesse (reg query/
+                // schtasks): nur einmal je Profil laden und cachen; die
+                // Wake-&-Login-Seite holt den Status beim Oeffnen frisch.
+                if (autoLogonStatus == null) loadAutoLogon()
             }
 
             // PC-Apps zeigt die installierten PC-Apps; "Aktualisieren" dort laedt sie neu.
@@ -2611,36 +2684,20 @@ fun MainApp(
     // Uebersicht zurueck (siehe backTarget).
     BackHandler(enabled = route != Route.Home) { route = backTarget(route) }
 
-    // Sekundentakt fuer Countdown und "zuletzt geprueft"-Anzeige. Nur im
-    // Vordergrund aktiv, damit im Hintergrund keine Recomposition laeuft.
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                delay(1000)
-                nowTick = System.currentTimeMillis()
-            }
-        }
-    }
-
     // Countdown lokal weiterzaehlen; die Server-Antwort synchronisiert ihn
-    // alle paar Sekunden. Bei 0 einmal frisch nachfragen.
-    LaunchedEffect(state.pending, state.status) {
+    // alle paar Sekunden. Nur im Vordergrund (STARTED), damit im Hintergrund
+    // weder getickt noch nachgeladen wird. Bei 0 einmal frisch nachfragen.
+    LaunchedEffect(state.pending, state.status, lifecycleOwner) {
         pendingLeft = state.pending
-        while (pendingLeft > 0) {
-            delay(1000)
-            pendingLeft -= 1
-        }
-        if (state.pending > 0) refresh++
-    }
-
-    val lastUpdatedText = when {
-        lastUpdatedAt == 0L -> "gerade eben"
-        else -> {
-            val age = ((nowTick - lastUpdatedAt) / 1000).coerceAtLeast(0)
-            if (age < 2) "gerade eben" else "vor $age s"
+        if (state.pending <= 0) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (pendingLeft > 0) {
+                delay(1000)
+                pendingLeft -= 1
+            }
+            refresh++
         }
     }
-    val wakePending = wakePendingUntil > nowTick
 
     LaunchedEffect(startWithWake) {
         if (startWithWake) {
@@ -2834,8 +2891,7 @@ fun MainApp(
                         state = state,
                         busy = busy,
                         pendingLeft = pendingLeft,
-                        lastUpdated = lastUpdatedText,
-                        refreshSeconds = settings.refreshSeconds,
+                        lastUpdatedAt = lastUpdatedAt,
                         refreshing = refreshing,
                         plugins = plugins,
                         routines = routines,
@@ -2844,7 +2900,6 @@ fun MainApp(
                         autoLogon = autoLogonStatus,
                         sensors = sensors,
                         games = games,
-                        mini = mini,
                         tileColumns = settings.tileColumns,
                         onRefresh = {
                             refreshing = true
@@ -2894,8 +2949,8 @@ fun MainApp(
                             state = state,
                             busy = busy,
                             pendingLeft = pendingLeft,
-                            wakePending = wakePending,
-                            lastUpdated = lastUpdatedText,
+                            lastUpdatedAt = lastUpdatedAt,
+                            wakePendingUntil = wakePendingUntil,
                             refreshSeconds = settings.refreshSeconds,
                             refreshing = refreshing,
                             mini = mini,
@@ -3335,16 +3390,10 @@ fun MainApp(
                 TextButton(onClick = { showLog = false }) { Text("Schließen") }
             },
             dismissButton = {
-                val historyCopied = stringResource(R.string.history_copied)
                 Row {
                     TextButton(
                         onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                as? ClipboardManager
-                            clipboard?.setPrimaryClip(
-                                ClipData.newPlainText("PC-Agent-Verlauf", logText)
-                            )
-                            message = historyCopied
+                            copyLog()
                             showLog = false
                         }
                     ) { Text(stringResource(R.string.copy)) }
@@ -3363,8 +3412,8 @@ private fun ControlTab(
     state: AgentState,
     busy: Boolean,
     pendingLeft: Int,
-    wakePending: Boolean,
-    lastUpdated: String,
+    lastUpdatedAt: Long,
+    wakePendingUntil: Long,
     refreshSeconds: Int,
     refreshing: Boolean,
     mini: MiniStatus?,
@@ -3500,16 +3549,7 @@ private fun ControlTab(
                                 modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                                 shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
                             ) {
-                                if (wakePending) {
-                                    LoadingIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                                                                color = colors.onPrimary,
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("PC startet ...", textAlign = TextAlign.Center)
-                                } else {
-                                    Text(stringResource(R.string.home_wake), textAlign = TextAlign.Center)
-                                }
+                                WakeStartButtonContent(wakePendingUntil)
                             }
                             FilledTonalButton(
                                 onClick = onRefresh,
@@ -3524,20 +3564,7 @@ private fun ControlTab(
                     }
                 }
                 if (state.status == PcStatus.OFFLINE) {
-                    Text(
-                        text = if (wakePending) {
-                            "Wake-on-LAN gesendet. Der PC braucht oft 10–30 Sekunden."
-                        } else {
-                            "Wake-on-LAN: Ethernet empfohlen; WoL im BIOS/UEFI und im Netzwerkadapter aktivieren."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onPrimaryContainer.copy(alpha = 0.78f),
-                    )
-                    if (wakePending) {
-                        TextButton(onClick = onRefresh, enabled = !busy) {
-                            Text(stringResource(R.string.check_now))
-                        }
-                    }
+                    WakePendingHint(wakePendingUntil, busy, onRefresh)
                 }
                 if (state.status == PcStatus.ERROR) {
                     TextButton(onClick = onOpenSettings) {
@@ -3700,12 +3727,7 @@ private fun ControlTab(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Zuletzt geprüft: $lastUpdated · alle ${refreshSeconds} s",
-                    fontSize = 12.sp,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
+                RefreshFooterText(lastUpdatedAt, refreshSeconds, Modifier.weight(1f))
                 IconButton(onClick = onRefresh, enabled = !busy) {
                     Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh_status))
                 }
@@ -4682,34 +4704,6 @@ private fun PlanTab(
     }
 }
 
-/** Kleiner Gruppen-Header ueber einer Kartenliste: Symbol + Versalien-Text. */
-@Composable
-private fun SettingsSectionLabel(text: String, icon: ImageVector) {
-    // Abstand zur vorherigen Gruppe: 10dp Oberrand plus 6dp Column-Abstand
-    // (GapCompact) = 16dp. Das Symbol bleibt dezent in onSurfaceVariant.
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 6.dp, end = 4.dp, top = UiTokens.GapRegular, bottom = 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = text,
-            fontSize = 18.sp,
-            lineHeight = 24.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-}
-
 @Composable
 private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     // Material 3 Expressive: grosse Rundung, Flaeche ohne Kontur.
@@ -5043,7 +5037,7 @@ private fun HomeHeroPanel(
     state: AgentState,
     active: Profile,
     pendingLeft: Int,
-    lastUpdated: String,
+    lastUpdatedAt: Long,
     busy: Boolean,
     onShutdown: () -> Unit,
     onAbort: () -> Unit,
@@ -5075,7 +5069,7 @@ private fun HomeHeroPanel(
             } else {
                 Text(planText, style = MaterialTheme.typography.bodyLarge)
             }
-            Text(stringResource(R.string.home_updated, lastUpdated), style = MaterialTheme.typography.bodySmall)
+            LastUpdatedInfo(lastUpdatedAt)
             if (pendingLeft > 0) {
                 Text(stringResource(R.string.home_countdown, fmtDuration(pendingLeft)), style = MaterialTheme.typography.titleMedium)
             }
@@ -5164,8 +5158,7 @@ private fun HomeScreen(
     state: AgentState,
     busy: Boolean,
     pendingLeft: Int,
-    lastUpdated: String,
-    refreshSeconds: Int,
+    lastUpdatedAt: Long,
     refreshing: Boolean,
     plugins: List<PluginInfo>,
     routines: List<RoutineInfo>,
@@ -5174,7 +5167,6 @@ private fun HomeScreen(
     autoLogon: AutoLogonStatus?,
     sensors: SensorsStatus?,
     games: List<GameEntry>,
-    mini: MiniStatus? = null,
     tileColumns: Int,
     onRefresh: () -> Unit,
     onShutdown: () -> Unit,
@@ -5342,7 +5334,7 @@ private fun HomeScreen(
                         if (!more) {
                             Text(stringResource(R.string.home_title), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
                             Text(stringResource(R.string.home_subtitle), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            HomeHeroPanel(state, active, pendingLeft, lastUpdated, busy, onShutdown, onAbort, onWake, onHibernate) { onOpen(Route.Control) }
+                            HomeHeroPanel(state, active, pendingLeft, lastUpdatedAt, busy, onShutdown, onAbort, onWake, onHibernate) { onOpen(Route.Control) }
                             HomeMetrics(sensors.takeIf { state.status == PcStatus.ONLINE })
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(stringResource(R.string.home_tools), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -5463,6 +5455,20 @@ private fun SensorUnavailable(reason: String = "") {
     if (reason.isNotBlank()) SensorDetail(reason)
 }
 
+/** CPU/RAM-Kachel, wenn der Agent fuer den Wert keinen Messwert liefert. */
+@Composable
+private fun SensorUnavailableMetric(title: Int, reason: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(
+            stringResource(title),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+        )
+        Text(stringResource(R.string.sensors_unavailable), style = MaterialTheme.typography.titleMedium)
+        if (reason.isNotBlank()) Text(reason, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 /** Zwei Unterkacheln nebeneinander, gleich hoch. */
 @Composable
 private fun SensorRow(content: @Composable RowScope.() -> Unit) {
@@ -5565,11 +5571,7 @@ private fun SensorTiles(status: SensorsStatus, refreshing: Boolean, onRefresh: (
         ) {
             val cpu = status.cpu
             if (!cpu.available) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.sensors_tile_cpu), style = MaterialTheme.typography.bodySmall, color = colors.onSecondaryContainer.copy(alpha = 0.78f))
-                    Text(stringResource(R.string.sensors_unavailable), style = MaterialTheme.typography.titleMedium)
-                    if (cpu.reason.isNotBlank()) Text(cpu.reason, style = MaterialTheme.typography.bodySmall)
-                }
+                SensorUnavailableMetric(R.string.sensors_tile_cpu, cpu.reason, Modifier.weight(1f))
             } else {
                 ExpressiveMetric(
                     label = stringResource(R.string.sensors_tile_cpu),
@@ -5580,11 +5582,7 @@ private fun SensorTiles(status: SensorsStatus, refreshing: Boolean, onRefresh: (
             }
             val ram = status.ram
             if (!ram.available) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.sensors_tile_ram), style = MaterialTheme.typography.bodySmall, color = colors.onSecondaryContainer.copy(alpha = 0.78f))
-                    Text(stringResource(R.string.sensors_unavailable), style = MaterialTheme.typography.titleMedium)
-                    if (ram.reason.isNotBlank()) Text(ram.reason, style = MaterialTheme.typography.bodySmall)
-                }
+                SensorUnavailableMetric(R.string.sensors_tile_ram, ram.reason, Modifier.weight(1f))
             } else {
                 ExpressiveMetric(
                     label = stringResource(R.string.sensors_tile_ram),
@@ -6248,7 +6246,7 @@ private fun GameOptimizationPage(
     val context = LocalContext.current
     val profileId = profile.id
     var newKill by remember { mutableStateOf("") }
-    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedKey by rememberSaveable(profileId) { mutableStateOf<String?>(null) }
     val library = remember(context, profileId) { context.getSharedPreferences("game_library_$profileId", 0) }
     var libraryKeys by remember(profileId) { mutableStateOf(library.getStringSet("games", emptySet()).orEmpty().toSet()) }
     LaunchedEffect(profileId, loading, games, config) {
@@ -6285,33 +6283,49 @@ private fun GameOptimizationPage(
     val hidden = libraryGames.filter { isHiddenGame(it, hiddenEntries) }
     val selected = selectedKey?.let { key -> games.firstOrNull { gameUiKey(it) == key } }
 
-    // Oeffentliche Metadaten einmal je Spiel laden. Fehlender Schluessel =
-    // noch unterwegs, Wert `null` = kein Treffer oder kein Netz. Steam-Spiele
-    // mit App-ID aus dem Scan brauchen keine Namenssuche.
-    var metas by remember {
-        mutableStateOf<Map<String, GameMeta?>>(
-            // Nur echte Cache-Treffer eintragen: fehlende Schluessel sollen im
-            // LaunchedEffect unten nachgeladen werden (nicht als "nichts da" gelten).
-            games.mapNotNull { game ->
-                val key = gameMetaCacheKey(game.name, game.appId)
-                if (key.isEmpty()) return@mapNotNull null
-                GameMetadataRepository.cached(context, game.name, game.appId)?.let { key to it }
-            }.toMap()
-        )
-    }
+    // Oeffentliche Metadaten je Spiel laden: Cache-Treffer sofort, fehlende
+    // Schluessel begrenzt parallel (max. 4) nachladen. Die Ergebnisse landen in
+    // einer Snapshot-State-Map, damit nicht jedes Ergebnis die ganze Map kopiert
+    // und das Raster neu zusammensetzt. Fehlender Schluessel = noch unterwegs,
+    // Wert `null` = kein Treffer oder kein Netz.
+    val metas = remember { mutableStateMapOf<String, GameMeta?>() }
     LaunchedEffect(games) {
-        games.distinctBy { gameMetaCacheKey(it.name, it.appId) }
-            .filter {
-                val key = gameMetaCacheKey(it.name, it.appId)
-                key.isNotEmpty() && key !in metas
+        val uniqueGames = games.distinctBy { gameMetaCacheKey(it.name, it.appId) }
+        // Nur echte Cache-Treffer eintragen: fehlende Schluessel sollen unten
+        // nachgeladen werden (nicht als "nichts da" gelten).
+        uniqueGames.forEach { game ->
+            val key = gameMetaCacheKey(game.name, game.appId)
+            if (key.isNotEmpty() && key !in metas) {
+                GameMetadataRepository.cached(context, game.name, game.appId)?.let { metas[key] = it }
             }
-            .forEach { game ->
-                val key = gameMetaCacheKey(game.name, game.appId)
-                launch(Dispatchers.IO) {
+        }
+        val pending = uniqueGames.filter { game ->
+            val key = gameMetaCacheKey(game.name, game.appId)
+            key.isNotEmpty() && key !in metas
+        }
+        if (pending.isEmpty()) return@LaunchedEffect
+        val limit = Semaphore(permits = 4)
+        pending.forEach { game ->
+            val key = gameMetaCacheKey(game.name, game.appId)
+            launch(Dispatchers.IO) {
+                limit.withPermit {
                     val meta = GameMetadataRepository.lookup(context, game.name, game.appId)
-                    withContext(Dispatchers.Main) { metas = metas + (key to meta) }
+                    withContext(Dispatchers.Main) { metas[key] = meta }
                 }
             }
+        }
+    }
+
+    // Gemeinsamer Karten-Aufbau fuer sichtbare und ausgeblendete Spiele.
+    val coverCard: @Composable (GameEntry, Boolean) -> Unit = { game, isHidden ->
+        GameCoverCard(
+            game = game,
+            meta = metas[gameMetaCacheKey(game.name, game.appId)],
+            hidden = isHidden,
+            rating = ratings.getInt("$profileId:${gamePathKey(game.exe)}", 0),
+            showStars = showStars,
+            onClick = { selectedKey = gameUiKey(game) },
+        )
     }
 
     LazyVerticalGrid(
@@ -6416,15 +6430,8 @@ private fun GameOptimizationPage(
             }
         }
 
-        itemsIndexed(visible, key = { index, game -> "v:$index:" + gameUiKey(game) }) { _, game ->
-            GameCoverCard(
-                game = game,
-                meta = metas[gameMetaCacheKey(game.name, game.appId)],
-                hidden = false,
-                rating = ratings.getInt("$profileId:${gamePathKey(game.exe)}", 0),
-                showStars = showStars,
-                onClick = { selectedKey = gameUiKey(game) },
-            )
+        itemsIndexed(visible, key = { _, game -> "v:" + gameUiKey(game) }) { _, game ->
+            coverCard(game, false)
         }
 
         if (hidden.isNotEmpty()) {
@@ -6444,15 +6451,8 @@ private fun GameOptimizationPage(
                     )
                 }
             }
-            itemsIndexed(hidden, key = { index, game -> "h:$index:" + gameUiKey(game) }) { _, game ->
-                GameCoverCard(
-                    game = game,
-                    meta = metas[gameMetaCacheKey(game.name, game.appId)],
-                    hidden = true,
-                    rating = ratings.getInt("$profileId:${gamePathKey(game.exe)}", 0),
-                    showStars = showStars,
-                    onClick = { selectedKey = gameUiKey(game) },
-                )
+            itemsIndexed(hidden, key = { _, game -> "h:" + gameUiKey(game) }) { _, game ->
+                coverCard(game, true)
             }
         }
 
@@ -7502,7 +7502,7 @@ private fun RoutineCard(
     onDelete: () -> Unit,
     onEdit: () -> Unit,
 ) {
-    var showHistory by remember { mutableStateOf(false) }
+    var showHistory by remember(routine.id) { mutableStateOf(false) }
     val history = routine.recentHistory
     val conditions = routineConditionsText(routine.trigger.conditions)
     val nextRun = routineNextRunText(routine.nextRun)
@@ -7977,6 +7977,7 @@ private fun RoutineWeekdayPicker(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(
                         if (active) {
@@ -8130,9 +8131,17 @@ private fun HistoryPage(
     val filtered = remember(events, category, query) {
         filterHistoryEvents(events, category, query)
     }
-    val sections = remember(filtered) {
+    // Tagesdatum einmal pro Minute aktualisieren, damit die Gruppen
+    // "Heute/Gestern" auch nach Mitternacht stimmen (ohne Dauer-Ticker).
+    val today by produceState(LocalDate.now()) {
+        while (true) {
+            delay(60_000L)
+            value = LocalDate.now()
+        }
+    }
+    val sections = remember(filtered, today) {
         // Nur die neuesten Eintraege anzeigen; lange Listen rendern sonst traege.
-        groupHistoryEvents(filtered.take(HISTORY_EVENT_LIMIT), LocalDate.now())
+        groupHistoryEvents(filtered.take(HISTORY_EVENT_LIMIT), today)
     }
 
     Column(

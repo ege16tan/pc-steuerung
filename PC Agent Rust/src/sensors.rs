@@ -26,6 +26,13 @@ use crate::app::App;
 /// Grafikkarte hoechstens alle 5 s neu abfragen (Prozessstart ist teuer).
 const GPU_TTL: Duration = Duration::from_secs(5);
 
+/// Datentraeger hoechstens alle 3 s neu abfragen: `read_disks` prueft alle 26
+/// Laufwerksbuchstaben, und leere Netzlaufwerke koennen dabei haengen.
+const DISKS_TTL: Duration = Duration::from_secs(3);
+
+/// Zuletzt gelesene Datentraeger (Zeitpunkt, Werte).
+static DISK_CACHE: Mutex<Option<(Instant, Vec<Disk>)>> = Mutex::new(None);
+
 /// Zeitlimit fuer `nvidia-smi`; der Endpunkt darf nie haengen bleiben.
 #[cfg(windows)]
 const GPU_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -199,6 +206,8 @@ impl SensorValues {
 pub struct SensorsState {
     network: Option<(Instant, u64, u64)>,
     gpu: Option<(Gpu, Instant)>,
+    /// true, solange ein Aufruf `nvidia-smi` gerade startet.
+    gpu_in_flight: bool,
 }
 
 // ---------------- Reine Rechenwege (testbar ohne Win32) ----------------
@@ -347,10 +356,11 @@ pub fn read(state: &Mutex<SensorsState>, app: &App) -> Sensors {
         }
     };
 
-    // Blocking I/O - route handler calls this directly without extra spawn_blocking
+    // Blockierende Abfragen (Win32, `nvidia-smi`, Sensorhelfer) – die Aufrufer
+    // in routes/live nutzen dafuer `spawn_blocking`.
     let gpu = gpu_cached(state);
     let network = network_now(state);
-    let disks = read_disks();
+    let disks = disks();
     let (fans, temperatures) = read_fans_and_temperatures();
 
     Sensors {
@@ -365,18 +375,22 @@ pub fn read(state: &Mutex<SensorsState>, app: &App) -> Sensors {
 }
 
 /// Alle Datentraeger mit Groesse und Belegung (auch fuer Warnregeln, Phase C).
+/// Das Ergebnis wird [`DISKS_TTL`] lang zwischengespeichert, weil `read_disks`
+/// alle 26 Laufwerksbuchstaben abfragt und Netzlaufwerke haengen koennen.
 pub fn disks() -> Vec<Disk> {
-    disks_impl()
-}
-
-#[cfg(windows)]
-fn disks_impl() -> Vec<Disk> {
-    read_disks()
-}
-
-#[cfg(not(windows))]
-fn disks_impl() -> Vec<Disk> {
-    Vec::new()
+    {
+        let guard = DISK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, disks)) = guard.as_ref() {
+            if at.elapsed() < DISKS_TTL {
+                return disks.clone();
+            }
+        }
+    }
+    // Abfrage bewusst ausserhalb der Sperre.
+    let disks = read_disks();
+    let mut guard = DISK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some((Instant::now(), disks.clone()));
+    disks
 }
 
 /// Auslastung der Grafikkarte in Prozent (`nvidia-smi`, 5 s zwischengespeichert).
@@ -663,22 +677,34 @@ fn wide_string(text: &str) -> Vec<u16> {
 /// Ergebnis aus dem Cache oder eine neue Abfrage (maximal alle 5 s).
 ///
 /// Auch ein Fehlerergebnis wird zwischengespeichert: sonst wuerde jeder Aufruf
-/// erneut versuchen, ein nicht vorhandenes `nvidia-smi` zu starten.
+/// erneut versuchen, ein nicht vorhandenes `nvidia-smi` zu starten. Ein
+/// In-Flight-Flag verhindert, dass zwei gleichzeitige Aufrufe (z. B. SSE und
+/// `/sensors`) `nvidia-smi` doppelt starten.
 #[cfg(windows)]
 fn gpu_cached(state: &Mutex<SensorsState>) -> Gpu {
     {
-        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((gpu, at)) = guard.gpu.as_ref() {
             if at.elapsed() < GPU_TTL {
                 return gpu.clone();
             }
         }
+        if guard.gpu_in_flight {
+            // Ein anderer Thread fragt gerade: alten Stand liefern oder ehrlich
+            // sagen, dass die Abfrage noch laeuft.
+            return guard
+                .gpu
+                .as_ref()
+                .map(|(gpu, _)| gpu.clone())
+                .unwrap_or_else(|| Gpu::unavailable("Grafikkarte wird gerade abgefragt"));
+        }
+        guard.gpu_in_flight = true;
     }
     // Abfrage bewusst ausserhalb der Sperre: sie kann bis zu 1,5 s dauern.
     let gpu = query_nvidia_smi();
-    if let Ok(mut guard) = state.lock() {
-        guard.gpu = Some((gpu.clone(), Instant::now()));
-    }
+    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+    guard.gpu = Some((gpu.clone(), Instant::now()));
+    guard.gpu_in_flight = false;
     gpu
 }
 

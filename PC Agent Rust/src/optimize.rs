@@ -19,34 +19,17 @@
 
 use std::path::Path;
 
-/// Energieplan-GUIDs (wie im Agenten).
-pub const PLAN_HIGH: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
-pub const PLAN_BALANCED: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
-pub const PLAN_SAVER: &str = "a1841308-3541-4fab-bc81-f71556f20b4a";
-
-/// Fuehrt einen Befehl aus (delegiert an `crate::commands::run` mit `real = true`,
-/// damit der Befehl wirklich ausgefuehrt wird).
-pub fn run(cmd: &[&str]) -> (i32, String) {
-    crate::commands::run(cmd)
-}
-
 /// Aktiver Energieplan als Name (`high`/`balanced`/`saver`/`anderer`).
+///
+/// Nutzt den gemeinsamen, kurz gecachten `powercfg`-Abruf aus `commands.rs`,
+/// damit nicht jeder Aufruf einen eigenen Prozess startet.
 pub fn active_plan_name() -> Option<String> {
-    let (code, out) = run(&["powercfg", "/getactivescheme"]);
-    if code != 0 {
-        return None;
+    let plan = crate::commands::detect_active_plan_cached();
+    if plan == "unbekannt" {
+        None
+    } else {
+        Some(plan)
     }
-    let lowered = out.to_lowercase();
-    for (name, guid) in [
-        ("high", PLAN_HIGH),
-        ("balanced", PLAN_BALANCED),
-        ("saver", PLAN_SAVER),
-    ] {
-        if lowered.contains(guid) {
-            return Some(name.to_string());
-        }
-    }
-    Some("anderer".to_string())
 }
 
 /// Laufende Prozesse als (Name, PID) ueber die native Toolhelp-API.
@@ -95,6 +78,15 @@ pub fn find_process(exe: &str) -> Option<(String, u32)> {
         .find(|(name, _)| name.to_lowercase() == wanted)
 }
 
+/// Vergleichbarer Prozessname: getrimmt, kleingeschrieben, ohne `.exe`.
+fn normalize_stem(name: &str) -> String {
+    let lower = name.trim().to_lowercase();
+    lower
+        .strip_suffix(".exe")
+        .unwrap_or(lower.as_str())
+        .to_string()
+}
+
 /// Beendet alle Prozesse mit diesem Namen nativ ueber `TerminateProcess`.
 /// Der Name darf mit oder ohne `.exe` angegeben werden.
 #[cfg(windows)]
@@ -103,17 +95,13 @@ pub fn kill_by_name(name: &str) -> bool {
     if wanted.is_empty() {
         return false;
     }
-    let wanted_lower = wanted.to_ascii_lowercase();
-    let wanted_stem = wanted_lower
-        .strip_suffix(".exe")
-        .unwrap_or(wanted_lower.as_str());
+    let wanted_stem = normalize_stem(wanted);
     let mut killed = false;
     for (process, pid) in task_list() {
         if pid <= 4 {
             continue;
         }
-        let lower = process.to_ascii_lowercase();
-        let stem = lower.strip_suffix(".exe").unwrap_or(lower.as_str());
+        let stem = normalize_stem(&process);
         if stem != wanted_stem {
             continue;
         }
@@ -149,22 +137,31 @@ const KILL_BLOCKLIST: &[&str] = &[
     "lsass.exe",
 ];
 
+/// Prueft, ob ein Name (mit oder ohne `.exe`, Schreibweise egal) auf der
+/// Blockliste steht.
+fn is_kill_blocked(name: &str) -> bool {
+    let stem = normalize_stem(name);
+    KILL_BLOCKLIST
+        .iter()
+        .any(|blocked| normalize_stem(blocked) == stem)
+}
+
 /// Beendet Prozesse; das Spiel selbst bleibt verschont.
 pub fn kill_list(entries: &[String], keep_exe: Option<&str>) -> Vec<String> {
     let keep = keep_exe
         .and_then(|exe| Path::new(exe).file_name())
-        .map(|name| name.to_string_lossy().to_lowercase());
+        .map(|name| normalize_stem(&name.to_string_lossy()));
     let mut killed = Vec::new();
     for entry in entries {
         let name = entry.trim();
         if name.is_empty() {
             continue;
         }
-        let lower = name.to_lowercase();
-        if KILL_BLOCKLIST.iter().any(|blocked| *blocked == lower) {
+        let stem = normalize_stem(name);
+        if is_kill_blocked(name) {
             continue;
         }
-        if keep.as_deref() == Some(lower.as_str()) {
+        if keep.as_deref() == Some(stem.as_str()) {
             continue;
         }
         if kill_by_name(name) {
@@ -529,5 +526,26 @@ mod tests {
     fn kill_liste_laesst_das_spiel_leben() {
         let entries = vec!["".to_string(), "  ".to_string()];
         assert!(kill_list(&entries, Some("game.exe")).is_empty());
+    }
+
+    #[test]
+    fn normalisierter_stem_ignoriert_exe_und_schreibweise() {
+        assert_eq!(normalize_stem("  Explorer.EXE "), "explorer");
+        assert_eq!(normalize_stem("game"), "game");
+    }
+
+    #[test]
+    fn blockliste_und_keep_vergleichen_ohne_exe_endung() {
+        assert!(is_kill_blocked("explorer"));
+        assert!(is_kill_blocked("EXPLORER.EXE"));
+        assert!(is_kill_blocked("lsass"));
+        assert!(!is_kill_blocked("notepad"));
+        // Blockierte und geschuetzte Namen werden nie an kill_by_name gereicht.
+        let entries = vec![
+            "explorer".to_string(),
+            "LSASS".to_string(),
+            "game".to_string(),
+        ];
+        assert!(kill_list(&entries, Some("C:\\Spiele\\Game.exe")).is_empty());
     }
 }

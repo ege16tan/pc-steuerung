@@ -32,6 +32,13 @@ class ProfileStoreTest {
     }
 
     @Test
+    fun neuesProfilNutzt47821_undBestandsprofileBehalten8000() {
+        assertEquals("47821", Profile(id = "neu").port)
+        assertEquals("8000", ProfileStore.decode("""[{"id":"alt","host":"192.168.1.2"}]""").single().port)
+        assertEquals("8000", ProfileStore.decode("""[{"id":"alt","host":"192.168.1.2","port":"8000"}]""").single().port)
+    }
+
+    @Test
     fun neues_profil_wird_angehaengt_und_aktiv() {
         val a = Profile(id = "a", host = "192.168.1.2")
         val b = Profile(id = "b", host = "192.168.1.3")

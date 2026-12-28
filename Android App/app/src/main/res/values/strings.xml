@@ -781,7 +781,7 @@
     <string name="set_updates_confirm_text">Version %1$s von GitHub herunterladen und mit %2$s installieren?</string>
     <string name="set_updates_confirm_apply">Installieren</string>
     <string name="set_appearance_accent_label">Akzentfarbe · %1$s</string>
-    <string name="set_pc_port_hint">Standard 8000</string>
+    <string name="set_pc_port_hint">Standard 47821</string>
     <string name="set_pc_user_hint">Wie in der Weboberfläche am PC</string>
     <string name="set_pc_broadcast_hint">Standard 255.255.255.255</string>
     <string name="set_tile_control">Steuerung</string>

@@ -84,8 +84,18 @@ object KeystoreCodec : SecretCodec {
         null
     }
 
-    /** Holt den Keystore-Schluessel oder erzeugt ihn beim ersten Mal neu. */
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
+    /** Holt den Keystore-Schluessel (gecacht) oder erzeugt ihn beim ersten Mal neu. */
     private fun key(): SecretKey {
+        cachedKey?.let { return it }
+        return synchronized(this) {
+            cachedKey ?: loadOrCreateKey().also { cachedKey = it }
+        }
+    }
+
+    private fun loadOrCreateKey(): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator = KeyGenerator.getInstance(

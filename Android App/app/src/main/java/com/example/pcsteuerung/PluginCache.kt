@@ -16,7 +16,6 @@ import java.util.Locale
  *   plugin-cache/<profileId>/plugins.json          (GET /plugins)
  *   plugin-cache/<profileId>/routines.json         (GET /routines)
  *   plugin-cache/<profileId>/routine-templates.json
- *   module-cache.json                              (Remote-Modulkatalog, profilunabhaengig)
  * Jede Datei ist eine Huelle `{"fetchedAt": <epoch_ms>, "data": <Antwort>}`.
  * Die Antwort bleibt als JSON-Text, damit die bestehenden Parser (optJSON*)
  * unveraendert weiterlaufen.
@@ -32,7 +31,6 @@ data class Cached<T>(val fetchedAt: Long, val value: T)
 const val CACHE_PLUGINS = "plugins.json"
 const val CACHE_ROUTINES = "routines.json"
 const val CACHE_ROUTINE_TEMPLATES = "routine-templates.json"
-const val CACHE_MODULES = "module-cache.json"
 
 /**
  * Macht aus einer Profil-Kennung einen sicheren Dateinamen
@@ -68,7 +66,8 @@ internal fun unwrapEntry(text: String): CacheEntry? = try {
 
 /** Schreibt atomar (Temp-Datei + Umbenennen); false statt Ausnahme bei Fehlern. */
 internal fun writeAtomic(target: File, text: String): Boolean {
-    val tmp = File(target.parentFile, target.name + ".tmp")
+    // Eindeutiger Temp-Name: nebenlaeufige Schreiber derselben Datei stoeren sich nicht.
+    val tmp = File(target.parentFile, target.name + "." + java.util.UUID.randomUUID() + ".tmp")
     return try {
         target.parentFile?.mkdirs()
         tmp.writeText(text, Charsets.UTF_8)
@@ -104,11 +103,6 @@ class PluginCache(private val root: File) {
     /** Liste aus dem Cache parsen; fehlt der Cache, bleibt es null. */
     fun <T> readList(profileId: String, name: String, parse: (String) -> List<T>): Cached<List<T>>? =
         read(profileId, name)?.let { Cached(it.fetchedAt, parse(it.data)) }
-
-    fun readModules(): CacheEntry? = readEntry(File(root, CACHE_MODULES))
-
-    fun writeModules(data: String, now: Long = System.currentTimeMillis()): Boolean =
-        writeEntry(File(root, CACHE_MODULES), data, now)
 
     private fun readEntry(file: File): CacheEntry? = try {
         if (file.isFile) unwrapEntry(file.readText(Charsets.UTF_8)) else null

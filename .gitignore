@@ -12,6 +12,7 @@ opencode.json
 Android App/.codex/
 Android App/.kotlin/
 .codex-remote-attachments/
+.codex-attachments/
 
 # Lokale Logs
 agent.log

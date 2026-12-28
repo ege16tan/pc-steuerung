@@ -73,6 +73,8 @@ internal sealed class MainForm : Form
         Margin = new Padding(0, 2, 8, 2),
     };
     private readonly Button _btnSaveBind = NewButton("Bind-Adresse speichern");
+    private readonly NumericUpDown _numMainPort = new() { Minimum = 1, Maximum = 65535, Width = 100 };
+    private readonly Button _btnSavePort = NewButton("Port speichern");
 
     private readonly Button _btnToggleWebUi = NewButton("Web-UI ausschalten");
     private readonly Panel _webUiDot = new() { Size = new Size(14, 14), Margin = new Padding(0, 3, 8, 0) };
@@ -85,7 +87,7 @@ internal sealed class MainForm : Form
 
     private readonly CheckBox _chkMiniLan = new()
     {
-        Text = "Mini-Agent im LAN erreichbar (Port 8001)",
+        Text = $"Mini-Agent im LAN erreichbar (Port {AgentController.MiniPort})",
         AutoSize = true,
         Margin = new Padding(0, 4, 0, 2),
     };
@@ -200,7 +202,7 @@ internal sealed class MainForm : Form
         _chkAutoStart.CheckedChanged += (_, _) =>
         {
             _settings.AutoStart = _chkAutoStart.Checked;
-            _settings.Save();
+            SaveMergedSettings();
             _lastAutoStart = DateTime.MinValue;
         };
 
@@ -217,7 +219,9 @@ internal sealed class MainForm : Form
         _btnToggleWebUi.Click += async (_, _) => await ToggleWebUiAsync();
         _trayWebUi.Click += async (_, _) => await ToggleWebUiAsync();
         _webUiEnabled = _settings.WebUiEnabled;
-        _agent.SetServiceHost(_settings.BindAddress);
+        _numMainPort.Value = Math.Clamp(_settings.MainPort, 1, 65535);
+        _btnSavePort.Click += OnSavePort;
+        _agent.SetServiceHost(_settings.BindAddress, _settings.MainPort);
 
         _chkMiniLan.Checked = _settings.MiniLan;
         _chkMiniLan.CheckedChanged += async (_, _) => await OnMiniLanChangedAsync();
@@ -236,7 +240,7 @@ internal sealed class MainForm : Form
             if (!_settings.MiniAgentAutoStart)
             {
                 _settings.MiniAgentAutoStart = true;
-                _settings.Save();
+                SaveMergedSettings();
             }
         }
 
@@ -425,8 +429,74 @@ internal sealed class MainForm : Form
         AddRow(layout, _cmbBind);
         AddRow(layout, _txtBindCustom);
         AddRow(layout, _btnSaveBind, 0);
+        AddRow(layout, new Label { Text = "Haupt-Agent-Port", AutoSize = true });
+        AddRow(layout, _numMainPort);
+        AddRow(layout, _btnSavePort, 0);
         box.Controls.Add(layout);
         return box;
+    }
+
+    private async void OnSavePort(object? sender, EventArgs e)
+    {
+        int target = decimal.ToInt32(_numMainPort.Value);
+        if (target == AgentController.MiniPort)
+        {
+            Warn("Der Haupt-Agent-Port muss sich vom Mini-Agent-Port unterscheiden.");
+            return;
+        }
+        if (target == _settings.MainPort)
+        {
+            _statusDetail.Text = "Port ist bereits " + target + ".";
+            return;
+        }
+
+        _btnSavePort.Enabled = false;
+        _btnSaveBind.Enabled = false;
+        bool wasRunning = _processRunning;
+        try
+        {
+            if (wasRunning)
+            {
+                _stopRequested = true;
+                _stopInProgress = true;
+                (bool stopped, string detail) = await StopServiceAsync();
+                if (!stopped)
+                {
+                    _statusDetail.Text = "Port nicht geaendert: Service konnte nicht gestoppt werden. " + detail;
+                    return;
+                }
+                _processRunning = false;
+                _stopInProgress = false;
+                _stopRequested = false;
+            }
+
+            int previousPort = _settings.MainPort;
+            _settings.MainPort = target;
+            if (!_settings.SaveMerged(changedMainPort: target))
+            {
+                _settings.MainPort = previousPort;
+                _statusDetail.Text = "Port nicht geaendert: Einstellungen konnten nicht gespeichert werden.";
+                return;
+            }
+            ApplyListenerSettingsToControls();
+            if (wasRunning)
+            {
+                await StartServiceAsync();
+            }
+
+            _statusDetail.Text = wasRunning
+                ? "Port auf " + target + " geaendert, Service startet neu …"
+                : "Port auf " + target + " gespeichert (gilt beim naechsten Start).";
+            UpdateControls();
+            await PollAsync();
+        }
+        finally
+        {
+            _stopInProgress = false;
+            _stopRequested = false;
+            _btnSavePort.Enabled = true;
+            UpdateBindControls();
+        }
     }
 
     /// <summary>Zuletzt gespeicherte Bind-Adresse in die Auswahl uebernehmen.</summary>
@@ -488,34 +558,109 @@ internal sealed class MainForm : Form
             return;
         }
 
-        _settings.BindAddress = target;
-        _settings.Save();
-        _agent.SetServiceHost(target);
-
-        // Auto-Neustart, damit die neue Bind sofort gilt.
+        if (!_btnSavePort.Enabled) return;
+        _btnSavePort.Enabled = false;
         bool wasRunning = _processRunning;
-        if (wasRunning)
+        try
         {
-            _stopRequested = true;
-            _stopInProgress = true;
-            try
+            // Auto-Neustart, damit die neue Bind sofort gilt.
+            if (wasRunning)
             {
-                await StopServiceAsync();
+                _stopRequested = true;
+                _stopInProgress = true;
+                (bool stopped, string detail) = await StopServiceAsync();
+                if (!stopped)
+                {
+                    _statusDetail.Text = "Bind-Adresse nicht geaendert: Service konnte nicht gestoppt werden. " + detail;
+                    return;
+                }
                 _processRunning = false;
-            }
-            finally
-            {
                 _stopInProgress = false;
+                _stopRequested = false;
             }
+
+            string previousBind = _settings.BindAddress;
+            _settings.BindAddress = target;
+            if (!_settings.SaveMerged(changedBind: target))
+            {
+                _settings.BindAddress = previousBind;
+                _statusDetail.Text = "Bind-Adresse nicht geaendert: Einstellungen konnten nicht gespeichert werden.";
+                return;
+            }
+            ApplyListenerSettingsToControls();
+            if (wasRunning)
+            {
+                await StartServiceAsync();
+            }
+
+            _statusDetail.Text = wasRunning
+                ? "Bind-Adresse auf " + target + " geaendert, Service startet neu \u2026"
+                : "Bind-Adresse auf " + target + " gespeichert (gilt beim naechsten Start).";
+            UpdateControls();
+            await PollAsync();
+        }
+        finally
+        {
+            _stopInProgress = false;
             _stopRequested = false;
-            await StartServiceAsync();
+            _btnSavePort.Enabled = true;
+            UpdateBindControls();
+        }
+    }
+
+    /// <summary>
+    /// Uebernimmt Bind-Adresse und Haupt-Port in Anzeige und Agent-URL
+    /// (nach einem Save oder wenn die Web-UI die Datei geaendert hat).
+    /// </summary>
+    private void ApplyListenerSettingsToControls()
+    {
+        LoadBindControls();
+        decimal portValue = Math.Clamp(_settings.MainPort, 1, 65535);
+        if (_numMainPort.Value != portValue)
+        {
+            _numMainPort.Value = portValue;
         }
 
-        _statusDetail.Text = wasRunning
-            ? "Bind-Adresse auf " + target + " geaendert, Service startet neu \u2026"
-            : "Bind-Adresse auf " + target + " gespeichert (gilt beim naechsten Start).";
-        UpdateControls();
-        await PollAsync();
+        _agent.SetServiceHost(_settings.BindAddress, _settings.MainPort);
+    }
+
+    /// <summary>
+    /// Speichert die eigenen Einstellungen (Bind/Port bleiben von Platte) und zieht
+    /// Anzeige/Agent-URL nach, falls die Datei inzwischen andere Listener-Werte hat.
+    /// </summary>
+    private void SaveMergedSettings()
+    {
+        string beforeBind = _settings.BindAddress;
+        int beforePort = _settings.MainPort;
+        if (_settings.SaveMerged() &&
+            (beforeBind != _settings.BindAddress || beforePort != _settings.MainPort))
+        {
+            ApplyListenerSettingsToControls();
+        }
+    }
+
+    /// <summary>
+    /// Liest Bind-Adresse/Port von Platte und uebernimmt Abweichungen (die Web-UI
+    /// schreibt dieselbe Datei). Der Service liest sie beim Start.
+    /// </summary>
+    private void SyncListenerSettingsFromDisk()
+    {
+        DesktopSettings? disk = DesktopSettings.LoadExisting();
+        if (disk is null)
+        {
+            return;
+        }
+
+        string diskBind = string.IsNullOrWhiteSpace(disk.BindAddress) ? "0.0.0.0" : disk.BindAddress.Trim();
+        string ownBind = _settings.BindAddress?.Trim() ?? "0.0.0.0";
+        if (diskBind == ownBind && disk.MainPort == _settings.MainPort)
+        {
+            return;
+        }
+
+        _settings.BindAddress = diskBind;
+        _settings.MainPort = disk.MainPort;
+        ApplyListenerSettingsToControls();
     }
 
     private Control BuildPcGroup()
@@ -642,6 +787,7 @@ internal sealed class MainForm : Form
         _polling = true;
         try
         {
+            SyncListenerSettingsFromDisk();
             ServiceState previousState = _state;
             ServiceStatus? status = await _agent.GetStatusAsync();
             _processRunning = _agent.IsServiceRunning();
@@ -649,12 +795,13 @@ internal sealed class MainForm : Form
             // Fremd-Stopp erkennen (z. B. "Service schliessen" vom Handy ueber
             // den Mini-Agenten): dann pausiert der Watchdog wie nach einem
             // manuellen Stopp, statt den Service wieder zu starten.
+            MiniPing? knownPing = null;
             if (status is null && !_processRunning && !_stopRequested &&
                 previousState is ServiceState.Running or ServiceState.Starting)
             {
-                MiniPing? ping = await _agent.GetMiniPingAsync();
-                if (ping is not null && ping.LastStopRemote &&
-                    ping.LastStopSeconds is int age && age <= 30)
+                knownPing = await _agent.GetMiniPingAsync();
+                if (knownPing is not null && knownPing.LastStopRemote &&
+                    knownPing.LastStopSeconds is int age && age <= 30)
                 {
                     _stopRequested = true;
                     _externalStopDetected = true;
@@ -662,7 +809,7 @@ internal sealed class MainForm : Form
                 }
             }
 
-            await RefreshMiniAsync();
+            await RefreshMiniAsync(knownPing);
             await WatchdogAsync();
         }
         catch
@@ -694,7 +841,7 @@ internal sealed class MainForm : Form
             if (_settings.WebUiEnabled != status.WebUiEnabled)
             {
                 _settings.WebUiEnabled = status.WebUiEnabled;
-                _settings.Save();
+                SaveMergedSettings();
             }
             // Laeuft der Service (wieder), ist ein frueherer Stopp erledigt:
             // Watchdog darf bei einem spaeteren Absturz wieder eingreifen.
@@ -712,7 +859,7 @@ internal sealed class MainForm : Form
             }
             SetState(ServiceState.Running, DotRunning, "Service l\u00e4uft",
                 $"Energieplan: {AgentController.PlanLabel(status.PowerPlan)}" +
-                $" \u00b7 Port {AgentController.Port}");
+                $" \u00b7 Port {_agent.Port}");
         }
         else if (_processRunning)
         {
@@ -729,7 +876,7 @@ internal sealed class MainForm : Form
             else
             {
                 SetState(ServiceState.Error, DotError, "Service antwortet nicht",
-                    $"Prozess l\u00e4uft, aber Port {AgentController.Port} liefert keine Antwort.");
+                    $"Prozess l\u00e4uft, aber Port {_agent.Port} liefert keine Antwort.");
             }
         }
         else
@@ -740,7 +887,7 @@ internal sealed class MainForm : Form
                     ? "pc-agent.exe wurde nicht gefunden."
                     : _externalStopDetected
                         ? "Extern gestoppt (z. B. vom Handy) \u00b7 Watchdog pausiert."
-                        : $"Port {AgentController.Port} \u00b7 nicht erreichbar");
+                        : $"Port {_agent.Port} \u00b7 nicht erreichbar");
         }
 
         if (!_agent.ExeFound)
@@ -759,9 +906,9 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>Mini-Agent-Status holen; laeuft er nicht, selbstheilend neu starten.</summary>
-    private async Task RefreshMiniAsync()
+    private async Task RefreshMiniAsync(MiniPing? knownPing = null)
     {
-        _miniRunning = await _agent.IsMiniRunningAsync();
+        _miniRunning = knownPing is not null || await _agent.IsMiniRunningAsync();
         bool serviceInstalled = _agent.IsMiniServiceInstalled();
         bool userProcess = _miniRunning && _agent.IsMiniUserProcessRunning();
         if (!_miniRunning && _agent.MiniExeFound && !serviceInstalled &&
@@ -774,11 +921,11 @@ internal sealed class MainForm : Form
         _miniState.Text = _miniRunning
             ? (userProcess
                 ? (_settings.MiniLan
-                    ? "Mini-Agent l\u00e4uft (Port 8001, im LAN erreichbar)."
-                    : "Mini-Agent l\u00e4uft (Port 8001, nur dieser PC).")
+                    ? $"Mini-Agent l\u00e4uft (Port {AgentController.MiniPort}, im LAN erreichbar)."
+                    : $"Mini-Agent l\u00e4uft (Port {AgentController.MiniPort}, nur dieser PC).")
                 : (_settings.MiniLan
-                    ? "Mini-Agent l\u00e4uft als Dienst (Port 8001, im LAN erreichbar)."
-                    : "Mini-Agent l\u00e4uft als Dienst (Port 8001, nur dieser PC)."))
+                    ? $"Mini-Agent l\u00e4uft als Dienst (Port {AgentController.MiniPort}, im LAN erreichbar)."
+                    : $"Mini-Agent l\u00e4uft als Dienst (Port {AgentController.MiniPort}, nur dieser PC)."))
             : serviceInstalled
                 ? "Mini-Agent-Dienst ist aus."
                 : _agent.MiniExeFound
@@ -832,6 +979,8 @@ internal sealed class MainForm : Form
     /// </summary>
     private async Task StartServiceAsync()
     {
+        // Falls die Web-UI Bind/Port geaendert hat: vor dem Start uebernehmen.
+        SyncListenerSettingsFromDisk();
         (bool miniOk, _) = await _agent.EnsureMiniAsync();
         if (miniOk)
         {
@@ -871,7 +1020,7 @@ internal sealed class MainForm : Form
             }
         }
 
-        return _agent.Stop();
+        return await _agent.StopAsync();
     }
 
     /// <summary>Schaltet nur die Web-UI; der Service und die API laufen weiter.</summary>
@@ -891,7 +1040,7 @@ internal sealed class MainForm : Form
 
         _webUiEnabled = target;
         _settings.WebUiEnabled = target;
-        _settings.Save();
+        SaveMergedSettings();
         UpdateControls();
         if (online)
         {
@@ -909,11 +1058,11 @@ internal sealed class MainForm : Form
     {
         bool enabled = _chkMiniLan.Checked;
         _settings.MiniLan = enabled;
-        _settings.Save();
+        SaveMergedSettings();
 
         if (_miniRunning && _agent.IsMiniUserProcessRunning())
         {
-            _agent.StopMini();
+            await _agent.StopMiniAsync();
             _miniRunning = false;
             await EnsureMiniAgentAsync(showMessage: false);
         }
@@ -928,7 +1077,7 @@ internal sealed class MainForm : Form
     private void OnServiceAutoStartChanged()
     {
         _settings.ServiceAutoStart = _chkServiceAutoStart.Checked;
-        _settings.Save();
+        SaveMergedSettings();
         UpdateControls();
     }
 
@@ -955,6 +1104,7 @@ internal sealed class MainForm : Form
         _trayWebUi.Enabled = _btnToggleWebUi.Enabled;
         _btnShutdown.Enabled = running;
         _btnHibernate.Enabled = running;
+        _btnCleanMem.Enabled = running;
         _btnShutdown.Text = _pendingSeconds > 0
             ? $"Herunterfahren abbrechen (noch {_pendingSeconds} s)"
             : $"PC herunterfahren ({ShutdownDelaySeconds} s)";

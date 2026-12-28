@@ -10,7 +10,7 @@ data class Profile(
     val id: String,
     val name: String = "PC",
     val host: String = "",
-    val port: String = "8000",
+    val port: String = "47821",
     val user: String = "",
     val pass: String = "",
     val mac: String = "",

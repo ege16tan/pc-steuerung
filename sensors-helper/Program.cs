@@ -50,6 +50,8 @@ internal sealed record SensorPayload(
 internal static class Program
 {
     private const int IntervalMs = 2000;
+    // Dauerhafte Hardware-Fehler: beenden, damit der Mini-Agent neu startet.
+    private const int MaxConsecutiveErrors = 5;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -127,6 +129,7 @@ internal static class Program
         }
 
         var visitor = new UpdateVisitor();
+        var consecutiveErrors = 0;
         try
         {
             while (true)
@@ -136,10 +139,17 @@ internal static class Program
                 {
                     computer.Accept(visitor);
                     payload = BuildPayload(computer);
+                    consecutiveErrors = 0;
                 }
                 catch (Exception ex)
                 {
+                    consecutiveErrors++;
                     payload = ErrorPayload(ShortError(ex));
+                    if (consecutiveErrors >= MaxConsecutiveErrors)
+                    {
+                        Emit(payload);
+                        return 1;
+                    }
                 }
                 // Schreibfehler = Elternprozess weg -> still beenden.
                 if (!Emit(payload))
@@ -248,7 +258,7 @@ internal static class Program
             return;
         }
 
-        SensorEntry Add(string name, ISensor sensor) =>
+        void Add(string name, ISensor sensor) =>
             AddTemp(temps, names, name, sensor.Value!.Value);
 
         var package = candidates.FirstOrDefault(s => s.Name.Equals("CPU Package", StringComparison.OrdinalIgnoreCase));
@@ -292,14 +302,21 @@ internal static class Program
         HashSet<string> tempNames)
     {
         var addedTemp = false;
+        ISensor? firstFallback = null;
         foreach (var sensor in gpu.Sensors)
         {
-            if (sensor.SensorType == SensorType.Temperature
-                && ValidTemp(sensor.Value)
-                && GpuTemperatureNames.Contains(sensor.Name))
+            if (sensor.SensorType == SensorType.Temperature && ValidTemp(sensor.Value))
             {
-                AddTemp(temps, tempNames, Clean(sensor.Name), sensor.Value!.Value);
-                addedTemp = true;
+                if (GpuTemperatureNames.Contains(sensor.Name))
+                {
+                    AddTemp(temps, tempNames, Clean(sensor.Name), sensor.Value!.Value);
+                    addedTemp = true;
+                }
+                else if (firstFallback == null
+                    && !sensor.Name.Contains("Limit", StringComparison.OrdinalIgnoreCase))
+                {
+                    firstFallback = sensor;
+                }
             }
             else if (sensor.SensorType == SensorType.Fan && ValidFan(sensor.Value))
             {
@@ -309,22 +326,15 @@ internal static class Program
                 AddFan(fans, fanNames, name, sensor.Value!.Value);
             }
         }
-        if (!addedTemp)
+        if (!addedTemp && firstFallback != null)
         {
             // Andere Treiber benennen den Kern anders: ersten echten Temperaturwert nehmen.
-            var first = gpu.Sensors.FirstOrDefault(s =>
-                s.SensorType == SensorType.Temperature
-                && ValidTemp(s.Value)
-                && !s.Name.Contains("Limit", StringComparison.OrdinalIgnoreCase));
-            if (first != null)
+            var name = Clean(firstFallback.Name);
+            if (!name.StartsWith("GPU", StringComparison.OrdinalIgnoreCase))
             {
-                var name = Clean(first.Name);
-                if (!name.StartsWith("GPU", StringComparison.OrdinalIgnoreCase))
-                {
-                    name = "GPU " + name;
-                }
-                AddTemp(temps, tempNames, name, first.Value!.Value);
+                name = "GPU " + name;
             }
+            AddTemp(temps, tempNames, name, firstFallback.Value!.Value);
         }
     }
 
@@ -404,11 +414,9 @@ internal static class Program
         return wanted;
     }
 
-    private static SensorEntry AddTemp(List<SensorEntry> list, HashSet<string> names, string name, double value)
+    private static void AddTemp(List<SensorEntry> list, HashSet<string> names, string name, double value)
     {
-        var entry = new SensorEntry(Unique(names, name), Math.Round(value, 1, MidpointRounding.AwayFromZero));
-        list.Add(entry);
-        return entry;
+        list.Add(new SensorEntry(Unique(names, name), Math.Round(value, 1, MidpointRounding.AwayFromZero)));
     }
 
     private static void AddFan(List<SensorEntry> list, HashSet<string> names, string name, double value)

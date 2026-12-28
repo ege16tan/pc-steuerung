@@ -121,7 +121,5 @@ private fun PcAppTile(app: PluginInfo, onOpen: () -> Unit) {
 private fun appIcon(id: String) = when (id) {
     "game-optimizer" -> ExpressiveIcons.Game
     "system-monitor" -> ExpressiveIcons.Activity
-    "steam-millennium" -> ExpressiveIcons.Download
-    "millennium-live" -> ExpressiveIcons.Clock
     else -> ExpressiveIcons.Extension
 }

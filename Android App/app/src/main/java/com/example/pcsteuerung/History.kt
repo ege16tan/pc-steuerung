@@ -77,7 +77,7 @@ enum class HistoryCategory {
 }
 
 /** Aktionen der Steuerung (`journal::log_event` im Agenten). */
-val HISTORY_CONTROL_ACTIONS = setOf("shutdown", "abort", "hibernate", "power-plan", "wake", "mode")
+val HISTORY_CONTROL_ACTIONS = setOf("shutdown", "abort", "hibernate", "power-plan", "wake")
 
 /** Aktionen der Routinen. */
 val HISTORY_ROUTINE_ACTIONS = setOf("routine")

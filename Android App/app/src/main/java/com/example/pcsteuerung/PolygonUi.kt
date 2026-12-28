@@ -35,8 +35,6 @@ internal object UiTokens {
     val RadiusLarge = 24.dp
     /** Standardflaechen: Einstellungszeilen, -gruppen, Detailkarten, Such-Pill. */
     val RadiusStandard = 16.dp
-    /** Kleine Flaechen und Eingaben. */
-    val RadiusSmall = 12.dp
     /** Zeilenabstand innerhalb einer Gruppe. */
     val GapCompact = 6.dp
     /** Kachelraster und kompakte Abstaende. */

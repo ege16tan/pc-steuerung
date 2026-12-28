@@ -7,20 +7,10 @@
 //! Jede Aktion hat eine synchrone Variante (`*_sync`) und eine async-Huelle,
 //! die den Befehl auf einen Blocking-Thread legt.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use crate::app::App;
-use crate::commands::{run, PLANS};
+use crate::app::{now_epoch, App};
+use crate::commands::{invalidate_active_plan_cache, run, PLANS};
 use crate::journal::log_event;
 use crate::routines::RoutineAction;
-
-/// Aktueller Unix-Zeitpunkt in Sekunden (wie `time.time()`).
-fn now_epoch() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
-}
 
 /// Ist der Plan-Name bekannt (`high`/`balanced`/`saver`)?
 pub fn plan_known(name: &str) -> bool {
@@ -116,6 +106,8 @@ fn finish_power_plan(app: &App, name: &str, code: i32, out: &str) -> Result<Stri
             out.to_string()
         });
     }
+    // Der aktive Plan hat sich geaendert: /status darf nicht den alten Cache liefern.
+    invalidate_active_plan_cache();
     Ok(out.to_string())
 }
 

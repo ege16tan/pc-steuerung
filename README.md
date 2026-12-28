@@ -6,7 +6,7 @@ Steuerung eines Windows-PCs vom Android-Handy: Wake-on-LAN, Herunterfahren, Ruhe
 
 ## Komponenten
 
-- **PC Agent Rust** – Windows-Agent (HTTP-API, Port 8000)
+- **PC Agent Rust** – Windows-Agent (HTTP-API, Port 47821; Altinstallationen ohne `desktop-settings.json` nutzen weiter 8000)
 - **Desktop App** – WinForms (.NET 8): Fenster + Tray, startet/stoppt den Agenten
 - **Android App** – Kotlin/Jetpack Compose-Client
 - **Mini-Agent** – Windows-Dienst (Port 8001) für Autostart
@@ -14,7 +14,7 @@ Steuerung eines Windows-PCs vom Android-Handy: Wake-on-LAN, Herunterfahren, Ruhe
 ## Schnellstart
 
 - Desktop-App: `powershell -ExecutionPolicy Bypass -File "Desktop App\build.ps1"` → `dist\PC Steuerung.exe`
-- Web-UI: `http://127.0.0.1:8000/`
+- Web-UI: `http://127.0.0.1:47821/`
 - Android: `cd "Android App" && gradlew.bat assembleDebug`
 
 ## Docs

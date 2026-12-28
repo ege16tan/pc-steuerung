@@ -9,6 +9,9 @@ import java.time.LocalDate
 import java.util.LinkedHashSet
 import java.util.Locale
 
+private val gson = Gson()
+private val pluginAutoCloseMapType: Type = object : TypeToken<Map<String, Boolean>>() {}.type
+
 /**
  * Phase G: Einstellungen durchsuchbar, je Bereich zuruecksetzbar, Export/Import
  * als JSON und Plugin-Einstellungen aus dem Manifest-Schema.
@@ -144,8 +147,6 @@ const val SETTINGS_EXPORT_VERSION = 1
  * Geheimnisse enthaelt AppSettings bewusst keine.
  */
 fun settingsToJson(settings: AppSettings): JSONObject {
-    val gson = Gson()
-    val mapType: Type = object : TypeToken<Map<String, Boolean>>() {}.type
     return JSONObject()
         .put("theme_mode", settings.themeMode.name.lowercase(Locale.ROOT))
         .put("palette_mode", settings.paletteMode.name.lowercase(Locale.ROOT))
@@ -157,7 +158,7 @@ fun settingsToJson(settings: AppSettings): JSONObject {
         .put("live_warnings", settings.liveWarnings)
         .put("live_starting", settings.liveStarting)
         .put("mini_auto_start", settings.miniAutoStart)
-        .put("plugin_auto_close", JSONObject(gson.toJson(settings.pluginAutoClose, mapType)))
+        .put("plugin_auto_close", JSONObject(gson.toJson(settings.pluginAutoClose, pluginAutoCloseMapType)))
         .put("history_lines", settings.historyLines)
         .put("accent_color", settings.accentColor.name.lowercase(Locale.ROOT))
         .put("tile_columns", settings.tileColumns)
@@ -295,9 +296,7 @@ fun parseSettingsImport(body: String): SettingsImportResult {
                 // Migration from old boolean format
                 if (rawValue) mapOf("*" to true) else emptyMap()
             } else if (rawValue is JSONObject) {
-                val gson = Gson()
-                val mapType: Type = object : TypeToken<Map<String, Boolean>>() {}.type
-                runCatching<Map<String, Boolean>> { gson.fromJson(rawValue.toString(), mapType) }.getOrDefault(emptyMap())
+                runCatching<Map<String, Boolean>> { gson.fromJson(rawValue.toString(), pluginAutoCloseMapType) }.getOrDefault(emptyMap())
             } else {
                 defaults.pluginAutoClose
             }

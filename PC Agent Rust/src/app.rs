@@ -7,7 +7,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -403,6 +403,15 @@ pub fn load_credentials(path: &Path) -> Option<Credentials> {
     } else {
         None
     }
+}
+
+/// Aktueller Unix-Zeitpunkt in Sekunden (wie `time.time()`).
+/// Gemeinsame Quelle fuer Routen, Aktionen und Journal.
+pub fn now_epoch() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
 }
 
 /// Restsekunden eines geplanten Herunterfahrens (reine Funktion fuer Tests).

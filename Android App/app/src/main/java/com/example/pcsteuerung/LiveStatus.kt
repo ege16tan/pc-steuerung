@@ -108,6 +108,13 @@ class LiveStatusService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_SYNC
 
+        // Beenden braucht keine neue Benachrichtigung: sonst blitzt bei einem
+        // Stop auf einem nicht laufenden Dienst kurz "Pruefe..." auf.
+        if (action == ACTION_STOP) {
+            teardown()
+            return START_NOT_STICKY
+        }
+
         // Zuerst eine Benachrichtigung setzen: ein per startForegroundService
         // gestarteter Dienst muss das innerhalb von 5 s tun (sonst stuerzt
         // Android 14+ die App ab). Laeuft die Schleife schon, bleibt die
@@ -123,8 +130,8 @@ class LiveStatusService : Service() {
         profile = intent?.let { readProfile(it, this) } ?: stored ?: ProfileStore.active(this)
         // Die Dauerkarte laesst sich in den Einstellungen abschalten; der Wert
         // wird bei jedem Aufruf neu gelesen, damit Umschalten sofort wirkt.
-        onlineCard = AppSettingsStore.load(this).onlineCard
         val s = AppSettingsStore.load(this)
+        onlineCard = s.onlineCard
         liveCountdown = s.liveCountdown
         liveWarnings = s.liveWarnings
         liveStarting = s.liveStarting
@@ -136,10 +143,6 @@ class LiveStatusService : Service() {
         }
 
         when (action) {
-            ACTION_STOP -> {
-                teardown()
-                return START_NOT_STICKY
-            }
             ACTION_ABORT -> {
                 abortShutdown(active)
                 return START_NOT_STICKY
@@ -288,7 +291,16 @@ class LiveStatusService : Service() {
         if (countdownRemaining <= 0) return
         val elapsed = ((SystemClock.elapsedRealtime() - countdownSyncedAt) / 1000L).toInt()
         val left = (countdownRemaining - elapsed).coerceAtLeast(0)
-        postForeground(notificationCountdown(countdownTotal, left))
+        val notification = notificationCountdown(countdownTotal, left)
+        // Bei 0 s nur noch die bestehende Karte aktualisieren; ein erneutes
+        // startForeground waere unnoetig. Der naechste Poll holt den echten Zustand.
+        if (left > 0) {
+            postForeground(notification)
+        } else {
+            runCatching {
+                getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
+            }
+        }
     }
 
     /** Etwas laeuft: die Unerreichbar-Frist zuruecksetzen. */

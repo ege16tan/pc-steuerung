@@ -407,7 +407,7 @@ pub fn save(app: &App, rules: Vec<WarningRule>) -> Result<Vec<WarningRule>, Stri
     let rules = validate(rules)?;
     let file = WarningFile { version: default_version(), rules: rules.clone() };
     let json = serde_json::to_string_pretty(&file).map_err(|error| error.to_string())?;
-    std::fs::write(&app.warnings_file, json).map_err(|error| error.to_string())?;
+    crate::routines::write_atomic(&app.warnings_file, &json)?;
     {
         let mut guard = app.warnings.lock().unwrap_or_else(|e| e.into_inner());
         guard.rules = rules.clone();

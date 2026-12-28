@@ -2,7 +2,6 @@ package com.example.pcsteuerung
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.ApplicationInfo
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.lang.reflect.Type
@@ -89,20 +88,16 @@ object AppSettingsStore {
     private val gson = Gson()
     private val mapType: Type = object : TypeToken<Map<String, Boolean>>() {}.type
 
-    fun load(context: Context): AppSettings {
-        val debuggable =
-            (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        return load(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), debuggable)
-    }
+    fun load(context: Context): AppSettings =
+        load(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
 
     /**
      * Liest die Einstellungen aus [prefs]. Sichtbar fuer Unit-Tests, die ohne
      * Android-Rahmen mit einer eigenen SharedPreferences-Arbeitskopie laufen.
      *
-     * Ohne gespeicherte Palette gilt Material 3 Expressive in Debug und Release.
+     * Ohne gespeicherte Palette gilt Material 3 Expressive.
      */
-    @Suppress("UNUSED_PARAMETER")
-    internal fun load(prefs: SharedPreferences, debuggable: Boolean): AppSettings {
+    internal fun load(prefs: SharedPreferences): AppSettings {
         val theme = prefs.getString(KEY_THEME, null)
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM

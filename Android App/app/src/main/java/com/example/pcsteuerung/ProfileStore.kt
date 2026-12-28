@@ -76,7 +76,8 @@ object ProfileStore {
 
     fun active(context: Context): Profile? {
         val profiles = load(context)
-        val id = activeId(context)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val id = prefs.getString(KEY_ACTIVE, null) ?: profiles.firstOrNull()?.id
         return profiles.firstOrNull { it.id == id } ?: profiles.firstOrNull()
     }
 
@@ -174,6 +175,7 @@ object ProfileStore {
                     id = o.optString("id").ifBlank { newId() },
                     name = o.optString("name", "PC"),
                     host = o.optString("host"),
+                    // Bestandsprofile ohne Portfeld stammen aus der alten Version.
                     port = o.optString("port", "8000"),
                     user = o.optString("user"),
                     pass = o.optString("pass"),

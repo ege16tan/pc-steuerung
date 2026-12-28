@@ -1,8 +1,9 @@
 //! Plugin-Host des Agenten.
 //!
-//! Ein Plugin ist ein eigenstaendiges Hilfsprogramm (z. B. `game-optimizer.exe`),
-//! das der Agent **nur auf Anforderung** startet und danach wieder beendet.
-//! Nichts laeuft dauerhaft mit – der Agent gibt das Signal, das Plugin arbeitet.
+//! Ein Plugin ist ein eigenstaendiges Hilfsprogramm, das der Agent **nur auf
+//! Anforderung** startet und danach wieder beendet. Die eingebauten PC-Apps
+//! laufen als JavaScript direkt im Agenten (`jsplugins.rs`); dieses Modul ist
+//! der Kompatibilitaetspfad fuer alte EXE-Plugins.
 //!
 //! Aufbau: `<EXE-Ordner>\plugins\*.json` (oder `<Datenordner>\plugins\*.json`)
 //! beschreibt ein eigenstaendiges Hilfsprogramm:
@@ -11,9 +12,6 @@
 //! { "id": "helper", "name": "Helfer",
 //!   "description": "...", "version": "1", "bin": "helper.exe", "args": [] }
 //! ```
-//!
-//! Neuere Plugins laufen als JavaScript direkt im Agenten (`jsplugins.rs`);
-//! dieses Modul ist fuer alte EXE-Plugins weiter da.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};

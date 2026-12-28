@@ -26,9 +26,6 @@ const AUTOLOGON_ALLOW_HEADER = 'X-Allow-Insecure-Autologon';
 // Plugins (Phasen B1/B2): Ausgabe nur bei offener Detailansicht. Live per SSE
 // (`plugin-output`), der 3-s-Takt ist nur Fallback, falls SSE nicht verfügbar ist.
 const PLUGIN_OUTPUT_MS = 3000;
-// Hält bei Live-SSE den Idle-Timeout (D2) am Leben, solange die
-// Plugin-Detailansicht sichtbar ist; nur Präsenz, keine Ausgabeanzeige.
-const PLUGIN_HEARTBEAT_MS = 20000;
 const PLUGIN_OUTPUT_LINES = 40;
 // Apps & Autostart fuer die Kill-Liste der Spiel-Optimierung: Takt 5 s,
 // nur solange die Spiel-Optimierung (Detailansicht) offen ist.
@@ -94,6 +91,7 @@ const state = {
   // `pluginDetail` = null | { kind: 'plugin', id } | { kind: 'game' }.
   pluginDetail: null,
   pluginTileSignature: '',
+  pluginDetailActionsSignature: '',
   pluginOutput: '',
   pluginOutputError: '',
   pluginSettings: null,
@@ -685,6 +683,8 @@ function mount() {
   };
   $('btnPluginBack').onclick = closePluginDetail;
   $('btnSaveSettings').onclick = () => savePluginSettings();
+  $('btnSaveListener').onclick = saveListenerSettings;
+  loadListenerSettings();
   // Spiel-Optimierung: Verwaltung der Spiele und der Konfiguration.
   $('btnScanDetail').onclick = () => runAction(scanGamesFromDetail);
   $('btnRefreshGames').onclick = () => refreshGameDetail();
@@ -876,7 +876,6 @@ function mount() {
       stopSensors();
       stopWarnings();
       stopPluginDetailPolling();
-      stopPluginHeartbeat();
       stopGameApps();
     } else {
       startLive();
@@ -885,6 +884,42 @@ function mount() {
       tick();
     }
   });
+}
+
+async function loadListenerSettings() {
+  const card = $('listenerCard');
+  if (!isOwnOrigin()) {
+    // Listener-Einstellungen lassen sich nur lokal am PC aendern.
+    if (card) card.hidden = true;
+    return;
+  }
+  if (card) card.hidden = false;
+  try {
+    const data = await api('/listener-settings');
+    $('listenerBind').value = data.bind_address || '0.0.0.0';
+    $('listenerPort').value = data.port || 47821;
+    $('btnSaveListener').disabled = !canWrite();
+    $('listenerHint').textContent = 'Änderungen brauchen einen Neustart des PC-Service.';
+  } catch (error) {
+    $('listenerHint').textContent = 'Listener-Einstellungen nur lokal auf diesem PC verfügbar.';
+    $('btnSaveListener').disabled = true;
+  }
+}
+
+async function saveListenerSettings() {
+  if (!guardWrite()) return;
+  const port = Number($('listenerPort').value);
+  const bind = $('listenerBind').value.trim();
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !bind) {
+    $('listenerHint').textContent = 'Bitte eine IP-Adresse und einen Port zwischen 1 und 65535 angeben.';
+    return;
+  }
+  try {
+    await api('/listener-settings', { method: 'POST', body: JSON.stringify({ bind_address: bind, port }) });
+    $('listenerHint').textContent = 'Gespeichert. Service manuell neu starten, damit die Änderung aktiv wird.';
+  } catch (error) {
+    $('listenerHint').textContent = 'Speichern fehlgeschlagen: ' + error.message;
+  }
 }
 
 let statusSignature = '';
@@ -983,7 +1018,7 @@ const LOG_FILTERS = [
 ];
 
 /// Aktionen der Steuerung, Routinen, Plugins und Warnungen (Spiegel des Agenten).
-const LOG_CONTROL_ACTIONS = ['shutdown', 'abort', 'hibernate', 'power-plan', 'wake', 'mode', 'autologon'];
+const LOG_CONTROL_ACTIONS = ['shutdown', 'abort', 'hibernate', 'power-plan', 'wake', 'autologon'];
 const LOG_ROUTINE_ACTIONS = ['routine'];
 const LOG_PLUGIN_ACTIONS = ['plugin', 'games-scan', 'game-config'];
 const LOG_WARNING_ACTIONS = ['warnung'];
@@ -1095,6 +1130,8 @@ function logFilterSuffix() {
 function renderEvents() {
   const box = $('events');
   if (!box) return;
+  // Nur im sichtbaren Protokoll-Tab zeichnen (Aufrufer: render(), refreshLogTab, pushEvent).
+  if (state.activeTab !== 'log') return;
   const events = Array.isArray(state.events) ? state.events : [];
   const filtered = filterLogEvents(events);
   const signature = filtered.map((event) => [String((event && event.time) || ''),
@@ -1279,6 +1316,8 @@ function renderSpark(id, values, color) {
 }
 
 function renderMetrics() {
+  // Nur im sichtbaren Uebersicht-Tab zeichnen (Aufrufer: render()).
+  if (state.activeTab !== 'overview') return;
   const metrics = state.metrics;
   const cpu = metrics && typeof metrics.cpu_percent === 'number' ? metrics.cpu_percent : null;
   if (cpu === null) {
@@ -1723,6 +1762,7 @@ async function openPluginDetail(kind, id) {
   state.scanPathHint = '';
   state.scanPathError = false;
   state.pluginTileSignature = '';
+  state.pluginDetailActionsSignature = '';
   applyPluginDetailVisibility();
   syncPluginDetailPolling();
   renderPluginDetail();
@@ -1754,9 +1794,9 @@ function closePluginDetail() {
   state.scanPathHint = '';
   state.scanPathError = false;
   stopPluginDetailPolling();
-  stopPluginHeartbeat();
   stopGameApps();
   state.pluginTileSignature = '';
+  state.pluginDetailActionsSignature = '';
   applyPluginDetailVisibility();
   renderPluginTiles();
 }
@@ -1809,17 +1849,24 @@ function renderPluginDetail() {
     }
     html += '<button type="button" class="ghost" data-detail-act="refresh">Aktualisieren</button>';
     const box = $('detailActions');
-    box.innerHTML = html;
-    box.querySelectorAll('button[data-detail-act]').forEach((button) => {
-      const act = button.dataset.detailAct;
-      if (act === 'start') {
-        button.onclick = () => runAction(() => pluginCommand('start', detail.id));
-      } else if (act === 'stop') {
-        button.onclick = () => runAction(() => pluginCommand('stop', detail.id));
-      } else if (act === 'refresh') {
-        button.onclick = () => { refreshPluginOutput(); refreshPluginSettings(); };
-      }
-    });
+    // Nur neu aufbauen, wenn sich der Zustand aendert – sonst gehen Fokus und
+    // Handler im 2-s-Takt verloren (Rebuild + Reflow bei jedem Tick).
+    const actionSignature = ['plugin', detail.id, running ? '1' : '0',
+      item && item.available ? '1' : '0', write ? '1' : '0'].join('|');
+    if (actionSignature !== state.pluginDetailActionsSignature) {
+      state.pluginDetailActionsSignature = actionSignature;
+      box.innerHTML = html;
+      box.querySelectorAll('button[data-detail-act]').forEach((button) => {
+        const act = button.dataset.detailAct;
+        if (act === 'start') {
+          button.onclick = () => runAction(() => pluginCommand('start', detail.id));
+        } else if (act === 'stop') {
+          button.onclick = () => runAction(() => pluginCommand('stop', detail.id));
+        } else if (act === 'refresh') {
+          button.onclick = () => { refreshPluginOutput(); refreshPluginSettings(); };
+        }
+      });
+    }
     renderDetailAutoStart(item);
     // Ohne Schema (404, alter Agent, leeres Schema) bleibt der Abschnitt aus.
     $('detailSettings').hidden = !(state.pluginSettings && state.pluginSettings.length);
@@ -1836,13 +1883,17 @@ function renderPluginDetail() {
     'Auto-Start ist für die Spiel-Optimierung nicht verfügbar.';
   $('detailSettings').hidden = true;
   const box = $('detailActions');
-  if (optimizer && optimizer.running) {
-    box.innerHTML = '<button type="button" class="ghost" data-detail-act="stop"' +
-      (write ? '' : ' disabled') + '>App beenden</button>';
-    box.querySelector('button[data-detail-act="stop"]').onclick =
-      () => runAction(() => pluginCommand('stop', 'game-optimizer'));
-  } else {
-    box.innerHTML = '<span class="mut">Die Spiel-Optimierung läuft nicht.</span>';
+  const gameSignature = ['game', 'game-optimizer', optimizer && optimizer.running ? '1' : '0', write ? '1' : '0'].join('|');
+  if (gameSignature !== state.pluginDetailActionsSignature) {
+    state.pluginDetailActionsSignature = gameSignature;
+    if (optimizer && optimizer.running) {
+      box.innerHTML = '<button type="button" class="ghost" data-detail-act="stop"' +
+        (write ? '' : ' disabled') + '>App beenden</button>';
+      box.querySelector('button[data-detail-act="stop"]').onclick =
+        () => runAction(() => pluginCommand('stop', 'game-optimizer'));
+    } else {
+      box.innerHTML = '<span class="mut">Die Spiel-Optimierung läuft nicht.</span>';
+    }
   }
   renderGameDetail();
 }
@@ -1911,9 +1962,8 @@ function renderDetailAutoStart(item) {
 /* ---- Plugin-Ausgabe (Live per SSE, 3-s-Fallback ohne SSE) ---- */
 
 let pluginDetailTimer = null;
-let pluginHeartbeatTimer = null;
 
-/// Stoppt nur den 3-s-Fallback-Timer (nicht den D2-Heartbeat).
+/// Stoppt den 3-s-Fallback-Timer der Ausgabe.
 function stopPluginDetailPolling() {
   if (pluginDetailTimer) {
     window.clearInterval(pluginDetailTimer);
@@ -1921,48 +1971,17 @@ function stopPluginDetailPolling() {
   }
 }
 
-/// Stoppt nur den D2-Heartbeat bei Live-SSE.
-function stopPluginHeartbeat() {
-  if (pluginHeartbeatTimer) {
-    window.clearInterval(pluginHeartbeatTimer);
-    pluginHeartbeatTimer = null;
-  }
-}
-
-/// Startet/stoppt Ausgabe-Takt und D2-Heartbeat passend zu Tab, Detailansicht,
-/// Sichtbarkeit und SSE-Zustand. Bei live stehendem SSE läuft kein 3-s-Takt,
-/// sondern nur der Heartbeat als Nutzungsnachweis (D2).
+/// Startet/stoppt den 3-s-Fallback-Timer passend zu Tab, Detailansicht,
+/// Sichtbarkeit und SSE-Zustand. Bei live stehendem SSE laeuft kein Takt.
 function syncPluginDetailPolling() {
   const active = !document.hidden && state.activeTab === 'plugins' &&
     !!state.pluginDetail && state.pluginDetail.kind === 'plugin';
-  if (!active) {
+  if (!active || state.live) {
     stopPluginDetailPolling();
-    stopPluginHeartbeat();
     return;
   }
-  if (state.live) {
-    stopPluginDetailPolling();
-    if (!pluginHeartbeatTimer) {
-      pluginHeartbeatTimer = window.setInterval(pluginHeartbeat, PLUGIN_HEARTBEAT_MS);
-    }
-    return;
-  }
-  stopPluginHeartbeat();
   if (!pluginDetailTimer) {
     pluginDetailTimer = window.setInterval(refreshPluginOutput, PLUGIN_OUTPUT_MS);
-  }
-}
-
-/// D2-Nutzungsnachweis bei Live-SSE: `GET .../output` aktualisiert `last_seen`
-/// im Agenten, die Antwort wird verworfen und nicht angezeigt.
-async function pluginHeartbeat() {
-  const detail = state.pluginDetail;
-  if (!detail || detail.kind !== 'plugin') return;
-  if (document.hidden || state.activeTab !== 'plugins' || !state.live) return;
-  try {
-    await api('/plugins/' + encodeURIComponent(detail.id) + '/output?lines=1');
-  } catch (error) {
-    // still: Heartbeat-Fehler beeinflussen die Anzeige nicht
   }
 }
 
@@ -2828,6 +2847,8 @@ function warnRuleText(rule) {
 
 function renderWarnings() {
   if (!$('warnRules')) return;
+  // Nur im sichtbaren Warnungen-Tab zeichnen (Aufrufer: render(), Warnungs-Takt).
+  if (state.activeTab !== 'warnings') return;
   const signature = JSON.stringify(state.warnings) + '#' + canWrite() + '#' +
     state.warningsError;
   if (signature !== state.warningsSignature) {
@@ -3471,24 +3492,35 @@ function renderGameApps() {
 
 /// Startet/stoppt die Abfragen, die nur zum offenen Tab gehören (Regel D1).
 function syncTabPolling() {
-  if (state.activeTab === 'system') startSensors();
+  const tab = state.activeTab;
+  if (tab === 'system') startSensors();
   else stopSensors();
   syncGameAppsPolling();
-  if (state.activeTab === 'warnings') startWarnings();
+  if (tab === 'warnings') startWarnings();
   else stopWarnings();
   // Plugins: Ausgabe-Takt nur bei offener Detailansicht (3 s), sonst gar nichts.
   syncPluginDetailPolling();
-  // Routinen: Vorlagen und die Plugin-Auswahl der Bedingungen nachladen.
-  if (state.activeTab === 'routines') {
+  // Uebersicht/PC-Apps: Spiel-Optimierung und Spieleliste gehoeren zu diesen Tabs.
+  if (tab === 'overview' || tab === 'plugins') {
+    refreshPlugin().then(renderPlugin);
+    refreshGames().then(render);
+  }
+  // Routinen: Vorlagen, Plugin-Auswahl und Liste beim Oeffnen nachladen.
+  if (tab === 'routines') {
     loadRoutineTemplates();
     renderRoutinePluginOptions();
+    refreshRoutines().then(renderRoutines);
   }
   // Log (Phase W2): Ereignisse und Logdatei nur beim offenen Log-Tab, kein Takt.
-  if (state.activeTab === 'log') refreshLogTab();
+  if (tab === 'log') refreshLogTab();
   // Wake & Auto-Login (ADR-002): Status nur beim offenen Tab lesen, kein Takt.
-  if (state.activeTab === 'wake') refreshAutoLogon();
-  // Handy-Login: Setup-Status (Passwort schon gesetzt?) nur bei offenem Einstellungen-Tab.
-  if (state.activeTab === 'settings') refreshSetupStatus();
+  if (tab === 'wake') refreshAutoLogon();
+  // Einstellungen: Benutzerliste, Setup-Status und Listener-Karte nur hier.
+  if (tab === 'settings') {
+    loadListenerSettings();
+    refreshSetupStatus();
+    refreshUsers().then(renderUsers);
+  }
 }
 
 function selectTab(tab) {
@@ -3513,6 +3545,8 @@ function selectTab(tab) {
   applyPluginDetailVisibility();
   try { localStorage.setItem('pcTab', tab); } catch (e) { /* privater Modus */ }
   window.scrollTo(0, 0);
+  // Beim Wechsel sofort den neuen Tab aus den vorhandenen Daten zeichnen.
+  render();
   syncTabPolling();
 }
 
@@ -3826,14 +3860,19 @@ function startSlow() {
 async function slowTick() {
   if (document.hidden || !state.connected) return;
   state.slowTicks += 1;
-  await refreshPlugin();
+  const tab = state.activeTab;
+  // Nur laden, was der offene Tab braucht (Regel D1); beim Tab-Wechsel
+  // laden syncTabPolling()/selectTab() die jeweiligen Daten sofort nach.
+  if (tab === 'overview' || tab === 'plugins') {
+    await refreshPlugin();
+    if (state.slowTicks % 2 === 0) await refreshGames();
+  }
   if (state.slowTicks % 2 === 0) {
-    await refreshGames();
-    await refreshUsers();
-    await refreshRoutines();
+    if (tab === 'routines') await refreshRoutines();
+    if (tab === 'settings') await refreshUsers();
   }
   if (state.slowTicks % 3 === 0) {
-    // Die Logdatei haengt am offenen Log-Tab (kein Takt, siehe syncTabPolling).
+    // Geraetestatus fuer die Geraeteliste (Einstellungen/Kopfzeile).
     await refreshDeviceStatus();
   }
   render();
@@ -4090,7 +4129,7 @@ function addDevice() {
   const url = normalizeBase($('deviceUrl').value);
   const label = $('deviceLabel').value.trim();
   if (!url) {
-    $('deviceHint').textContent = 'Bitte eine Adresse angeben, z. B. http://192.168.1.20:8000';
+    $('deviceHint').textContent = 'Bitte eine Adresse angeben, z. B. http://192.168.1.20:' + (location.port || '47821');
     return;
   }
   if (url !== location.origin) {
@@ -4162,7 +4201,7 @@ function resetData() {
   state.gameConfigError = '';
   state.gameDetailSignature = '';
   stopPluginDetailPolling();
-  stopPluginHeartbeat();
+  state.pluginDetailActionsSignature = '';
   // Routinen: Vorlagen erneut laden, Verlauf zuklappen.
   state.routineTemplates = [];
   state.routineTemplatesLoaded = false;
@@ -4322,6 +4361,8 @@ async function refreshRoutines() {
 function renderRoutines() {
   const box = $('routineList');
   if (!box) return;
+  // Nur im sichtbaren Routinen-Tab zeichnen (Aufrufer: render(), refreshRoutines-Handler).
+  if (state.activeTab !== 'routines') return;
   $('routineForm').hidden = !canWrite();
   $('routineHint').textContent = canWrite()
     ? 'Höchstens 20 Routinen, drei Schritte je Routine. Herunterfahren beendet den PC – deshalb nur als letzter Schritt.'

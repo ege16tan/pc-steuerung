@@ -24,7 +24,7 @@ class HistoryTest {
 
     @Test
     fun `historyCategory ordnet Steuerungsaktionen zu`() {
-        listOf("shutdown", "abort", "hibernate", "power-plan", "wake", "mode").forEach { action ->
+        listOf("shutdown", "abort", "hibernate", "power-plan", "wake").forEach { action ->
             assertEquals(action, HistoryCategory.CONTROL, historyCategory(event(action)))
         }
     }

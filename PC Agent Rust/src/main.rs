@@ -2,12 +2,13 @@
 //!
 //! Start:   pc-agent.exe   (oder `cargo run --release`)
 //! Zusage:
-//!          - Zugangsdaten in der Web-Oberflaeche (http://localhost:8000/)
+//!          - Zugangsdaten in der Web-Oberflaeche (http://localhost:47821/)
 //!            beim ersten Start einrichten (nur am PC moeglich).
 //!          - Lokale Zugriffe (PC selbst) brauchen keinen Login.
 //!          - PC_AGENT_TOKEN  (Fallback-Schutz, bleibt kompatibel)
 //!          - PC_WOL_Broadcast: Umgebungsvariable PC_WOL_BROADCAST fuer /wake.
-//!          - PC_AGENT_PORT (optional, Standard 8000) fuer Tests/Parallellauf.
+//!          - PC_AGENT_PORT (optional, Standard 47821; alte Einstellungen ohne
+//!            MainPort bleiben auf 8000) fuer Tests/Parallellauf.
 //!          - PC_AGENT_BIND (optional, Standard 0.0.0.0) fuer die Bind-Adresse:
 //!            0.0.0.0 = LAN, 127.0.0.1 = nur PC, oder eine eigene gueltige IP.
 //!          - PC_AGENT_WEBUI (optional, Standard 1): 0 startet mit ausgeschalteter
@@ -49,8 +50,8 @@ use routes::SharedApp;
 fn main() {
     // Einmaliger Admin-Helfer (ADR-002): `pc-agent.exe --setup-autologon [Datenordner]`.
     // Legt nur den Task `\PC Agent WoL` an (erhoeht ueber UAC), startet keinen
-    // HTTP-Server und initialisiert keine Plugins/Routinen. Der Schreibpfad
-    // Der Helfer schreibt unabhaengig vom laufenden Agenten direkt.
+    // HTTP-Server und initialisiert keine Plugins/Routinen. Der Helfer schreibt
+    // unabhaengig vom laufenden Agenten direkt in die Registry.
     let mut helper_args = std::env::args().skip(1);
     while let Some(arg) = helper_args.next() {
         if arg == winlogon::SETUP_ARG {
@@ -60,14 +61,6 @@ fn main() {
     }
 
     let token = std::env::var("PC_AGENT_TOKEN").unwrap_or_default();
-    // Optionaler Port (Standard 8000). Praktisch fuer Tests auf einem
-    // anderen Port oder wenn Port 8000 belegt ist.
-    let port = std::env::var("PC_AGENT_PORT")
-        .ok()
-        .and_then(|value| value.parse::<u16>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(8000);
-
     // Zugangsdaten, Token, Geraeteeinstellungen und Log liegen zentral unter
     // %LOCALAPPDATA%\PC Steuerung. `PC_AGENT_DATA` erlaubt einen eigenen Ordner.
     let exe_dir = std::env::current_exe()
@@ -75,6 +68,11 @@ fn main() {
         .and_then(|path| path.parent().map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."));
     let data_dir = app_data_dir(&exe_dir);
+    let port = std::env::var("PC_AGENT_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or_else(|| commands::persisted_main_port(&data_dir));
     if let Err(error) = std::fs::create_dir_all(&data_dir) {
         eprintln!("Warnung: Datenordner konnte nicht erstellt werden: {error}");
     }
@@ -232,6 +230,7 @@ async fn run_server(shared: SharedApp, port: u16) {
         )
         .route("/setup", axum::routing::post(routes::setup))
         .route("/webui", axum::routing::post(routes::webui_set))
+        .route("/listener-settings", axum::routing::get(routes::listener_settings_get).post(routes::listener_settings_save))
         .route("/status", axum::routing::get(routes::status_ep))
         .route("/metrics", axum::routing::get(routes::metrics_ep))
         .route("/sensors", axum::routing::get(routes::sensors_ep))
@@ -343,12 +342,10 @@ async fn run_server(shared: SharedApp, port: u16) {
     tokio::spawn(crate::live::run_loop(app.clone()));
     // Warnregeln: Schwellen mit Dauer, alle 30 s (Phase C).
     tokio::spawn(crate::warnings::run_loop(app.clone()));
-    // Plugins ohne Nutzung beenden (Pflichtregel D2).
-    tokio::spawn(crate::jsplugins::idle_loop(app.clone()));
     // Routinen: prueft alle 10 s, ob eine Uhrzeit-Routine faellig ist.
     tokio::spawn(crate::routines::run_loop(app));
 
-    // Bindung an 0.0.0.0:8000, damit das Handy im LAN zugreifen kann;
+    // Bindung an 0.0.0.0:<konfigurierter Port>, damit das Handy im LAN zugreifen kann;
     // die Windows-Firewall fragt beim ersten Start einmalig nach.
     // `PC_AGENT_BIND` (Default 0.0.0.0) erlaubt 127.0.0.1 (nur PC) oder eine
     // eigene IP; ungueltige Werte fallen intern auf 0.0.0.0 zurueck.

@@ -10,6 +10,11 @@ import org.junit.Test
  */
 class NetworkDiscoveryTest {
 
+    @Test
+    fun discoveryPrueftNeuenUndAltenPort() {
+        assertEquals(listOf(47821, 8000), AGENT_PORTS)
+    }
+
     // Echte Antwort des Rust-Agenten: "app" steht nur im JSON-String "payload".
     private val echteAntwort =
         """{"ready":true,"host":"192.168.178.173","port":8000,"name":"EVGA","wol_enabled":false,"mac":null,"payload":"{\"app\":\"pc-steuerung\",\"version\":1,\"host\":\"192.168.178.173\",\"port\":8000,\"name\":\"EVGA\"}"}"""

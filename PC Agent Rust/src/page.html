@@ -119,7 +119,7 @@
         <div id="plans"></div>
       </article>
 
-      <article class="wide game-card">
+      <article class="wide">
         <div class="card-head">
           <div class="card-title">
             <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6z M6 11h4m-2-2v4 M15 12h.2 M18 10h.2"/></svg></span>
@@ -183,7 +183,7 @@
         </ol>
       </article>
 
-      <article class="wake-form">
+      <article>
         <div class="card-head">
           <div class="card-title">
             <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1z M11 18h2"/></svg></span>
@@ -211,7 +211,7 @@
     </section>
 
     <section data-tab="routines" hidden class="routines">
-      <article class="routine-list-card">
+      <article>
         <div class="card-head">
           <div class="card-title">
             <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7 M4 5v6h6 M12 8v5l3 2"/></svg></span>
@@ -391,7 +391,16 @@
     </section>
 
     <section data-tab="settings" hidden class="settings">
-      <article id="phoneLoginCard" class="phone-card">
+      <article class="devices-card" id="listenerCard" hidden>
+        <div class="card-head"><div class="card-title"><div><h2>Listener-Adresse</h2><p class="card-sub">IP-Adresse und Port des PC-Service. Die Änderung wird nach einem manuellen Neustart des Service aktiv.</p></div></div></div>
+        <div class="form-grid phone-form">
+          <label>Bind-IP <input id="listenerBind" autocomplete="off" placeholder="0.0.0.0"></label>
+          <label>Port <input id="listenerPort" type="number" min="1" max="65535" step="1"></label>
+          <button class="go" id="btnSaveListener">Speichern</button>
+        </div>
+        <p id="listenerHint" class="hint" aria-live="polite"></p>
+      </article>
+      <article id="phoneLoginCard">
         <div class="card-head">
           <div class="card-title">
             <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q1 0 1 1v18q0 1-1 1H7q-1 0-1-1V3q0-1 1-1z M11 18h2"/></svg></span>
@@ -430,7 +439,7 @@
           </div>
         </div>
         <div id="deviceList" class="list"></div>
-        <div class="row"><input id="deviceUrl" placeholder="http://192.168.1.20:8000" aria-label="Adresse des PCs" autocomplete="off"><input id="deviceLabel" placeholder="Name (optional)" aria-label="Anzeigename des PCs" autocomplete="off"><button id="btnAddDevice">Hinzufügen</button></div>
+        <div class="row"><input id="deviceUrl" placeholder="http://192.168.1.20:47821" aria-label="Adresse des PCs" autocomplete="off"><input id="deviceLabel" placeholder="Name (optional)" aria-label="Anzeigename des PCs" autocomplete="off"><button id="btnAddDevice">Hinzufügen</button></div>
         <p id="deviceHint"></p>
       </article>
 

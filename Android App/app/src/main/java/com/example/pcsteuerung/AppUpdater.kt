@@ -18,7 +18,6 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,18 +25,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -50,7 +43,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -145,6 +137,7 @@ private object GithubReleases {
             val total = connection.contentLengthLong
             val digest = MessageDigest.getInstance("SHA-256")
             var received = 0L
+            var lastPercent = -1
             connection.inputStream.use { input ->
                 file.outputStream().buffered().use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -154,7 +147,14 @@ private object GithubReleases {
                         output.write(buffer, 0, count)
                         digest.update(buffer, 0, count)
                         received += count
-                        if (total > 0) onProgress((received.toFloat() / total).coerceIn(0f, 1f))
+                        if (total > 0) {
+                            val fraction = (received.toFloat() / total).coerceIn(0f, 1f)
+                            val percent = (fraction * 100).toInt()
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onProgress(fraction)
+                            }
+                        }
                     }
                 }
             }

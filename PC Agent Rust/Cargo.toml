@@ -1,9 +1,13 @@
 [package]
 name = "pc-agent"
-version = "0.24.0"
+version = "0.24.1"
 edition = "2021"
 description = "PC-Agent: schaltet einen Windows-PC im Heimnetz"
 publish = false
+# Die beiden ausgelieferten Binaries sind explizit unten aufgefuehrt; weitere
+# Dateien unter src/bin/ (z. B. der Referenz-Helfer game-optimizer.rs) werden
+# nicht mehr automatisch mitgebaut.
+autobins = false
 
 [dependencies]
 axum = "0.8"
@@ -35,6 +39,10 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Services",
     "Win32_System_Threading",
 ] }
+
+[[bin]]
+name = "pc-agent"
+path = "src/main.rs"
 
 [[bin]]
 name = "pc-mini-agent"

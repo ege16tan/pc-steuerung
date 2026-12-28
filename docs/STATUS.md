@@ -1,6 +1,6 @@
-# Projektstatus – laufende UI-Überarbeitung
+# Projektstatus
 
-> Änderungen in Arbeit; Release und Geräteprüfung stehen noch aus.
+> Stand v0.24.1. Die geplante UI-Überarbeitung (`docs/planung-oberflaeche-neu.md`) ist noch ein Entwurf und nicht umgesetzt.
 
 Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orientierung, kein Ersatz für die technischen Details in `AGENTS.md` und den Komponenten-READMEs.
 
@@ -21,13 +21,13 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 
 | Komponente | Versionswert im Repository | Quelle |
 |---|---:|---|
-| Rust-Agent | 0.23.0 | `PC Agent Rust/Cargo.toml` |
-| Desktop-App | 0.23.0 | `Desktop App/PcSteuerung.App.csproj` |
-| Android-App | 0.23.0, versionCode 34 | `Android App/app/build.gradle.kts` |
-| Installer | 0.23.0 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
-| Release-Notizen | bis v0.23.0 vorhanden | `docs/releases/` |
+| Rust-Agent | 0.24.1 | `PC Agent Rust/Cargo.toml` |
+| Desktop-App | 0.24.1 | `Desktop App/PcSteuerung.App.csproj` |
+| Android-App | 0.24.1, versionCode 36 | `Android App/app/build.gradle.kts` |
+| Installer | 0.24.1 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
+| Release-Notizen | bis v0.24.1 vorhanden | `docs/releases/` |
 
-Die Versionswerte sind seit 27.12.2026 auf 0.23.0 synchronisiert. Ältere Release-Notizen (bis v0.22.0) halten historische Release-Stände fest.
+Die Versionswerte sind seit 28.12.2026 auf 0.24.1 synchronisiert. Ältere Release-Notizen (bis v0.24.0) halten historische Release-Stände fest.
 
 ## Geprüfte Umgebung (19.12.2026)
 
@@ -35,7 +35,7 @@ Die Versionswerte sind seit 27.12.2026 auf 0.23.0 synchronisiert. Ältere Releas
 
 ## Betrieb und Sicherheit
 
-- Der Agent bindet standardmäßig an `0.0.0.0:8000`, damit Geräte im LAN zugreifen können. Die Windows-Firewall soll auf `LocalSubnet` begrenzt bleiben; keine Router-Portfreigabe.
+- Der Agent bindet standardmäßig an `0.0.0.0:47821`, damit Geräte im LAN zugreifen können; bestehende Installationen ohne `desktop-settings.json` bleiben auf `8000`. Port und Bind-Adresse lassen sich lokal über die Listener-Einstellungen (`GET/POST /listener-settings`) ändern; die Übernahme erfordert einen Neustart. Die Windows-Firewall soll auf `LocalSubnet` begrenzt bleiben; keine Router-Portfreigabe.
 - Der Agent läuft immer im Echtbetrieb; einen Simulationsmodus gibt es nicht mehr. `PC_AGENT_SIMULATE` und `POST /mode` existieren nicht, `/status` enthält kein `simulate`-Feld und Android zeigt keine Simulationsbanner. Aktionen (Herunterfahren, Ruhezustand, Registry, WoL, Auto-Login) wirken echt – destruktive Systemaktionen nie auf dem echten PC ohne ausdrückliche Rückfrage; Tests nutzen isolierte Datenordner und nur lesende/Validierungsaufrufe.
 - Kein Autostart-Eintrag für `pc-agent.exe` oder die Desktop-App. Der Mini-Agent (`pc-mini-agent.exe`) läuft als Windows-Dienst `pc-mini-agent` ab dem Boot (Installation mit einmaliger UAC-Bestätigung) und startet den Service einmalig je Anmeldung, wenn `ServiceAutoStart` in `desktop-settings.json` gesetzt ist (Standard an); sonst erst auf Anforderung von Desktop/Android. Der alte HKCU-Run `PCMiniAgent` wird bei der Installation entfernt. `\PC Agent WoL` ist ausschließlich für den einmaligen Auto-Login-Import.
 - Die Web-UI lässt sich getrennt vom Service abschalten (`POST /webui?enabled=0|1`, nur `admin` mit CSRF); API, Handy und Desktop laufen weiter. Der Zustand liegt dauerhaft in `webui.json`; Service-Start/Stop ändert die Web-UI nicht.
@@ -43,9 +43,11 @@ Die Versionswerte sind seit 27.12.2026 auf 0.23.0 synchronisiert. Ältere Releas
 
 ## Bekannte offene Doku-/Produktarbeit
 
+- Release v0.24.1 (28.12.2026): Haupt-Port `47821` mit Legacy-Fallback `8000`, lokale Listener-Einstellungen (`GET/POST /listener-settings`), Stabilitäts- und Performance-Fixes; Details in `docs/releases/v0.24.1.md`.
+- Release v0.24.0 (28.12.2026): PC-Apps-Umbau, Web-UI-Darstellung mit Farbwahl, Steam-Integration entfernt, Android-versionCode 35.
 - Release v0.23.0 (27.12.2026): PC-Apps-Umbau, Web-UI-Darstellung mit Farbwahl und Android-versionCode (34); Installer und APK liegen als Assets im GitHub-Release.
 - Web-UI: Sichtprüfung auf Handy (390 px), Tablet (768 px) und Desktop (1440 px) sowie Tastaturfokus, `aria`-Schalter und Statusfarben sind am 18./19.12.2026 erfolgt und behoben (B1–B5, Kontraste ≥ 4,5:1 für Text, Schalter ≥ 3:1; finale Screenshots in `docs/screenshots/`).
-- Screenshots für das README: erstellt am 19.12.2026 (`docs/screenshots/`, in `Readme.md` eingebunden).
+- Screenshots für das README: erstellt am 19.12.2026 (`docs/screenshots/`, in `README.md` eingebunden).
 - `docs/planung-webui.md`: alle Punkte erledigt, inklusive SSE für Sensoren und Plugin-Ausgabe (Live-`state` mit `sensors`, Event `plugin-output`), Offline-Katalog-Fallback, Barrierefreiheit und Screenshots.
 - Home-Assistant-/Tasker-Integration ist als Doku und Beispiele über die vorhandene REST-API umgesetzt (Anleitung `integration-home-assistant-tasker.md`, HA-Paket `integration/home-assistant-package.yaml`, Stand 19.12.2026); kein neuer Agent-Endpunkt, keine neue Abhängigkeit.
 

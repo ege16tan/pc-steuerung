@@ -88,26 +88,6 @@ class PluginCacheTest {
     }
 
     @Test
-    fun modul_katalog_persistieren_und_lesen() {
-        val c = cache()
-        val body = """{"modules":[{"id":"timer","name":"Zeitschaltuhr","description":"x","version":2}]}"""
-        assertTrue(c.writeModules(body, now = 99L))
-
-        val entry = c.readModules()!!
-        assertEquals(99L, entry.fetchedAt)
-        val modules = parseCatalog(entry.data)
-        assertEquals(listOf("timer"), modules.map { it.id })
-        assertEquals(2, modules.single().version)
-    }
-
-    @Test
-    fun kaputter_modul_cache_ist_kein_absturz() {
-        val c = cache()
-        File(tmp.root, CACHE_MODULES).writeText("{kaputt")
-        assertNull(c.readModules())
-    }
-
-    @Test
     fun alte_agenten_ohne_neue_felder_werden_toleriert() {
         // App ohne version/kind/permissions und ohne auto_start (alter Agent)
         val plugins = parsePlugins("""{"plugins":[{"id":"x"}]}""")

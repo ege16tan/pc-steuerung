@@ -11,7 +11,9 @@ import org.json.JSONObject
  *          "id":"feierabend","name":"Feierabend","enabled":true,
  *          "trigger":{"type":"time","at":"18:00","days":[1,2,3,4,5],
  *                     "event":"","idle_minutes":30,
- *                     "conditions":{"days":[],"plugin":"","power_plan":""}},
+ *                     "conditions":{"days":[],"plugin":"","power_plan":"",
+ *                                   "plugin_event":"","plugin_data_key":"",
+ *                                   "plugin_data_value":""}},
  *          "actions":[{"type":"power_plan","plan":"saver","delay":0,"wait":0},
  *                     {"type":"shutdown","delay":60,"wait":3}],
  *          "last_run":"2026-11-23 18:00","next_run":"2026-11-24 18:00",
@@ -156,9 +158,6 @@ data class RoutineInfo(
     /** Die letzten Laeufe (hoechstens [ROUTINE_HISTORY_LIMIT]). */
     val recentHistory: List<RoutineHistoryEntry>
         get() = history.take(ROUTINE_HISTORY_LIMIT)
-
-    // Kurzformen fuer bestehende Aufrufer (Kachel, alte Listen).
-    val triggerType: String get() = trigger.type
 }
 
 /** Vorlage aus `GET /routine-templates`. */

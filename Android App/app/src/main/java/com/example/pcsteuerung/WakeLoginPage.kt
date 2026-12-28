@@ -40,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Aktionsseite "Wake & Login" (ADR-002), Material-3-Expressive-Aufbau:
@@ -95,9 +98,14 @@ fun WakeLoginPage(
     val context = LocalContext.current
 
     // Geraetename nur lesend aus dem aktiven Profil; ein fehlendes Profil oder
-    // ein Keystore-Problem darf die Seite nicht aufhalten.
-    val deviceName = remember {
-        runCatching { ProfileStore.active(context)?.name }.getOrNull().orEmpty().trim()
+    // ein Keystore-Problem darf die Seite nicht aufhalten. Das Entschluesseln
+    // laeuft im IO-Kontext und wird bei Status-/Ladeaenderungen neu gelesen,
+    // damit der Name nach Profilwechsel oder Umbenennung nicht veraltet.
+    var deviceName by remember { mutableStateOf("") }
+    LaunchedEffect(status, loading) {
+        deviceName = withContext(Dispatchers.IO) {
+            runCatching { ProfileStore.active(context)?.name }.getOrNull().orEmpty().trim()
+        }
     }
     // Der Auto-Login-Status kommt nur von einem erreichbaren Agenten; bleibt er
     // aus, gilt der PC als offline (waehrend des ersten Ladens: noch offen).

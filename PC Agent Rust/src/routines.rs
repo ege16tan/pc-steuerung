@@ -14,9 +14,10 @@
 //! `version` 2, aeltere Dateien (`version` 1) bleiben unveraendert lesbar.
 //!
 //! Ereignisse loesen hoechstens einmal je Uebergang aus (kein Dauerfeuer):
-//! Ein Spiel-Ende zaehlt nur, wenn das Spiel im Takt davor lief, ein Download
-//! nur, wenn er im Takt davor lief. Eine Idle-Phase meldet jede Routine genau
-//! einmal und wird erst nach neuer Eingabe wieder scharf.
+//! Ein Spiel-Ende zaehlt nur, wenn das Spiel im Takt davor lief. Eine
+//! Idle-Phase meldet jede Routine genau einmal und wird erst nach neuer
+//! Eingabe wieder scharf. `download_done` bleibt nur fuer alte gespeicherte
+//! Routinen gueltig und loest nicht mehr aus (Steam-Erkennung entfernt).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -216,19 +217,16 @@ pub struct RoutineState {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Fired {
     pub game_stopped: bool,
-    pub download_done: bool,
 }
 
 /// Zwischenstand zwischen zwei Takten.
 ///
-/// `previous_*` ist `None`, solange kein Vergleich moeglich ist (erster Takt
-/// oder keine Routine braucht das Ereignis) – dann loest nichts aus.
+/// `previous_running` ist `None`, solange kein Vergleich moeglich ist (erster
+/// Takt oder keine Routine braucht das Ereignis) – dann loest nichts aus.
 #[derive(Default)]
 pub struct EventState {
     /// Laufende Spiele-EXEs beim letzten Takt (klein geschrieben).
     previous_running: Option<Vec<String>>,
-    /// Lief im letzten Takt ein Steam-Download?
-    previous_download: Option<bool>,
     /// Routinen, fuer die die laufende Idle-Phase schon gemeldet wurde.
     idle_done: HashSet<String>,
 }
@@ -254,7 +252,20 @@ pub fn load(path: &Path) -> RoutineState {
 pub fn save(path: &Path, routines: &[Routine]) -> Result<(), String> {
     let file = RoutineFile { version: FILE_VERSION, routines: routines.to_vec() };
     let json = serde_json::to_string_pretty(&file).map_err(|error| error.to_string())?;
-    std::fs::write(path, json).map_err(|error| error.to_string())
+    write_atomic(path, &json)
+}
+
+/// Schreibt eine Konfigurationsdatei atomar: erst in eine Temp-Datei mit PID
+/// im selben Ordner, dann per `rename` an ihr Ziel. So bleibt bei Absturz
+/// oder Stromausfall die alte Datei heil statt halb geschrieben.
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::write(&temp, text)
+        .and_then(|_| std::fs::rename(&temp, path))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&temp);
+            error.to_string()
+        })
 }
 
 /// Neue ID (`r-` + 8 Hex-Zeichen) aus `getrandom`.
@@ -375,15 +386,10 @@ pub fn next_run_text(routine: &Routine, now: &chrono::NaiveDateTime) -> String {
 
 /// Wertet einen Takt der Ereignis-Auswertung aus (reine Funktion).
 ///
-/// `running` = Spiele-EXEs, die jetzt laufen (`None` = nicht geprueft),
-/// `downloading` = Steam laedt jetzt (`None` = nicht geprueft). Ohne
+/// `running` = Spiele-EXEs, die jetzt laufen (`None` = nicht geprueft). Ohne
 /// Vergleichswert aus dem Takt davor loest nichts aus – beim ersten Takt und
 /// nach dem Einschalten einer Routine gibt es also kein Fehlfeuer.
-pub fn update_events(
-    state: &mut EventState,
-    running: Option<&[String]>,
-    downloading: Option<bool>,
-) -> Fired {
+pub fn update_events(state: &mut EventState, running: Option<&[String]>) -> Fired {
     let mut fired = Fired::default();
     match running {
         Some(current) => {
@@ -395,15 +401,6 @@ pub fn update_events(
             state.previous_running = Some(current.to_vec());
         }
         None => state.previous_running = None,
-    }
-    match downloading {
-        Some(current) => {
-            if state.previous_download == Some(true) && !current {
-                fired.download_done = true;
-            }
-            state.previous_download = Some(current);
-        }
-        None => state.previous_download = None,
     }
     fired
 }
@@ -524,11 +521,6 @@ pub fn validate(routine: &Routine, plugins: &[String]) -> Result<(), String> {
         && conditions.plugin.is_empty()
     {
         return Err("Plugin-Bedingung braucht eine Plugin-ID".to_string());
-    }
-    if (!conditions.plugin_event.is_empty() || !conditions.plugin_data_key.is_empty())
-        && !plugins.contains(&conditions.plugin)
-    {
-        return Err(format!("Unbekanntes Plugin '{}'", conditions.plugin));
     }
     if !conditions.power_plan.is_empty() && !crate::actions::plan_known(&conditions.power_plan) {
         return Err("Ungueltiger Energieplan in den Bedingungen".to_string());
@@ -780,10 +772,10 @@ pub fn run_now(app: &SharedApp, routine: &Routine) -> Result<String, String> {
 
 /// Namen der Spiele, die gerade laufen (EXE-Namen, klein geschrieben).
 ///
-/// Grundlage sind die zuletzt gescannten Spiele (`games.json`) und `tasklist` –
-/// dadurch zaehlt nur das Ende eines **bekannten** Spiels, nicht jeder
-/// beliebige Prozess. `tasklist` startet einen Prozess, deshalb in einem
-/// Blocking-Task.
+/// Grundlage sind die zuletzt gescannten Spiele (`games.json`) und die
+/// Prozessliste (nativ ueber Toolhelp, kein `tasklist.exe`) – dadurch zaehlt
+/// nur das Ende eines **bekannten** Spiels, nicht jeder beliebige Prozess.
+/// Blockierende Systemabfragen, deshalb in einem Blocking-Task.
 async fn running_games(app: &SharedApp) -> Vec<String> {
     let task_app = app.clone();
     tokio::task::spawn_blocking(move || {
@@ -795,20 +787,28 @@ async fn running_games(app: &SharedApp) -> Vec<String> {
         if running.is_empty() {
             return Vec::new();
         }
-        let mut names: Vec<String> = Vec::new();
-        for game in &games {
-            let Some(name) = crate::games::file_name(&game.exe) else {
-                continue;
-            };
-            let name = name.to_ascii_lowercase();
-            if !running.contains(&name) && !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
+        let exes: Vec<String> = games.iter().map(|game| game.exe.clone()).collect();
+        running_game_names(&exes, &running)
     })
     .await
     .unwrap_or_default()
+}
+
+/// Filtert aus den bekannten Spiel-EXEs die gerade laufenden heraus
+/// (EXE-Name klein geschrieben, ohne Dubletten). Reine Funktion, damit die
+/// Auswahl ohne echte Prozesse testbar ist.
+fn running_game_names(game_exes: &[String], running: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for exe in game_exes {
+        let Some(name) = crate::games::file_name(exe) else {
+            continue;
+        };
+        let name = name.to_ascii_lowercase();
+        if running.contains(&name) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// Laeuft das JavaScript-Plugin gerade?
@@ -842,18 +842,12 @@ fn plugin_data_equals(app: &App, plugin_id: &str, key: &str, value: &str) -> boo
     data.get(key).map(|v| v.as_str() == Some(value)).unwrap_or(false)
 }
 
-/// Aktiver Energieplan (wie in `GET /status`).
+/// Aktiver Energieplan (wie in `GET /status`), gemeinsamer 5-s-Cache in
+/// [`crate::commands::detect_active_plan_cached`].
 async fn active_plan(_app: &SharedApp) -> String {
-    tokio::task::spawn_blocking(move || {
-        let (code, out) = crate::commands::run(&["powercfg", "/getactivescheme"]);
-        if code != 0 {
-            "unbekannt".to_string()
-        } else {
-            crate::commands::detect_active_plan(&out)
-        }
-    })
-    .await
-    .unwrap_or_else(|_| "unbekannt".to_string())
+    tokio::task::spawn_blocking(crate::commands::detect_active_plan_cached)
+        .await
+        .unwrap_or_else(|_| "unbekannt".to_string())
 }
 
 /// Ein Durchlauf: Uhrzeiten und Ereignisse pruefen, faellige Routinen starten.
@@ -877,17 +871,15 @@ pub async fn tick_once(app: &SharedApp) {
         .iter()
         .any(|routine| !routine.trigger.conditions.power_plan.is_empty());
 
-    // Nur pruefen, was eine eingeschaltete Routine braucht: `tasklist` und
-    // `powercfg` starten Prozesse, Steam liest die Platte.
+    // Nur pruefen, was eine eingeschaltete Routine braucht: Prozessliste und
+    // `powercfg` starten Systemabfragen, die nicht jede Routine braucht.
     let running = if wants_game { Some(running_games(app).await) } else { None };
-    // Fruehere Download-Routinen bleiben gespeichert, koennen aber nicht mehr ausloesen.
-    let downloading = None;
     let idle_s = if wants_idle { idle_seconds() } else { 0 };
     let plan = if wants_plan { active_plan(app).await } else { String::new() };
 
     let fired = {
         let mut guard = app.routines.lock().unwrap_or_else(|e| e.into_inner());
-        update_events(&mut guard.events, running.as_deref(), downloading)
+        update_events(&mut guard.events, running.as_deref())
     };
     // Idle-Phasen je Routine genau einmal melden – auch dann, wenn eine
     // Bedingung den Lauf gerade verhindert (die Phase ist verbraucht).
@@ -908,7 +900,8 @@ pub async fn tick_once(app: &SharedApp) {
             "time" => is_due(routine, &now),
             "event" => match routine.trigger.event.as_str() {
                 "game_stopped" => fired.game_stopped,
-                "download_done" => fired.download_done,
+                // Alte gespeicherte Routinen bleiben gueltig, loesen aber nicht mehr aus.
+                "download_done" => false,
                 "idle" => idle_flags
                     .iter()
                     .any(|(id, due)| id == &routine.id && *due),
@@ -1241,30 +1234,33 @@ mod tests {
         let mut state = EventState::default();
         let laeuft = vec!["game.exe".to_string()];
         // Erster Takt: nur Vergleichsbasis, kein Ereignis.
-        assert!(!update_events(&mut state, Some(&laeuft), None).game_stopped);
+        assert!(!update_events(&mut state, Some(&laeuft)).game_stopped);
         // Spiel laeuft weiter -> nichts.
-        assert!(!update_events(&mut state, Some(&laeuft), None).game_stopped);
+        assert!(!update_events(&mut state, Some(&laeuft)).game_stopped);
         // Spiel ist weg -> einmal ausloesen.
-        assert!(update_events(&mut state, Some(&[]), None).game_stopped);
+        assert!(update_events(&mut state, Some(&[])).game_stopped);
         // Bleibt weg -> kein Dauerfeuer.
-        assert!(!update_events(&mut state, Some(&[]), None).game_stopped);
+        assert!(!update_events(&mut state, Some(&[])).game_stopped);
         // Nicht geprueft (keine Routine braucht es) -> Basis wird vergessen.
-        assert!(!update_events(&mut state, None, None).game_stopped);
-        assert!(!update_events(&mut state, Some(&[]), None).game_stopped);
+        assert!(!update_events(&mut state, None).game_stopped);
+        assert!(!update_events(&mut state, Some(&[])).game_stopped);
     }
 
     #[test]
-    fn ereignis_download_ende_loest_genau_einmal_aus() {
-        let mut state = EventState::default();
-        assert!(!update_events(&mut state, None, Some(false)).download_done);
-        // Download startet.
-        assert!(!update_events(&mut state, None, Some(true)).download_done);
-        // Download laeuft weiter.
-        assert!(!update_events(&mut state, None, Some(true)).download_done);
-        // Download ist fertig -> einmal ausloesen.
-        assert!(update_events(&mut state, None, Some(false)).download_done);
-        // Bleibt aus -> kein Dauerfeuer.
-        assert!(!update_events(&mut state, None, Some(false)).download_done);
+    fn running_game_names_nimmt_nur_laufende_spiele() {
+        let bekannt = vec![
+            "spiele/Game.exe".to_string(),
+            "steam/Other.EXE".to_string(),
+            "spiele/Game.exe".to_string(),
+        ];
+        let laufend = vec!["game.exe".to_string()];
+        // Nur das laufende bekannte Spiel, klein geschrieben und ohne Dublette.
+        assert_eq!(running_game_names(&bekannt, &laufend), vec!["game.exe".to_string()]);
+        // Kein Spiel laeuft -> kein Spiel-Ende-Ereignis moeglich.
+        assert!(running_game_names(&bekannt, &[]).is_empty());
+        // Unbekannte Prozesse zaehlen nicht.
+        let fremd = vec!["unbekannt.exe".to_string(), "other.exe".to_string()];
+        assert_eq!(running_game_names(&bekannt, &fremd), vec!["other.exe".to_string()]);
     }
 
     #[test]

@@ -1,8 +1,10 @@
 # Plugin-Katalog
 
-Hier liegen die Pakete fuer den Markt+ des PC-Agenten. Ein Paket ist **eine
+Hier liegen die Pakete fuer die PC-Apps des PC-Agenten. Ein Paket ist **eine
 JSON-Datei** mit Manifest und Quelltext – kein ZIP, keine zusaetzliche Crate.
-Beispiele im Ordner: `game-optimizer.json` und `system-monitor.json`.
+Eingebaut und ausgeliefert werden zwei Pakete: `game-optimizer.json` und
+`system-monitor.json`. Der fruehere Markt+ ist entfernt; `plugins.json` ist der
+alte Katalogindex und nur noch Test-Fixture.
 
 ## Aufbau eines Pakets
 
@@ -27,13 +29,13 @@ Datei: `plugin-catalog/<id>.json`
 | Feld           | Bedeutung                                                        |
 | -------------- | ---------------------------------------------------------------- |
 | `id`           | Kleingeschrieben, ohne Pfad (`a-z`, `0-9`, `-`, `_`, `.`).       |
-| `name`         | Anzeigename im Markt+.                                           |
+| `name`         | Anzeigename der PC-App.                                          |
 | `description`  | Kurzbeschreibung.                                                |
 | `version`      | Text, z. B. `1`. Wird beim Installieren ins Manifest uebernommen.|
 | `entry`        | Einstiegsdatei, Standard `main.js` (muss in `files` stehen).     |
 | `permissions`  | Freigegebene Host-Funktionen, siehe unten.                       |
 | `interval_ms`  | Takt fuer `tick()`; `0` = kein Takt.                             |
-| `idle_timeout_s`| Ohne Abruf der Ausgabe nach so vielen Sekunden beenden; `0` = nie. Ohne Angabe gelten 300 s (Pflichtregel D2). |
+| `idle_timeout_s`| Kompatibilitaetsfeld: wird beim Start ignoriert (Laufzeitwert `0`); Apps laufen bis zum manuellen Stop oder Dienstende. Ohne Angabe gelten 300 s als Manifest-Default. |
 | `settings`     | Optionales Einstellungs-Schema, siehe unten. Ohne den Block gibt es keine Einstellungen. |
 | `files`        | Dateiname -> Inhalt (alles, was das Plugin braucht).             |
 
@@ -108,7 +110,9 @@ Key, 422 bei ungueltigem Wert, 404 bei unbekanntem Plugin).
 
 ## Eintrag in `plugins.json`
 
-Damit der Markt+ das Paket findet, muss es im Katalog stehen:
+`plugins.json` gehoert zum frueheren Markt+ (entfernt) und wird nur noch in Tests
+eingebunden. Fuer `POST /plugin-catalog/refresh` gilt weiter: Ein Paket wird
+ueber diesen Index gefunden, mit `url` (HTTPS) und `sha256`:
 
 ```json
 {
@@ -140,10 +144,11 @@ neu berechnet werden:
 
 Der Agent arbeitet lokal: `<Datenordner>\plugin-store\` enthaelt den Index
 `plugin-bundles.json` (Metadaten, SHA-256, Dateiname je Paket) und je Paket
-`<id>.json`. Die vier Pakete hier sind per `include_str!` eingebettet und beim
-Start geseedet (`jsplugins::seed_store`), wenn Paket oder Index fehlt, kaputt ist
-oder das eingebaute Paket neuer ist. Ohne Internet funktionieren Marktplatz und
-Installation dieser Pakete.
+`<id>.json`. Die zwei eingebauten Pakete (`game-optimizer.json`,
+`system-monitor.json`) sind per `include_str!` eingebettet (einzige Quelle in
+`SEED_PACKAGES`) und beim Start geseedet (`jsplugins::seed_store`), wenn Paket
+oder Index fehlt, kaputt ist oder das eingebaute Paket neuer ist. Ohne Internet
+funktionieren die festen PC-Apps und die Installation aus dem Store.
 
 1. `GET /plugin-catalog` (gleich `GET /plugin-bundles`) liest nur den Store, ohne
    Code und ohne Netz. `GET /plugin-bundles/<id>` liefert das gespeicherte Paket.

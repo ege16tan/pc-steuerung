@@ -1,22 +1,31 @@
 //! HTTP-Endpunkte des Agenten:
-//! GET /, GET /setup-status, POST /setup,
-//! GET /status,
-//! GET /sensors (CPU, RAM, GPU, Netzwerk, Datentraeger),
-//! GET/POST /warnings (Schwellen mit Dauer, Phase C),
+//! GET /, GET /app.css, GET /app.js, GET /apps (HTML) und GET /apps/data,
+//! GET /setup-status, POST /setup, GET /network-adapters, POST /device-setup,
+//! GET /listener-settings und POST /listener-settings (nur lokal),
+//! GET /status, GET /metrics, GET /sensors (CPU, RAM, GPU, Netzwerk, Datentraeger),
+//! POST /clean-memory, GET/POST /warnings (Schwellen mit Dauer, Phase C),
 //! POST /shutdown, POST /abort, POST /hibernate, POST /power-plan,
-//! POST /wake, POST /ping, GET /events, GET /log,
-//! GET /plugins, POST /plugins/{id}/start, POST /plugins/{id}/stop,
-//! GET /plugins/{id}/output,
+//! POST /wake, POST /ping, GET /events, GET /events/stream, GET /log,
+//! POST /webui?enabled=0|1,
+//! GET /auto-logon, POST /auto-logon, POST /auto-logon/setup-task (nur lokal, ADR-002),
+//! GET /plugins, POST /plugins/{id}/install, DELETE /plugins/{id},
+//! POST /plugins/{id}/start, POST /plugins/{id}/stop, POST /plugins/{id}/autostart,
+//! GET /plugins/{id}/output, GET /plugins/{id}/events, GET /plugins/{id}/data,
+//! GET /plugins/{id}/bundle, GET/POST /plugins/{id}/update,
 //! GET/POST /plugins/{id}/settings (Einstellungen aus dem Manifest, Phase G4),
-//! GET /games, POST /games/scan, GET/POST /game-config,
+//! GET /plugin-catalog, POST /plugin-catalog/refresh,
+//! GET /plugin-bundles, GET /plugin-bundles/{id}, POST /plugin-bundles/{id}/import,
+//! GET /games, POST /games/scan, POST /games/browse, GET/POST /game-config,
 //! GET /chat/sessions, GET /chat/messages, POST /chat/send (DSH-Chats),
+//! GET/POST /users, DELETE /users/{user},
 //! GET/POST /routines, DELETE /routines/{id}, POST /routines/{id}/run,
-//! GET /routine-templates (fertige Vorlagen, Phase E5).
+//! GET /routine-templates (fertige Vorlagen, Phase E5),
+//! GET /pairing-info, GET /pairing-qr.svg,
 //! POST /pairing-login-qr.svg (Login-QR mit optionalen Zugangsdaten, admin).
 
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::extract::rejection::JsonRejection;
@@ -30,9 +39,9 @@ use axum::response::{Html, IntoResponse, Json, Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::app::{parse_role, remaining_seconds, App, Credentials, DeviceSettings, TokenCredentials, UserEntry};
+use crate::app::{now_epoch, parse_role, remaining_seconds, App, Credentials, DeviceSettings, TokenCredentials, UserEntry};
 use crate::auth::{create_credentials, Auth, WriteAuth};
-use crate::commands::{detect_active_plan, run};
+use crate::commands::{detect_active_plan_cached, persisted_main_port};
 use crate::journal::{log_event, tail_lines};
 use crate::live::LiveMessage;
 use crate::page::{APPS_PAGE, APP_CSS, APP_JS, PAGE};
@@ -40,14 +49,6 @@ use crate::pairing::{lan_ipv4, login_payload_json, network_adapters, payload_jso
 use crate::wol::{configured_broadcast, parse_mac, send_wol};
 
 pub type SharedApp = Arc<App>;
-
-/// Aktueller Unix-Zeitpunkt in Sekunden (wie time.time()).
-fn now_epoch() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
-}
 
 fn error_response(status: StatusCode, detail: String) -> Response {
     (status, Json(json!({ "detail": detail }))).into_response()
@@ -79,7 +80,7 @@ fn first_query<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str>
 struct Snapshot {
     pending_at: Option<f64>,
     pending_seconds: i64,
-    credentials: Option<crate::app::Credentials>,
+    has_credentials: bool,
     webui_enabled: bool,
     memory_clean: Option<crate::app::MemoryCleanNotice>,
 }
@@ -89,7 +90,7 @@ fn snapshot(app: &App) -> Snapshot {
     Snapshot {
         pending_at: guard.pending_at,
         pending_seconds: guard.pending_seconds,
-        credentials: guard.credentials.clone(),
+        has_credentials: guard.credentials.is_some(),
         webui_enabled: guard.webui_enabled,
         memory_clean: guard.memory_clean.clone(),
     }
@@ -135,6 +136,146 @@ pub struct DeviceSetupRequest {
     pub wol_enabled: bool,
     #[serde(default)]
     pub mac: String,
+}
+
+#[derive(Deserialize)]
+pub struct ListenerSettingsRequest {
+    pub bind_address: String,
+    pub port: u16,
+}
+
+/// Port des Mini-Agenten (fuer die Kollisionspruefung der Listener-Einstellungen).
+/// `PC_AGENT_MINI_PORT` (Default 8001, ungueltig/0 → 8001).
+fn mini_agent_port() -> u16 {
+    std::env::var("PC_AGENT_MINI_PORT")
+        .ok()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .unwrap_or(8001)
+}
+
+fn valid_listener_settings(bind: &str, port: u16) -> bool {
+    port != 0 && port != mini_agent_port() && bind.parse::<std::net::IpAddr>().is_ok()
+}
+
+fn merge_listener_settings(mut value: Value, bind: &str, port: u16) -> Value {
+    value["BindAddress"] = json!(bind);
+    value["MainPort"] = json!(port);
+    value
+}
+
+/// GET /listener-settings — gespeicherte Listener-Einstellungen (nur lokal).
+/// `restart_required` ist nur dann true, wenn sie vom laufenden Server abweichen.
+pub async fn listener_settings_get(
+    ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
+    State(app): State<SharedApp>,
+    _auth: Auth,
+) -> Response {
+    if !addr.ip().is_loopback() {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Listener-Einstellungen sind nur lokal am PC verfuegbar.".to_string(),
+        );
+    }
+    let path = app.data_dir.join("desktop-settings.json");
+    let value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    let bind = value
+        .get("BindAddress")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| app.bind_host.clone());
+    let port = value
+        .get("MainPort")
+        .and_then(Value::as_u64)
+        .and_then(|value| u16::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .unwrap_or_else(|| persisted_main_port(&app.data_dir));
+    let restart_required = bind != app.bind_host || port != app.port;
+    Json(json!({
+        "bind_address": bind,
+        "port": port,
+        "restart_required": restart_required
+    }))
+    .into_response()
+}
+
+/// POST /listener-settings — Bind-Adresse und Port speichern (nur lokal, admin).
+/// Die uebrigen Felder der `desktop-settings.json` bleiben erhalten.
+pub async fn listener_settings_save(
+    ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
+    State(app): State<SharedApp>,
+    _auth: WriteAuth,
+    Json(request): Json<ListenerSettingsRequest>,
+) -> Response {
+    if !addr.ip().is_loopback() {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Listener-Einstellungen sind nur lokal am PC verfuegbar.".to_string(),
+        );
+    }
+    let bind = request.bind_address.trim();
+    if !valid_listener_settings(bind, request.port) {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "Bitte eine gueltige IP-Adresse und einen Port ausser {} angeben.",
+                mini_agent_port()
+            ),
+        );
+    }
+    let path = app.data_dir.join("desktop-settings.json");
+    let mut value = match std::fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(value) if value.is_object() => value,
+            _ => {
+                return error_response(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "desktop-settings.json ist ungueltig; Datei wurde nicht veraendert.".to_string(),
+                );
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Einstellungen konnten nicht gelesen werden.".to_string(),
+            );
+        }
+    };
+    value = merge_listener_settings(value, bind, request.port);
+    let text = match serde_json::to_vec_pretty(&value) {
+        Ok(text) => text,
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Einstellungen konnten nicht gespeichert werden.".to_string(),
+            );
+        }
+    };
+    let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    if std::fs::write(&temp, text)
+        .and_then(|_| std::fs::rename(&temp, &path))
+        .is_err()
+    {
+        let _ = std::fs::remove_file(&temp);
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Einstellungen konnten nicht gespeichert werden.".to_string(),
+        );
+    }
+    let restart_required = bind != app.bind_host || request.port != app.port;
+    Json(json!({
+        "ok": true,
+        "bind_address": bind,
+        "port": request.port,
+        "restart_required": restart_required
+    }))
+    .into_response()
 }
 
 /// Requestbody fuer `POST /pairing-login-qr.svg`: beide Felder sind optional
@@ -396,9 +537,10 @@ fn apply_cors_headers(origin: &str, headers: &mut axum::http::HeaderMap) {
 /// GET /events/stream — haelt die Verbindung offen und schickt `state` alle 2 s
 /// sowie `event` sofort bei neuen Ereignissen. Die Anmeldung gilt wie ueberall.
 pub async fn events_stream(State(app): State<SharedApp>, _auth: Auth) -> Response {
+    // Der erste Stand kommt aus dem Rundruf (`live::run_loop`, Takt 2 s);
+    // ein sofortiges Publish hier wuerde bei jedem Verbinden die Sensoren
+    // doppelt lesen und an alle bestehenden Clients einen Doppel-State senden.
     let receiver = app.live.subscribe();
-    // Erster Stand sofort: der Empfaenger existiert bereits, die Nachricht kommt an.
-    app.live.publish(crate::live::state_message(&app).await);
 
     let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
         loop {
@@ -462,18 +604,19 @@ pub async fn pairing_info(State(app): State<SharedApp>) -> Response {
         }))
         .into_response();
     };
-    let settings = app.device_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let name = if settings.name.trim().is_empty() {
-        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".to_string())
-    } else { settings.name.clone() };
-    let mac = if settings.wol_enabled { Some(settings.mac.as_str()) } else { None };
-    let payload = payload_json(&host, app.port, &name, mac);
+    let name = device_name(&app);
+    let wol_enabled = {
+        let settings = app.device_settings.lock().unwrap_or_else(|e| e.into_inner());
+        settings.wol_enabled
+    };
+    let mac = configured_mac(&app);
+    let payload = payload_json(&host, app.port, &name, mac.as_deref());
     Json(json!({
         "ready": true,
         "host": host,
         "port": app.port,
         "name": name,
-        "wol_enabled": settings.wol_enabled,
+        "wol_enabled": wol_enabled,
         "mac": mac,
         "payload": payload,
     }))
@@ -488,12 +631,9 @@ pub async fn pairing_qr(State(app): State<SharedApp>) -> Response {
             "Keine LAN-IPv4-Adresse erkannt".to_string(),
         );
     };
-    let settings = app.device_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let name = if settings.name.trim().is_empty() {
-        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".to_string())
-    } else { settings.name.clone() };
-    let mac = if settings.wol_enabled { Some(settings.mac.as_str()) } else { None };
-    let payload = payload_json(&host, app.port, &name, mac);
+    let name = device_name(&app);
+    let mac = configured_mac(&app);
+    let payload = payload_json(&host, app.port, &name, mac.as_deref());
     let Ok(code) = qrcode::QrCode::new(payload.as_bytes()) else {
         return error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -717,16 +857,9 @@ pub async fn setup(
 pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
     let snap = snapshot(app);
     let seconds = remaining_seconds(snap.pending_at, now_epoch());
-    let power_plan = tokio::task::spawn_blocking(move || {
-        let (code, out) = run(&["powercfg", "/getactivescheme"]);
-        if code != 0 {
-            "unbekannt".to_string()
-        } else {
-            detect_active_plan(&out)
-        }
-    })
-    .await
-    .unwrap_or_else(|_| "unbekannt".to_string());
+    let power_plan = tokio::task::spawn_blocking(detect_active_plan_cached)
+        .await
+        .unwrap_or_else(|_| "unbekannt".to_string());
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "?".to_string());
     let name = device_name(app);
     let wol = configured_mac(app).is_some();
@@ -740,7 +873,7 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
         "bind_address": app.bind_host,
         "webui_enabled": snap.webui_enabled,
         "wol_enabled": wol,
-        "setup_required": snap.credentials.is_none(),
+        "setup_required": !snap.has_credentials,
         "cors_origins": app.live.origins(),
         "memory_clean": snap.memory_clean,
     })
@@ -919,33 +1052,13 @@ pub async fn shutdown_ep(
 /// Erfolg (`shutdown /a` Code 0) zurueckgesetzt; bei Fehler gibt es 500 mit
 /// `detail`, damit die Anzeige nicht faelschlich "kein Herunterfahren" zeigt.
 pub async fn abort_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
-    let (code, out) = tokio::task::spawn_blocking(move || run(&["shutdown", "/a"]))
+    let worker = Arc::clone(&app);
+    let result = tokio::task::spawn_blocking(move || crate::actions::abort_sync(worker.as_ref()))
         .await
-        .unwrap_or((-1, String::new()));
-    let state_text = if out.is_empty() {
-        if code == 0 { "abgebrochen".to_string() } else { "Abbruch fehlgeschlagen".to_string() }
-    } else {
-        out.clone()
-    };
-    let detail = if out.is_empty() {
-        if code == 0 {
-            "Herunterfahren abgebrochen".to_string()
-        } else {
-            "Abbruch fehlgeschlagen".to_string()
-        }
-    } else {
-        out
-    };
-    let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
-    if code == 0 {
-        guard.pending_at = None;
-        guard.pending_seconds = 0;
-    }
-    log_event(&app, &mut guard, "abort", &state_text, code == 0);
-    if code == 0 {
-        Json(json!({ "ok": true, "detail": detail })).into_response()
-    } else {
-        error_response(StatusCode::INTERNAL_SERVER_ERROR, detail)
+        .unwrap_or_else(|_| Err("Abbruch fehlgeschlagen".to_string()));
+    match result {
+        Ok(detail) => Json(json!({ "ok": true, "detail": detail })).into_response(),
+        Err(detail) => error_response(StatusCode::INTERNAL_SERVER_ERROR, detail),
     }
 }
 
@@ -2362,6 +2475,18 @@ pub async fn routine_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listener_settings_validate_and_keep_other_values() {
+        assert!(valid_listener_settings("192.168.1.20", 47821));
+        assert!(!valid_listener_settings("not-an-ip", 47821));
+        assert!(!valid_listener_settings("127.0.0.1", 8001));
+        assert!(!valid_listener_settings("127.0.0.1", 0));
+        let merged = merge_listener_settings(json!({"MiniLan":true,"ServiceAutoStart":false}), "127.0.0.1", 47821);
+        assert_eq!(merged["MiniLan"], true);
+        assert_eq!(merged["ServiceAutoStart"], false);
+        assert_eq!(merged["MainPort"], 47821);
+    }
 
     fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
         list.iter()

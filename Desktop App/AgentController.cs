@@ -34,15 +34,17 @@ internal sealed record MiniPing(
 
 /// <summary>
 /// Steuert den lokalen Rust-Dienst `pc-agent.exe`: Prozess starten/stoppen und
-/// HTTP-Aufrufe gegen `http://127.0.0.1:8000`. In der Oberflaeche heisst das
+/// HTTP-Aufrufe gegen den lokalen Service (Port aus `desktop-settings.json`,
+/// Neuanlage 47821, Altinstallation 8000). In der Oberflaeche heisst das
 /// immer "Service", der Dateiname bleibt technisch `pc-agent.exe`.
 ///
 /// Zusaetzlich kennt die Klasse den dauerhaft laufenden Mini-Agenten
-/// (`pc-mini-agent.exe`, Port 8001), der den Service auf Anforderung startet.
+/// (`pc-mini-agent.exe`, Port `PC_AGENT_MINI_PORT` bzw. 8001), der den Service
+/// auf Anforderung startet.
 /// </summary>
 internal sealed class AgentController
 {
-    public const int Port = 8000;
+    public int Port { get; private set; } = 8000;
 
     /// <summary>Port des Mini-Agenten (per `PC_AGENT_MINI_PORT` aenderbar).</summary>
     public static readonly int MiniPort = ResolvePort("PC_AGENT_MINI_PORT", 8001);
@@ -61,7 +63,7 @@ internal sealed class AgentController
     };
 
     /// <summary>Basis-URL des Service, passend zur eingestellten Bind-Adresse.</summary>
-    private Uri _serviceBase = BuildServiceBase("0.0.0.0");
+    private Uri _serviceBase = BuildServiceBase("0.0.0.0", 8000);
     private readonly HttpClient _mini = new()
     {
         BaseAddress = new Uri($"http://127.0.0.1:{MiniPort}/"),
@@ -91,12 +93,13 @@ internal sealed class AgentController
     /// Passt die HTTP-Basis an die Bind-Adresse an. `0.0.0.0`/`::`/leer werden
     /// als localhost angesprochen, eine eigene IP direkt.
     /// </summary>
-    public void SetServiceHost(string bindAddress)
+    public void SetServiceHost(string bindAddress, int port)
     {
-        _serviceBase = BuildServiceBase(bindAddress);
+        Port = port is > 0 and <= 65535 ? port : 8000;
+        _serviceBase = BuildServiceBase(bindAddress, Port);
     }
 
-    private static Uri BuildServiceBase(string bindAddress)
+    private static Uri BuildServiceBase(string bindAddress, int port)
     {
         string host = string.IsNullOrWhiteSpace(bindAddress) ? "127.0.0.1" : bindAddress.Trim();
         if (host is "0.0.0.0" or "::" or "*")
@@ -111,14 +114,14 @@ internal sealed class AgentController
 
         // Ungueltige/alten gespeicherten Bind-Adressen duerfen die App nicht
         // beim Start abstuerzen lassen: Fallback auf localhost.
-        var fallback = new Uri($"http://127.0.0.1:{Port}/");
-        if (!Uri.TryCreate($"http://{host}:{Port}/", UriKind.Absolute, out Uri? candidate))
+        var fallback = new Uri($"http://127.0.0.1:{port}/");
+        if (!Uri.TryCreate($"http://{host}:{port}/", UriKind.Absolute, out Uri? candidate))
         {
             return fallback;
         }
         // Nur eine reine http-Basis ohne Pfad/Query/Benutzerinfo akzeptieren.
         if (candidate.Scheme != Uri.UriSchemeHttp
-            || candidate.Port != Port
+            || candidate.Port != port
             || candidate.AbsolutePath != "/"
             || candidate.UserInfo.Length > 0
             || candidate.Query.Length > 0
@@ -300,7 +303,7 @@ internal sealed class AgentController
     /// Dienst). Der Windows-Dienst wird hier nie angefasst; er uebernimmt
     /// MiniLan-Aenderungen selbst aus `desktop-settings.json`.
     /// </summary>
-    public bool StopMini()
+    public async Task<bool> StopMiniAsync()
     {
         bool stopped = false;
         foreach (Process process in FindProcessesByName(MiniExeName, MiniExePath))
@@ -310,7 +313,16 @@ internal sealed class AgentController
                 try
                 {
                     process.Kill();
-                    process.WaitForExit(2000);
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    try
+                    {
+                        await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Prozess endet nicht rechtzeitig; wie bisher ohne Blockade weiter.
+                    }
+
                     stopped = true;
                 }
                 catch
@@ -343,7 +355,7 @@ internal sealed class AgentController
         {
             // Dienst installiert, antwortet aber nicht: Start versuchen
             // (braucht i. d. R. Adminrechte; scheitert das, bleibt der Dienst aus).
-            if (TryStartMiniService())
+            if (await TryStartMiniServiceAsync().ConfigureAwait(false))
             {
                 for (int attempt = 0; attempt < 10; attempt++)
                 {
@@ -383,7 +395,7 @@ internal sealed class AgentController
                 }
             }
 
-            return (false, "Mini-Agent antwortet nicht auf Port 8001.");
+            return (false, $"Mini-Agent antwortet nicht auf Port {MiniPort}.");
         }
         catch (Exception error)
         {
@@ -392,7 +404,7 @@ internal sealed class AgentController
     }
 
     /// <summary>`sc start pc-mini-agent` ohne Fenster; false bei Fehler/fehlenden Rechten.</summary>
-    private static bool TryStartMiniService()
+    private static async Task<bool> TryStartMiniServiceAsync()
     {
         try
         {
@@ -410,7 +422,16 @@ internal sealed class AgentController
                 return false;
             }
 
-            process.WaitForExit(4000);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            try
+            {
+                await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+
             return process.HasExited && process.ExitCode == 0;
         }
         catch
@@ -510,7 +531,7 @@ internal sealed class AgentController
     }
 
     /// <summary>Alle laufenden `pc-agent.exe` beenden.</summary>
-    public (bool Ok, string Message) Stop()
+    public async Task<(bool Ok, string Message)> StopAsync()
     {
         List<Process> processes = FindProcesses();
         if (processes.Count == 0)
@@ -525,7 +546,15 @@ internal sealed class AgentController
                 using (process)
                 {
                     process.Kill(entireProcessTree: true);
-                    process.WaitForExit(3000);
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    try
+                    {
+                        await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Prozess endet nicht rechtzeitig; wie bisher ohne Blockade weiter.
+                    }
                 }
             }
 

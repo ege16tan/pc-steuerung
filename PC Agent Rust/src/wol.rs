@@ -3,8 +3,11 @@
 
 use std::net::UdpSocket;
 
-/// Standard-Broadcast des Agenten (Env PC_WOL_BROADCAST im Python-Agent).
-pub const DEFAULT_BROADCAST: &str = "192.168.1.255";
+/// Standard-Broadcast des Agenten (und des Mini-Agenten): die begrenzte
+/// Broadcast-Adresse `255.255.255.255` funktioniert in jedem Subnetz, anders
+/// als eine subnetzgebundene Adresse wie `192.168.1.255`. Ueberschreibbar per
+/// `PC_WOL_BROADCAST`.
+pub const DEFAULT_BROADCAST: &str = "255.255.255.255";
 
 /// Parst eine MAC in 6 Bytes: Trenner "-" wird zu ":", Leerzeichen an den
 /// Enden werden entfernt (Paritaet zum Python-Agent).
@@ -41,9 +44,14 @@ pub fn send_wol(mac_bytes: &[u8; 6], port: u16, broadcast: &str) -> bool {
     matches!(result, Ok(sent) if sent == packet.len())
 }
 
-/// Broadcast-Adresse aus der Umgebung (wie der Python-Agent).
+/// Broadcast-Adresse aus der Umgebung (wie der Python-Agent). Leere oder nur
+/// aus Leerzeichen bestehende Werte fallen auf den Standard zurueck.
 pub fn configured_broadcast() -> String {
-    std::env::var("PC_WOL_BROADCAST").unwrap_or_else(|_| DEFAULT_BROADCAST.to_string())
+    std::env::var("PC_WOL_BROADCAST")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_BROADCAST.to_string())
 }
 
 #[cfg(test)]

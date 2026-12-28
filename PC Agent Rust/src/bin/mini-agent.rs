@@ -1,6 +1,6 @@
 //! pc-mini-agent: schlanker, dauerhaft laufender Hintergrund-Agent.
 //!
-//! Er startet den grossen Agenten (`pc-agent.exe`, Port 8000) nur auf
+//! Er startet den grossen Agenten (`pc-agent.exe`, Standardport 47821) nur auf
 //! Anforderung und bleibt selbst erreichbar, wenn der Service aus ist.
 //!
 //! Standard: bindet nur an `127.0.0.1:8001` (per `PC_AGENT_MINI_BIND` /
@@ -12,7 +12,7 @@
 //! - `GET  /mini/sensors`     -> Luefter/Temperaturen als JSON (nur localhost);
 //!   fuehrt `pc-sensors.exe` (LibreHardwareMonitor) als dauerhaften Kindprozess
 //!   und liefert dessen letzte Zeile (max. 15 s alt).
-//! - `POST /mini/start-main`  -> startet pc-agent.exe (Port 8000); optional
+//! - `POST /mini/start-main`  -> startet pc-agent.exe (konfigurierter Port); optional
 //!   `?bind=0.0.0.0` (ohne `bind` gilt `BindAddress` aus `desktop-settings.json`)
 //! - `POST /mini/stop-main`   -> beendet pc-agent.exe
 //! - `POST /wake?mac=...`     -> sendet ein UDP-Magic-Packet
@@ -134,6 +134,8 @@ impl LogonTracker {
 #[derive(Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(default)]
 struct DesktopSettingsFile {
+    #[serde(rename = "MainPort")]
+    main_port: Option<u16>,
     #[serde(rename = "BindAddress")]
     bind_address: String,
     #[serde(rename = "MiniLan")]
@@ -181,7 +183,9 @@ fn last_stop_fields() -> (String, bool) {
 }
 
 const PORT: u16 = 8001;
-const MAIN_PORT: u16 = 8000;
+const NEW_MAIN_PORT: u16 = 47821;
+/// So lange darf das `/mini/ping`-Ergebnis (`main_running`) gecacht werden.
+const MAIN_PING_CACHE: Duration = Duration::from_secs(1);
 const MAX_BODY: usize = 64 * 1024;
 /// Obergrenzen fuer Kopfzeilen (Schutz gegen langsame/riesige Header).
 const MAX_HEADER_LINES: usize = 64;
@@ -379,19 +383,70 @@ fn is_local(addr: &str) -> bool {
             .unwrap_or(false)
 }
 
+fn main_port() -> u16 {
+    let path = data_dir().join("desktop-settings.json");
+    let legacy_install = ["credentials.json", "device.json", "token.json"]
+        .iter()
+        .any(|name| data_dir().join(name).exists());
+    resolve_main_port(path.exists(), legacy_install, &desktop_settings())
+}
+
+fn resolve_main_port(settings_exist: bool, legacy_install: bool, settings: &DesktopSettingsFile) -> u16 {
+    settings.main_port.filter(|port| *port > 0).unwrap_or(if settings_exist || legacy_install { 8000 } else { NEW_MAIN_PORT })
+}
+
 fn main_running() -> bool {
-    // Zuerst der schnelle Port-Test (Standardfall 127.0.0.1:8000). Ist der
-    // Agent an eine eigene LAN-IP gebunden, antwortet localhost nicht; dann
-    // entscheidet die Prozessliste, damit kein zweiter Agent gestartet wird.
-    if TcpStream::connect_timeout(
-        &SocketAddr::from(([127, 0, 0, 1], MAIN_PORT)),
+    main_running_with_port(main_port())
+}
+
+fn main_running_with_port(port: u16) -> bool {
+    // Eine offene TCP-Verbindung allein kann ein fremder Dienst sein. Den
+    // Agenten nur bei passender Statusantwort als laufend behandeln.
+    if let Ok(mut stream) = TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
         Duration::from_millis(250),
-    )
-    .is_ok()
-    {
-        return true;
+    ) {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+        if stream.write_all(b"GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").is_ok() {
+            let mut response = String::new();
+            if stream.read_to_string(&mut response).is_ok() && is_main_response(&response) {
+                return true;
+            }
+        }
     }
     process_exists("pc-agent.exe")
+}
+
+fn is_main_response(response: &str) -> bool {
+    response.starts_with("HTTP/1.1 200")
+        && response.contains("\"pending_shutdown\"")
+        && response.contains("\"device_name\"")
+}
+
+/// Kurzer Cache fuer den teuren Ping-Check (TCP /status bzw. tasklist).
+/// `/mini/start-main` und `/mini/stop-main` nutzen weiter den ungecachten
+/// Check und leeren den Cache nach Erfolg.
+static MAIN_RUNNING_CACHE: Mutex<Option<(Instant, u16, bool)>> = Mutex::new(None);
+
+fn main_running_cached(port: u16) -> bool {
+    if let Ok(guard) = MAIN_RUNNING_CACHE.lock() {
+        if let Some((at, cached_port, running)) = *guard {
+            if cached_port == port && at.elapsed() < MAIN_PING_CACHE {
+                return running;
+            }
+        }
+    }
+    let running = main_running_with_port(port);
+    if let Ok(mut guard) = MAIN_RUNNING_CACHE.lock() {
+        *guard = Some((Instant::now(), port, running));
+    }
+    running
+}
+
+fn invalidate_main_running_cache() {
+    if let Ok(mut guard) = MAIN_RUNNING_CACHE.lock() {
+        *guard = None;
+    }
 }
 
 #[cfg(windows)]
@@ -656,8 +711,9 @@ fn start_main(bind: Option<&str>, webui: Option<bool>) -> Result<bool, StartErro
         ));
     };
 
+    let port = main_port();
     let mut overrides: Vec<(String, String)> =
-        vec![("PC_AGENT_PORT".to_string(), MAIN_PORT.to_string())];
+        vec![("PC_AGENT_PORT".to_string(), port.to_string())];
     // Bind-Adresse: Parameter hat Vorrang, sonst die Einstellung der
     // Desktop-App, sonst der Agent-Default (0.0.0.0).
     let bind_setting = bind
@@ -1043,17 +1099,14 @@ fn helper_exe(name: &str) -> Option<PathBuf> {
 /// Startet `pc-sensors.exe` einmalig als dauerhaften Kindprozess und liest
 /// dessen JSON-Zeilen in den Zwischenspeicher. Der Helfer oeffnet LHM nur einmal
 /// und aktualisiert alle 2 s; so kostet eine Abfrage keine Prozessstarts.
-fn ensure_sensor_helper(guard: &mut SensorHelper) -> Result<(), String> {
+fn ensure_sensor_helper(guard: &mut SensorHelper, exe: &Path) -> Result<(), String> {
     if let Some(child) = guard.child.as_mut() {
         match child.try_wait() {
             Ok(None) => return Ok(()),
             _ => guard.child = None,
         }
     }
-    let Some(exe) = helper_exe(SENSOR_HELPER) else {
-        return Err("Sensorhelfer pc-sensors.exe fehlt neben pc-mini-agent.exe".to_string());
-    };
-    let mut command = Command::new(&exe);
+    let mut command = Command::new(exe);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1131,9 +1184,9 @@ fn sensors_status_error(detail: &str) -> (&'static str, String) {
 /// Liefert die letzte frische Helferzeile oder wartet beim ersten Aufruf kurz
 /// auf den Start (LHM braucht ~1 s).
 fn sensors_response() -> (&'static str, String) {
-    if helper_exe(SENSOR_HELPER).is_none() {
+    let Some(helper) = helper_exe(SENSOR_HELPER) else {
         return sensors_status_error("Sensorhelfer pc-sensors.exe fehlt neben pc-mini-agent.exe");
-    }
+    };
     let deadline = Instant::now() + SENSOR_FIRST_WAIT;
     loop {
         let mut error: Option<String> = None;
@@ -1144,7 +1197,7 @@ fn sensors_response() -> (&'static str, String) {
                     return ("200 OK", body.clone());
                 }
             }
-            if let Err(err) = ensure_sensor_helper(&mut guard) {
+            if let Err(err) = ensure_sensor_helper(&mut guard, &helper) {
                 error = Some(err);
             }
             if let Some((body, at)) = guard.latest.as_ref() {
@@ -1306,21 +1359,22 @@ fn authorized(local: bool, csrf_ok: bool, auth_header: &str, peer: Option<IpAddr
     };
     let now = Instant::now();
     {
-        let failures = auth_failures().lock().unwrap_or_else(|e| e.into_inner());
+        let mut failures = auth_failures().lock().unwrap_or_else(|e| e.into_inner());
         if auth_blocked(&failures, ip, now) {
             return false;
         }
+        // Versuch VOR dem teuren PBKDF2 zaehlen, damit parallele Anfragen das
+        // Limit nicht umgehen koennen; bei Erfolg wird der Eintrag geloescht.
+        record_auth_failure(&mut failures, ip, now);
     }
     let ok = load_credentials()
         .filter(Credentials::is_usable)
         .and_then(|credentials| check_basic_role(&credentials, auth_header))
         .map(|role| is_admin(&role))
         .unwrap_or(false);
-    let mut failures = auth_failures().lock().unwrap_or_else(|e| e.into_inner());
     if ok {
+        let mut failures = auth_failures().lock().unwrap_or_else(|e| e.into_inner());
         failures.remove(&ip);
-    } else {
-        record_auth_failure(&mut failures, ip, now);
     }
     ok
 }
@@ -1409,11 +1463,12 @@ fn route(
     match (method, path) {
         ("GET", "/mini/ping") => {
             let (last_stop_seconds, last_stop_remote) = last_stop_fields();
+            let port = main_port();
             let body = format!(
                 r#"{{"app":"pc-steuerung-mini","version":"{}","main_running":{},"main_port":{},"last_stop_seconds":{},"last_stop_remote":{},"service":{}}}"#,
                 env!("CARGO_PKG_VERSION"),
-                main_running(),
-                MAIN_PORT,
+                main_running_cached(port),
+                port,
                 last_stop_seconds,
                 last_stop_remote,
                 SERVICE_MODE.load(Ordering::SeqCst)
@@ -1437,6 +1492,7 @@ fn route(
             let webui = query.get("webui").and_then(|value| parse_enabled(value));
             match start_main(bind, webui) {
                 Ok(started) => {
+                    invalidate_main_running_cache();
                     log(&format!("start-main: gestartet={started}"));
                     (
                         "200 OK",
@@ -1470,6 +1526,7 @@ fn route(
                     if stopped {
                         record_stop(!local);
                     }
+                    invalidate_main_running_cache();
                     log(&format!(
                         "stop-main: beendet={stopped} remote={}",
                         !local
@@ -1647,6 +1704,9 @@ fn run_service_worker() {
     let mut settings = DesktopSettingsFile::default();
     let mut last_bind_error: Option<String> = None;
     let mut logon = LogonTracker::default();
+    let mut settings_retry_at: Option<Instant> = None;
+    let mut session_checked_at: Option<Instant> = None;
+    let mut cached_session: Option<u32> = None;
 
     while !SERVICE_STOP_FLAG.load(Ordering::SeqCst) {
         // Einstellungen beobachten (mtime): die Desktop-App schreibt als
@@ -1655,19 +1715,32 @@ fn run_service_worker() {
         let mtime = fs::metadata(&path)
             .and_then(|meta| meta.modified())
             .ok();
-        if settings_stamp != Some(mtime) {
-            settings_stamp = Some(mtime);
+        let retry_due = settings_retry_at
+            .map(|at| Instant::now() >= at)
+            .unwrap_or(true);
+        if settings_stamp != Some(mtime) && retry_due {
             // Halb geschriebene/kurzzeitig gesperrte Datei nicht als Defaults
-            // deuten: bei Lesefehler bleibt der letzte gueltige Stand, bis ein
-            // neuer mtime-Stempel einen erneuten Versuch ausloest.
+            // deuten: bei Lesefehler bleibt der letzte gueltige Stand. Der
+            // mtime-Stempel wird erst NACH erfolgreichem Lesen uebernommen,
+            // damit es (hoechstens 1x pro Sekunde) erneut versucht wird.
             match fs::read_to_string(&path) {
                 Ok(text) => {
                     if let Ok(parsed) = serde_json::from_str::<DesktopSettingsFile>(&text) {
                         settings = parsed;
+                        settings_stamp = Some(mtime);
+                        settings_retry_at = None;
+                    } else {
+                        settings_retry_at = Some(Instant::now() + Duration::from_secs(1));
                     }
                 }
-                Err(_) if !path.exists() => settings = DesktopSettingsFile::default(),
-                Err(_) => {}
+                Err(_) if !path.exists() => {
+                    settings = DesktopSettingsFile::default();
+                    settings_stamp = Some(mtime);
+                    settings_retry_at = None;
+                }
+                Err(_) => {
+                    settings_retry_at = Some(Instant::now() + Duration::from_secs(1));
+                }
             }
         }
 
@@ -1712,7 +1785,16 @@ fn run_service_worker() {
         }
 
         // Anmeldung beobachten: genau einmal je neu angemeldeter Sitzung.
-        match active_console_session() {
+        // `active_console_session` fragt das Benutzer-Token ab
+        // (WTSQueryUserToken); deshalb hoechstens einmal pro Sekunde pruefen.
+        if session_checked_at
+            .map(|at| at.elapsed() >= Duration::from_secs(1))
+            .unwrap_or(true)
+        {
+            cached_session = active_console_session();
+            session_checked_at = Some(Instant::now());
+        }
+        match cached_session {
             Some(session_id) => {
                 if logon.update(Some(session_id)) && settings.service_auto_start {
                     match start_main(None, None) {
@@ -1732,7 +1814,9 @@ fn run_service_worker() {
             }
         }
 
-        std::thread::sleep(Duration::from_millis(25));
+        // 100 ms statt 25 ms: deutlich weniger Wakeups; HTTP-Anfragen warten
+        // hoechstens 100 ms auf Annahme.
+        std::thread::sleep(Duration::from_millis(100));
     }
     report_service_status(SERVICE_STOP_PENDING, 0, 1, 5000);
     stop_sensor_helper();
@@ -1867,8 +1951,9 @@ mod tests {
     #[test]
     fn desktop_settings_werden_gelesen() {
         let settings = parse_desktop_settings(
-            r#"{"AutoStart":true,"MiniAgentAutoStart":true,"WebUiEnabled":true,"BindAddress":"192.168.1.50","MiniLan":true,"ServiceAutoStart":true}"#,
+            r#"{"AutoStart":true,"MiniAgentAutoStart":true,"WebUiEnabled":true,"BindAddress":"192.168.1.50","MiniLan":true,"ServiceAutoStart":true,"MainPort":47821}"#,
         );
+        assert_eq!(settings.main_port, Some(47821));
         assert_eq!(settings.bind_address, "192.168.1.50");
         assert!(settings.mini_lan);
         assert!(settings.service_auto_start);
@@ -1878,6 +1963,17 @@ mod tests {
         assert!(!broken.mini_lan);
         assert!(!broken.service_auto_start);
         assert!(broken.bind_address.is_empty());
+        assert_eq!(resolve_main_port(false, false, &broken), 47821);
+        assert_eq!(resolve_main_port(false, true, &broken), 8000);
+        assert_eq!(resolve_main_port(true, false, &broken), 8000);
+        assert_eq!(resolve_main_port(true, false, &settings), 47821);
+    }
+
+    #[test]
+    fn mini_port_probe_ignores_unrelated_listener() {
+        assert!(is_main_response("HTTP/1.1 200 OK\r\n\r\n{\"pending_shutdown\":0,\"device_name\":\"PC\"}"));
+        assert!(!is_main_response("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pc-steuerung-mini\"}"));
+        assert!(!is_main_response("HTTP/1.1 404 Not Found\r\n\r\n{}"));
     }
 
     #[test]
@@ -2034,7 +2130,7 @@ mod tests {
         ];
         let overrides = vec![
             ("localappdata".to_string(), r"C:\Anders".to_string()),
-            ("PC_AGENT_PORT".to_string(), "8000".to_string()),
+            ("PC_AGENT_PORT".to_string(), "47821".to_string()),
         ];
         let merged = merge_environment(base, &overrides);
         assert_eq!(

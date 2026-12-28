@@ -82,8 +82,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -222,10 +223,14 @@ fun parseChatMessages(body: String): ChatMessages? {
     }.getOrNull()
 }
 
+/** Formatierer fuer Uhrzeiten in Chat-Nachrichten (thread-sicher, einmal gebaut). */
+private val CHAT_TIME_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+
 /** Zeitstempel als "HH:mm" in der Geraetezeitzone; 0 oder negativ ergibt "". */
 fun chatTimeText(timeMs: Long): String {
     if (timeMs <= 0L) return ""
-    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timeMs))
+    return Instant.ofEpochMilli(timeMs).atZone(ZoneId.systemDefault()).format(CHAT_TIME_FORMATTER)
 }
 
 /**
@@ -367,17 +372,6 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
         }
     }
 
-    // Sanft atmender Live-Punkt, solange die Abfrage erfolgreich ist.
-    val livePulse by rememberInfiniteTransition(label = "chatLivePulse").animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "chatLivePulseAlpha",
-    )
-
     val canSend = input.isNotBlank() && !sending && current != null
     val sendLabel = stringResource(R.string.chat_send)
     val sendingLabel = stringResource(R.string.chat_sending)
@@ -427,36 +421,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                 } else {
                     Spacer(modifier = Modifier.weight(1f))
                 }
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = if (live) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (live) MaterialTheme.colorScheme.primary.copy(alpha = livePulse)
-                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (working) R.string.chat_live_working else R.string.chat_live_short
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (live) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                ChatLiveBadge(live = live, working = working)
             }
             if (sessions.isNotEmpty()) {
                 LazyRow(
@@ -525,7 +490,8 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                     ) {
                         itemsIndexed(
                             items = messages,
-                            key = { _, message -> "${message.seq}:${message.role}:${message.time}" },
+                            // Index als Fallback gegen doppelte Schluessel (fehlende seq/time = 0).
+                            key = { index, message -> "$index:${message.seq}:${message.role}:${message.time}" },
                         ) { _, message ->
                             ChatMessageRow(message, Modifier.animateItem())
                         }
@@ -634,6 +600,59 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Live-Anzeige im Chat-Kopf. Die Pulse-Animation laeuft nur, solange [live]
+ * true ist, und wird im graphicsLayer gelesen - so wird der ChatScreen nicht
+ * in jedem Animationsframe neu zusammengesetzt.
+ */
+@Composable
+private fun ChatLiveBadge(live: Boolean, working: Boolean) {
+    val dotModifier = if (live) {
+        val pulse = rememberInfiniteTransition(label = "chatLivePulse").animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "chatLivePulseAlpha",
+        )
+        Modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = pulse.value }
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary)
+    } else {
+        Modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = 0.5f }
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.outline)
+    }
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = if (live) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = dotModifier)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(
+                    if (working) R.string.chat_live_working else R.string.chat_live_short
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (live) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -842,6 +861,9 @@ internal fun parseChatMarkdownBlocks(text: String): List<ChatMarkdownBlock> {
     return blocks
 }
 
+/** Ueberschriften-Muster fuer Chat-Markdown (einmal gebaut statt je Nachricht). */
+private val CHAT_HEADING_REGEX = Regex("^(#{1,4})\\s+")
+
 /** Einfache Inline-Auszeichnung: **fett**, `code`, [Text](URL), # Ueberschriften, Listen. */
 internal fun buildChatMarkdown(text: String, codeColor: Color, codeBackground: Color?, linkColor: Color): AnnotatedString {
     val builder = AnnotatedString.Builder()
@@ -899,10 +921,9 @@ internal fun buildChatMarkdown(text: String, codeColor: Color, codeBackground: C
             }
         }
     }
-    val headingRegex = Regex("^(#{1,4})\\s+")
     text.split('\n').forEachIndexed { index, line ->
         if (index > 0) builder.append('\n')
-        val heading = headingRegex.find(line)
+        val heading = CHAT_HEADING_REGEX.find(line)
         val trimmed = line.trimStart()
         when {
             heading != null -> {

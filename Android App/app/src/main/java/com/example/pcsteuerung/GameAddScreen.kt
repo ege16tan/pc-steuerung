@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -53,7 +55,6 @@ internal fun GameAddScreen(
     var exe by remember { mutableStateOf("") }
     var rating by remember { mutableIntStateOf(0) }
     var browsing by remember { mutableStateOf(false) }
-    val stars = preferences.getBoolean("show_stars", true)
 
     BackHandler { onBack() }
     Column(
@@ -64,9 +65,15 @@ internal fun GameAddScreen(
         OutlinedButton(onClick = onScan, enabled = !busy && !scanning, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (scanning) "Suche läuft …" else "Spiele suchen")
         }
-        games.filter { !it.isManual }.forEach { game ->
-            TextButton(onClick = { name = game.name; exe = game.exe }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(game.name)
+        val scannedGames = remember(games) { games.filter { !it.isManual } }
+        if (scannedGames.isNotEmpty()) {
+            // Lazy: bei vielen Funden werden nur die sichtbaren Zeilen komponiert.
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
+                items(scannedGames) { game ->
+                    TextButton(onClick = { name = game.name; exe = game.exe }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(game.name)
+                    }
+                }
             }
         }
         Text("Oder Programmdatei auf dem PC angeben", style = MaterialTheme.typography.titleMedium)
@@ -82,7 +89,7 @@ internal fun GameAddScreen(
                 FilterChip(
                     selected = rating == value,
                     onClick = { rating = if (rating == value) 0 else value },
-                    label = { Text(if (!stars) "$value" else if (value <= rating) "★" else "☆") },
+                    label = { Text(if (!preferences.getBoolean("show_stars", true)) "$value" else if (value <= rating) "★" else "☆") },
                     modifier = Modifier.semantics { contentDescription = description },
                 )
             }

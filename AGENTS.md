@@ -44,7 +44,7 @@ Status).
 - Die frühere Python-Version liegt archiviert unter
   https://github.com/ege16tan/pc-steuerung-python und wird nicht mehr gepflegt.
 - **Dokumentation:** Einstieg ist `docs/README.md`; laufende Übersichten sind
-  `Readme.md`, `ROADMAP.md`, `SECURITY.md` und `docs/planung-webui.md`. Historische
+  `README.md`, `ROADMAP.md`, `SECURITY.md` und `docs/planung-webui.md`. Historische
   Release-Notizen und ADRs bleiben unter `docs/`.
 
 ## Befehle
@@ -69,7 +69,7 @@ Status).
   Einen In-App-Updater der Desktop-App gibt es bewusst nicht.
 - **Debug/Notfall (alt, bleibt vorerst):** `scripts\start-agent.bat` (Agent + PowerShell-Tray),
   `scripts\start-agent-debug.bat` (sichtbare Konsole + `agent.log` live),
-  `scripts\start-tray.bat`. Web-UI: `http://127.0.0.1:8000/`.
+  `scripts\start-tray.bat`. Web-UI: `http://127.0.0.1:47821/`.
 - Desktop-Symbol: `scripts\create-desktop-shortcut.ps1` legt „PC Steuerung" auf dem
   Desktop an (Ziel: die Desktop-App, kein PowerShell). Icon: `assets\app.ico` in der
   Desktop-App bzw. `scripts\build-icon.ps1` (rendert `assets\PC Steuerung.ico`).
@@ -78,6 +78,14 @@ Status).
   und `docs/decisions/`, Planung in `docs/planung.md`, offene Web-UI-Punkte in
   `docs/planung-webui.md`, Kachel-Rework-Phasen in `docs/planung-kachel-rework.md`,
   Release-Notizen in `docs/releases/`.
+- **Haupt-Port:** Standard ist `47821` (Web-UI `http://127.0.0.1:47821/`).
+  Bestehende Installationen ohne `desktop-settings.json` (Datei `credentials.json`,
+  `device.json` oder `token.json` vorhanden) behalten `8000`; `PC_AGENT_PORT`
+  ueberschreibt den Port. `GET/POST /listener-settings` (nur lokal; POST nur
+  `admin` mit CSRF) lesen bzw. setzen `BindAddress`/`MainPort` in
+  `desktop-settings.json` – ein Neustart ist fuer die Uebernahme noetig
+  (`restart_required` zeigt echte Abweichungen vom laufenden Server). Der
+  Haupt-Port darf nicht gleich `PC_AGENT_MINI_PORT` (Default `8001`) sein.
 - `PC_AGENT_TOKEN` (Fallback-Schutz, bleibt kompatibel; leer = Open-Modus nur bei localhost).
 - `PC_AGENT_BIND` (Default `0.0.0.0`) = Bind-Adresse des Servers: `0.0.0.0` (LAN),
   `127.0.0.1` (nur PC) oder eine eigene gueltige IP. In der Desktop-App unter
@@ -91,9 +99,10 @@ Status).
   `desktop-settings.json` (`true` -> `0.0.0.0`). Fuer LAN-Zugriff bewusst
   freigeben; schreibende Remote-Aufrufe brauchen dann eine `admin`-Anmeldung
   aus `credentials.json`.
-- `PC_WOL_BROADCAST` (Default `192.168.1.255`) = Broadcast-Ziel für `/wake`.
+- `PC_WOL_BROADCAST` (Default `255.255.255.255`) = Broadcast-Ziel für `/wake`
+  (gilt für den Haupt- und den Mini-Agenten).
 - `PC_AGENT_CORS` (Default leer) = Komma-getrennte Origins, die die Geräteliste im
-  Browser lesen dürfen (z. B. `http://192.168.x.x:8000`). Leer = kein CORS; `*`
+  Browser lesen dürfen (z. B. `http://192.168.x.x:47821`). Leer = kein CORS; `*`
   gibt es bewusst nicht.
 - Tray-Steuerung: `scripts\start-tray.bat` (Web-UI öffnen, Agent starten/stoppen).
   Nur eine Tray-Instanz gleichzeitig (Mutex `Local\PCSteuerungTray`).
@@ -106,13 +115,15 @@ Status).
 - Endpunkte: `GET /status`, `GET /metrics`, `GET /sensors`, `POST /clean-memory`,
   `POST /shutdown?delay=`, `POST /abort`, `POST /hibernate`,
   `POST /power-plan`, `POST /wake?mac=&port=`, `GET /auto-logon`, `POST /auto-logon`,
+  `POST /auto-logon/setup-task`,
   `GET /events`, `GET /log?lines=`,
   `GET /events/stream` (SSE), `GET /users`, `POST /users`, `DELETE /users/{user}`,
   `GET /routines`, `POST /routines`, `DELETE /routines/{id}`, `POST /routines/{id}/run`,
   `GET /routine-templates`,
   `GET /ping`, `GET /setup-status`, `GET /pairing-info`, `GET /pairing-qr.svg`,
   `POST /setup`, `GET /` (Web-UI-Gerüst),
-  `GET /app.css`, `GET /app.js`, `POST /webui?enabled=`,
+  `GET /app.css`, `GET /app.js`, `GET /apps`, `GET /apps/data`,
+  `GET /listener-settings`, `POST /listener-settings`, `POST /webui?enabled=`,
   `GET /plugins`, `POST /plugins/{id}/start?game=&auto=`, `POST /plugins/{id}/stop`,
   `POST /plugins/{id}/autostart?enabled=1|0`,
   `GET /plugins/{id}/output?lines=`, `GET /plugins/{id}/bundle`,
@@ -121,8 +132,8 @@ Status).
   `GET /plugins/{id}/settings`, `POST /plugins/{id}/settings`,
   `GET /plugin-catalog`, `GET /plugin-bundles`, `GET /plugin-bundles/{id}`, `POST /plugin-catalog/refresh`,
   `POST /plugins/{id}/install`, `DELETE /plugins/{id}`,
-  `GET /games`, `POST /games/scan`, `GET /game-config`, `POST /game-config`,
-  `GET /steam`, `GET /downloads`, `GET /warnings`, `POST /warnings`.
+  `GET /games`, `POST /games/scan`, `GET /games/browse`, `GET /game-config`, `POST /game-config`,
+  `GET /warnings`, `POST /warnings`.
 - **Mini-Agent** (`src/bin/mini-agent.rs`, Port 8001): `GET /mini/ping` (liefert
   `main_running`, `main_port`, `last_stop_seconds`/`last_stop_remote` sowie
   `service` = laeuft als Windows-Dienst),
@@ -162,8 +173,9 @@ Status).
   laufen bis zum manuellen Stop oder Dienstende; ein automatisches Idle-Beenden gibt
   es nicht mehr (`idle_timeout_s` bleibt nur aus Kompatibilität im Manifest/Paket).
   Verzeichnis: `<Datenordner>\plugins\<id>` (Datenordner hat Vorrang vor `<EXE>\plugins`).
-  Feste eingebaute PC-Apps sind `game-optimizer`, `system-monitor`, `steam-millennium`
-  und `millennium-live`. `ensure_builtins` legt fehlende Apps an, aktualisiert ältere
+  Feste eingebaute PC-Apps sind `game-optimizer` und `system-monitor` (die früheren
+  Steam-Apps `steam-millennium`/`millennium-live` sind entfernt; alte Dateien im
+  Datenordner werden nicht automatisch gelöscht). `ensure_builtins` legt fehlende Apps an, aktualisiert ältere
   builtin-Versionen und stellt frühere nicht-builtin-Installationen derselben ID auf
   builtin um; `settings.json`/`data.json` bleiben erhalten. Builtin-Apps sind nicht
   löschbar (`DELETE /plugins/{id}` verweigert das Entfernen).
@@ -176,32 +188,31 @@ Status).
   Pakete sind JSON (`plugin.json` + Dateien). **Plugin-Store** (Phase P1, 20.12.2026;
   nur noch interner Paket-Store ohne Marktplatz-Bedienung):
   `<Datenordner>\plugin-store\plugin-bundles.json` (Index: `catalogVersion` 2, `source` `pc-local`,
-  `synced_at`, `plugins[]` mit `sha256`/`file`/`builtin`) plus `<id>.json` je Paket. Die vier Pakete aus
-  `plugin-catalog/` sind per `include_str!` eingebettet und beim Start (`jsplugins::seed_store`, idempotent,
+  `synced_at`, `plugins[]` mit `sha256`/`file`/`builtin`) plus `<id>.json` je Paket. Die zwei eingebauten
+  Pakete (`game-optimizer.json`, `system-monitor.json`) sind per `include_str!` eingebettet (einzige
+  Quelle in `SEED_PACKAGES`, auch für `ensure_builtins`) und beim Start (`jsplugins::seed_store`, idempotent,
   aus `main.rs`) geseedet, wenn Paket/Index fehlt, kaputt ist oder die eingebaute Version neuer ist.
   `GET /plugin-catalog`/`GET /plugin-bundles` liefern den Store ohne Netz, `GET /plugin-bundles/{id}` das Paket;
   Install und Update nutzen den Store (SHA-256 und Bundle-ID werden geprüft). `POST /plugin-catalog/refresh`
   (WriteAuth, nur manuell) lädt `CATALOG_URL` nach Prüfung in den Store, bei Fehler unverändert.
   GitHub ist nie Voraussetzung. Ausgabe-Ringpuffer
   300 Zeilen, Ergebniszeilen mit `>` landen zusätzlich im Journal.
-- **Steam + Millennium (18.11.2026, Feinschliff 19.11.2026, Vereinfachung 29.11.2026):**
-  `src/steam.rs` liest read-only die Steam-Installation (Registry
-  `HKCU\Software\Valve\Steam`, Fallback-Pfade), `steamapps\libraryfolders.vdf` und
-  `steamapps\appmanifest_*.acf` (`StateFlags`, `Name`). Die Anzeige ist **minimal**:
-  nur `downloading` + `app_name` bzw. `downloads[].name` – Tempo, Restzeit,
-  Fortschritt und Byte-Werte sind entfernt. `tasklist`-Prüfung 10 s gecacht.
-  Millennium wird nur **erkannt** (`<Steam>\millennium` bzw. `<Steam>\plugins\*.json`),
-  nichts installiert. Neue Endpunkte `GET /steam`, `GET /downloads`; neue
-  Plugin-Freigabe `steam` → `pc.steam()`. Die Pakete
-  `plugin-catalog/steam-millennium.json` (v3) und `millennium-live.json` sind
-  feste eingebaute PC-Apps; Doku `plugin-catalog/README.md`, Vorlage
-  `scripts/new-plugin.ps1`.
+- **Steam + Millennium (entfernt):** Die frühere Steam-/Millennium-Integration
+  (18.11.–29.11.2026) wurde am 28.12.2026 aus Agent, Web-UI, Android und dem
+  eingebauten Paketkatalog entfernt: kein `src/steam.rs`, keine Endpunkte
+  `GET /steam`/`GET /downloads`, keine Plugin-Freigabe `steam`, keine
+  Steam-Store-Metadaten oder Cover-Abfragen. Die Spiele-Suche (`src/games.rs`)
+  liest weiter Steam-, Epic-, GOG- und eigene Ordner (Alt-Migration „Steam“ →
+  „Bibliothek“ bleibt). Gespeicherte `download_done`-Routinen bleiben erhalten,
+  lösen aber nicht mehr aus; frühere Steam-PC-App-Daten werden nicht
+  automatisch gelöscht. Vorlage für neue Pakete: `scripts/new-plugin.ps1`,
+  Doku `plugin-catalog/README.md`.
 - **Android-UI (18.11.2026):** Start ist ein Kachel-Raster (`HomeScreen`,
   `LazyVerticalGrid` 2 Spalten), jede Kachel öffnet eine Aktionsseite (eigener
   `Route`-State + `BackHandler`, keine Navigation-Bibliothek). `LiveStatus.kt`
   bringt den Foreground-Service `LiveStatusService` (ONGOING-Progress-Notification
-  für Steam-Download mit Spielname, Shutdown-Countdown mit „Abbrechen“,
-  Startphase); der Countdown tickt lokal im Sekundentakt, der Agent wird alle 3 s
+  für Shutdown-Countdown mit „Abbrechen“ und Startphase; die frühere
+  Steam-Download-Anzeige ist entfernt); der Countdown tickt lokal im Sekundentakt, der Agent wird alle 3 s
   gefragt. Android 16 nutzt `Notification.ProgressStyle` + `setShortCriticalText`
   mit `POST_PROMOTED_NOTIFICATIONS` (Now Bar), ältere Versionen bekommen denselben
   Inhalt als normale Progress-Notification. Texte in
@@ -272,8 +283,8 @@ Status).
   Plugin-Ausgabezeilen kommen sofort als Event `plugin-output` mit `{id, output}`
   (`push_line` verteilt den Ringpuffer). Die UI nutzt SSE live und schaltet die
   jeweiligen Takt-Fallbacks (Sensoren 5 s, Plugin-Ausgabe 3 s) nur ohne SSE ein;
-  ein 20-s-Heartbeat (`GET /plugins/{id}/output?lines=1`) bleibt für ältere
-  Agenten erhalten; seit 27.12.2026 gibt es keinen Idle-Timeout mehr. Geräteliste im Browser
+  einen 20-s-Heartbeat für ältere Agenten gibt es nicht mehr; seit 27.12.2026 gibt es
+  keinen Idle-Timeout (Laufzeit seit v0.24.1 entfernt). Geräteliste im Browser
   (localStorage `pcDevices`/`pcActiveDevice`, fremde
   Agenten brauchen `PC_AGENT_CORS`), Rollen `admin`/`viewer` in `credentials.json`
   (`users`-Liste, `WriteAuth` → 403 für viewer; Kachel „Benutzer & Rechte“).
@@ -284,8 +295,8 @@ Status).
   bearbeiten mit `POST /warnings`, aktive und ausgelöste Warnungen, Takt 30 s),
   Routinen (Ereignis-Auslöser, Bedingungen, Schritte mit Wartezeit, `next_run`,
   Verlauf, Vorlagen aus `GET /routine-templates`), PC-Apps (Karten mit An/Aus und
-  Auto-Start, Detail mit Ausgabe/Einstellungen, Werkzeuge Steam-Detail und
-  Spiel-Verwaltung mit Ausblenden/Kill-Liste/eigenen Spielen), Log, Einstellungen.
+  Auto-Start, Detail mit Ausgabe/Einstellungen, Werkzeuge Spiel-Verwaltung mit
+  Ausblenden/Kill-Liste/eigenen Spielen; das frühere Steam-Detail ist entfernt), Log, Einstellungen.
   Polling alle 2 s (Live-Modus aus), Status/Plan/Timer/Ereignisse/Verlauf und die
   Game-Kachel (Auswahl, Start, Stop, Scan).
   CPU/RAM kommen aus `GET /metrics` (erste Antwort `cpu_percent: null`, weil zwei
@@ -325,16 +336,19 @@ Status).
 - **Plugin-Idle-Timeout (Phase D2, 23.11.2026; seit 27.12.2026 deaktiviert):**
   Manifest-/Paketfeld `idle_timeout_s` bleibt aus Kompatibilität erhalten, wird beim
   Start aber ignoriert (Laufzeitwert `0`). Laufende PC-Apps werden nicht mehr
-  automatisch beendet; sie laufen bis zum manuellen Stop oder Dienstende. `idle_loop`
-  bleibt ohne Wirkung.
+  automatisch beendet; sie laufen bis zum manuellen Stop oder Dienstende. Die
+  frühere Laufzeitprüfung (`idle_loop`/`last_seen`) ist seit v0.24.1 entfernt.
 - **Einschalten per Routine gibt es bewusst nicht:** Der Agent läuft nur, wenn der
   PC an ist; WoL bräuchte ein zweites Gerät oder einen RTC-Wake-Timer.
 - **Game Optimization:** JavaScript-Plugin `game-optimizer` (siehe oben), Quelltext
-  im Agenten (`GAME_OPTIMIZER_JS` in `jsplugins.rs`), Windows-Helfer in
+  im eingebetteten Paket `plugin-catalog/game-optimizer.json` (eingebunden über
+  `SEED_PACKAGES` in `jsplugins.rs`), Windows-Helfer in
   `src/optimize.rs`. Energieplan -> Hoechstleistung, Kill-Liste schliessen,
   Arbeitsspeicher bereinigen (Working Sets + Standby-Liste, Admin fuer Standby),
   Spiel-Prioritaet; auf `stop` wird der vorherige Energieplan zurueckgesetzt.
-  Das alte EXE-Programm `src/bin/game-optimizer.rs` bleibt als Referenz/Notfall.
+  Das alte EXE-Programm `src/bin/game-optimizer.rs` bleibt als Referenz/Notfall,
+  wird aber seit v0.24.1 nicht mehr automatisch mitgebaut (`autobins = false` in
+  `Cargo.toml`; gebaut werden nur `pc-agent` und `pc-mini-agent`).
   Web-UI-Tab „Game Optimization“. Spiele-Scan (`src/games.rs`) liest Steam, Epic,
   GOG und eigene Ordner. `GET /games` liefert je Spiel `hidden` und mischt manuelle
   Spiele aus `game-config.json` (`hidden`/`custom`) ein; ausgeblendete Eintraege
@@ -390,8 +404,8 @@ Status).
   `autologon`, ein Eintrag je Profil). Details:
   `docs/decisions/ADR-002-windows-auto-logon.md`.
 - Plan-/Status-Quelle: `docs/planung.md`.
-- Android-Marktplatz (ab v0.6.0): Basis (An/Aus, Status, Ruhezustand, Energieplan)
-  bleibt immer drin; Zusatz-Features sind Module (`Modules.kt`: Datenmodell, Katalog-Parsing,
+- Android-Marktplatz (ab v0.6.0; seit 27.12.2026 entfernt, nur noch Historie): Basis (An/Aus, Status,
+  Ruhezustand, Energieplan) bleibt immer drin; Zusatz-Features sind Module (`Modules.kt`: Datenmodell, Katalog-Parsing,
   `ModuleStore`, `SUPPORTED_MODULES`). Remote-Katalog:
   `module-catalog/modules.json` im Repo (raw.githubusercontent.com), lokaler Fallback
   bei offline. Installierte Modul-IDs: SharedPreferences `"settings"`,
@@ -418,7 +432,7 @@ Status).
 - Deutsche UI-Strings/Kommentare (teilweise ASCII-Transliteration, z. B. „Pruefung", „fuer").
 - Windows: **GUI jetzt in der Desktop-App** (`Desktop App/`, Fenster + Tray in einer
   EXE). Der Rust-Agent läuft unabhängig davon im Hintergrund; die Web-UI
-  (`http://127.0.0.1:8000/`) bleibt als Zweitzugang.
+  (`http://127.0.0.1:47821/`) bleibt als Zweitzugang.
 - Das alte PowerShell-Tray (`scripts\tray.ps1`) und `scripts\agent-manager.ps1` bleiben als
   Notfallweg liegen, werden aber nicht mehr automatisch gestartet: die Aufgaben
   `\PC Agent`, `\PC Steuerung Agent`, `\PC Steuerung Tray` sind **deaktiviert**
@@ -474,28 +488,28 @@ Status).
   `/wake?mac=AA:BB:CC:DD:EE:FF&port=9`, `/warnings`, …); Aktionen sind echt.
   Destruktive Systemaktionen nie auf dem echten PC ohne ausdrückliche Rückfrage
   auslösen; Tests nutzen isolierte Datenordner und nur lesende/Validierungsaufrufe.
-- **Warnungen (Phase C):** `curl http://127.0.0.1:8000/warnings` zeigt Regeln, aktive
+- **Warnungen (Phase C):** `curl http://127.0.0.1:47821/warnings` zeigt Regeln, aktive
   Warnungen und Verlauf. Regeln ersetzen (nur `admin`):
-  `curl -X POST -H "X-PC-Steuerung: 1" -H "Content-Type: application/json" -d "{\"rules\":[{\"id\":\"cpu-high\",\"label\":\"CPU-Last\",\"metric\":\"cpu_percent\",\"op\":\">\",\"threshold\":90,\"duration_s\":30,\"enabled\":true}]}" http://127.0.0.1:8000/warnings`.
+  `curl -X POST -H "X-PC-Steuerung: 1" -H "Content-Type: application/json" -d "{\"rules\":[{\"id\":\"cpu-high\",\"label\":\"CPU-Last\",\"metric\":\"cpu_percent\",\"op\":\">\",\"threshold\":90,\"duration_s\":30,\"enabled\":true}]}" http://127.0.0.1:47821/warnings`.
   Messwerte werden echt gelesen; `warnings.json` liegt im Datenordner.
-- **PC-Apps:** `curl http://127.0.0.1:8000/plugins`,
-  `curl -X POST -H "X-PC-Steuerung: 1" http://127.0.0.1:8000/plugins/system-monitor/start`,
-  danach `curl "http://127.0.0.1:8000/plugins/system-monitor/output?lines=20"`;
-  Auto-Start setzen: `curl -X POST -H "X-PC-Steuerung: 1" "http://127.0.0.1:8000/plugins/system-monitor/autostart?enabled=1"`;
+- **PC-Apps:** `curl http://127.0.0.1:47821/plugins`,
+  `curl -X POST -H "X-PC-Steuerung: 1" http://127.0.0.1:47821/plugins/system-monitor/start`,
+  danach `curl "http://127.0.0.1:47821/plugins/system-monitor/output?lines=20"`;
+  Auto-Start setzen: `curl -X POST -H "X-PC-Steuerung: 1" "http://127.0.0.1:47821/plugins/system-monitor/autostart?enabled=1"`;
   `GET /plugins/{id}/bundle` liefert das Paket, `DELETE /plugins/{id}` verweigert das
-  Entfernen fester eingebauter Apps. `curl http://127.0.0.1:8000/plugin-bundles` zeigt
+  Entfernen fester eingebauter Apps. `curl http://127.0.0.1:47821/plugin-bundles` zeigt
   den internen Plugin-Store. Eigene Plugins: Ordner im Datenordner anlegen, Manifest
   schreiben, Agent neu starten (das Manifest wird beim Start gelesen, der Code erst
   beim Start des Plugins).
 - **CSRF:** schreibende Aufrufe von `localhost` brauchen die Kopfzeile
   `X-PC-Steuerung: 1`, sonst antwortet der Agent mit 403 (Schutz gegen fremde
   Webseiten, weil localhost ohne Login erreichbar ist):
-  `curl -X POST -H "X-PC-Steuerung: 1" "http://127.0.0.1:8000/shutdown?delay=60"`.
+  `curl -X POST -H "X-PC-Steuerung: 1" "http://127.0.0.1:47821/shutdown?delay=60"`.
   Zugriffe aus dem LAN bleiben unverändert (dort greift Basic Auth);
   Tray und Web-UI senden die Kopfzeile selbst.
-- **Wake & Login (ADR-002):** `curl http://127.0.0.1:8000/auto-logon` zeigt den
+- **Wake & Login (ADR-002):** `curl http://127.0.0.1:47821/auto-logon` zeigt den
   Status (nie das Kennwort). Vormerken nur mit beiden Kopfzeilen:
-  `curl -X POST -H "X-PC-Steuerung: 1" -H "Content-Type: application/json" -H "X-Allow-Insecure-Autologon: 1" -d "{\"enabled\":true,\"user\":\"NAME\",\"password\":\"geheim\"}" http://127.0.0.1:8000/auto-logon`;
+  `curl -X POST -H "X-PC-Steuerung: 1" -H "Content-Type: application/json" -H "X-Allow-Insecure-Autologon: 1" -d "{\"enabled\":true,\"user\":\"NAME\",\"password\":\"geheim\"}" http://127.0.0.1:47821/auto-logon`;
   Aufheben mit `{"enabled":false}`. Achtung: Das Vormerken schreibt echt in die
   Registry und ist destruktiv – nur bewusst und mit ausdrücklicher Rückfrage;
   Tests dürfen keine echten Aktionen auslösen. Danach

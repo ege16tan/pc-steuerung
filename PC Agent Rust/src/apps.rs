@@ -375,15 +375,15 @@ mod win {
         buffer.truncate(size as usize);
         Some(buffer)
     }
-
     fn enum_values(key: Hkey) -> Vec<(String, Vec<u8>, u32)> {
         let mut out = Vec::new();
         let mut index = 0u32;
+        // Ein Puffer fuer alle Werte; kopiert wird nur die tatsaechliche Groesse.
+        let mut buffer = vec![0u8; 32 * 1024];
         loop {
             let mut name_buffer = [0u16; 512];
             let mut name_len = name_buffer.len() as u32;
-            let mut data = vec![0u8; 32 * 1024];
-            let mut data_len = data.len() as u32;
+            let mut data_len = buffer.len() as u32;
             let mut kind = 0u32;
             let status = unsafe {
                 RegEnumValueW(
@@ -393,7 +393,7 @@ mod win {
                     &mut name_len,
                     std::ptr::null_mut(),
                     &mut kind,
-                    data.as_mut_ptr(),
+                    buffer.as_mut_ptr(),
                     &mut data_len,
                 )
             };
@@ -405,9 +405,9 @@ mod win {
                 .position(|&ch| ch == 0)
                 .unwrap_or((name_len as usize).min(name_buffer.len()));
             let name = String::from_utf16_lossy(&name_buffer[..end]);
-            data.truncate((data_len as usize).min(data.len()));
+            let used = (data_len as usize).min(buffer.len());
             if !name.is_empty() {
-                out.push((name, data, kind));
+                out.push((name, buffer[..used].to_vec(), kind));
             }
             index += 1;
             if index > 4096 {

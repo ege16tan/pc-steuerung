@@ -188,7 +188,6 @@ button[role=switch][aria-checked=true]:hover:enabled { background: var(--action-
 .dot.ok, .dot.recommended { background: var(--grn) }
 .dot.medium { background: var(--amb) }
 .dot.risky, .dot.off { background: var(--red) }
-.dot.download { background: var(--blue) }
 .callout {
   background: var(--amb-soft); color: var(--amb);
   border: 1px solid rgba(148, 89, 10, .18);
@@ -215,7 +214,7 @@ button[role=switch][aria-checked=true]:hover:enabled { background: var(--action-
 .meter { height: 7px; border-radius: 999px; background: var(--edge); overflow: hidden; margin-top: 10px }
 .meter span { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--action); transition: width .3s }
 .meter .warn { background: var(--amb) }
-.meter .bad, .meter .err, .meter .danger { background: var(--red) }
+.meter .danger { background: var(--red) }
 
 /* ---------- Navigation und Arbeitsfläche ---------- */
 #app { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100dvh }
@@ -608,7 +607,7 @@ dialog {
   box-shadow: 0 30px 80px -24px rgba(5, 17, 40, .6);
 }
 dialog:not([open]) { display: none }
-dialog::backdrop { background: rgba(6, 15, 32, .55); backdrop-filter: blur(2px) }
+dialog::backdrop { background: rgba(6, 15, 32, .55) }
 dialog h2 { font-size: 20px; margin: 5px 0 8px }
 #dlgText { white-space: pre-line; color: var(--muted); font-size: 14px; margin: 0 0 18px; max-width: none }
 
@@ -890,14 +889,12 @@ dialog h2 { font-size: 20px; margin: 5px 0 8px }
   .processes main { padding: 16px 13px 44px }
   .devrow button { flex: 1 1 auto }
   .qr-grid img { margin-inline: auto }
-  .modal-wide { width: 94vw }
 }
 @media (max-width: 380px) {
   .timer-fields { gap: 6px }
   .time-field input { font-size: 17px; padding-inline: 2px }
   .timer-presets { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .metric strong { font-size: 22px }
-  .highlight-num { font-size: 28px }
 }
 @media (prefers-reduced-motion: no-preference) {
   #terrain { animation: reveal .6s cubic-bezier(.16, 1, .3, 1) }

@@ -24,8 +24,8 @@
 //!
 //! Laufende Apps werden nicht mehr automatisch beendet: sie laufen bis zum
 //! manuellen Stop oder bis der Dienst endet. `idle_timeout_s` bleibt aus
-//! Kompatibilitaet im Manifest/Paket erhalten, wird beim Start aber mit `0`
-//! ueberschrieben, sodass [`idle_loop`] nichts mehr beendet.
+//! Kompatibilitaet im Manifest/Paket erhalten, wird zur Laufzeit aber
+//! ignoriert.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -79,9 +79,6 @@ pub const SETTINGS_KEY_MAX: usize = 40;
 /// Laengster erlaubter Textwert.
 pub const SETTINGS_TEXT_MAX: usize = 500;
 
-/// Takt der Idle-Pruefung im Agenten.
-const IDLE_CHECK: Duration = Duration::from_secs(30);
-
 /// Katalog der Plugins (Repository, oeffentlich) – wie beim Modul-Katalog.
 pub const CATALOG_URL: &str =
     "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/plugins.json";
@@ -96,8 +93,8 @@ pub struct Manifest {
     pub version: String,
     /// Datei im Plugin-Ordner (relativ), Standard `main.js`.
     pub entry: String,
-/// Freigegebene Host-Funktionen: `log`, `status`, `metrics`, `power`,
-    /// `games` und `process` erlauben den Zugriff auf Spiele und Prozesse.
+    /// Freigegebene Host-Funktionen: `log`, `status`, `metrics`, `power`,
+    /// `games`, `process`, `settings`, `data` und `emit`.
     pub permissions: Vec<String>,
     /// Abstand der `tick()`-Aufrufe; 0 = kein Takt.
     pub interval_ms: u64,
@@ -237,10 +234,6 @@ pub struct JsRun {
     pub auto: bool,
     /// Wird vom Thread gesetzt, sobald er fertig ist.
     pub done: Arc<AtomicBool>,
-    /// Immer `0`: laufende Apps werden nicht mehr automatisch beendet.
-    pub idle_timeout_s: u64,
-    /// Letzter Abruf der Ausgabe bzw. Start (Pflichtregel D2).
-    pub last_seen: Arc<Mutex<Instant>>,
     /// Host-Kontext, der dem Plugin als `pc.*` API zur Verfügung steht.
     /// Das `Arc` hält den Host-Kontext so lange am Leben wie das Plugin läuft.
     #[allow(dead_code)]
@@ -345,205 +338,12 @@ pub fn is_installed(app: &App, id: &str) -> bool {
 
 // ---------------- Eingebaute Plugins ----------------
 
-/// Die fest eingebauten PC-Apps.
+/// Die fest eingebauten PC-Apps (aus den eingebetteten Paketen in `SEED_PACKAGES`).
 pub fn builtin_bundles() -> Vec<Bundle> {
-    vec![
-        game_optimizer_bundle(),
-        system_monitor_bundle(),
-    ]
+    seed_packages().into_iter().map(|(bundle, _)| bundle).collect()
 }
 
-fn game_optimizer_bundle() -> Bundle {
-    Bundle {
-        id: "game-optimizer".to_string(),
-        name: "Game Optimization".to_string(),
-        description:
-            "Optimiert den PC fuer ein Spiel: Energieplan, Hintergrund-Apps, Arbeitsspeicher."
-                .to_string(),
-        version: "3".to_string(),
-        entry: DEFAULT_ENTRY.to_string(),
-        permissions: vec![
-            "log".to_string(),
-            "status".to_string(),
-            "metrics".to_string(),
-            "power".to_string(),
-            "games".to_string(),
-            "process".to_string(),
-        ],
-        interval_ms: 0,
-        // Laeuft absichtlich bis zum Stop: ein Timeout wuerde mitten im Spiel
-        // den Energieplan zuruecksetzen.
-        idle_timeout_s: 0,
-        settings: Vec::new(),
-        files: HashMap::from([(
-            DEFAULT_ENTRY.to_string(),
-            GAME_OPTIMIZER_JS.to_string(),
-        )]),
-    }
-}
-
-fn system_monitor_bundle() -> Bundle {
-    Bundle {
-        id: "system-monitor".to_string(),
-        name: "System-Monitor".to_string(),
-        description: "Meldet CPU- und RAM-Auslastung im Plugin-Log (alle 5 s)."
-            .to_string(),
-        version: "1".to_string(),
-        entry: DEFAULT_ENTRY.to_string(),
-        permissions: vec!["log".to_string(), "metrics".to_string()],
-        interval_ms: 5000,
-        idle_timeout_s: DEFAULT_IDLE_TIMEOUT_S,
-        settings: Vec::new(),
-        files: HashMap::from([(
-            DEFAULT_ENTRY.to_string(),
-            SYSTEM_MONITOR_JS.to_string(),
-        )]),
-    }
-}
-
-const GAME_OPTIMIZER_JS: &str = r#"
-// Game Optimization: Energieplan setzen, Hintergrund-Apps schliessen, RAM
-// bereinigen, Spiel priorisieren. Welche Schritte laufen, steuert das Profil
-// des beim Start uebergebenen Spiels (`game_profiles` in game-config.json);
-// ohne Profil gelten die Standardwerte (alles an, Hoechstleistung).
-// Beim Stop wird der vorherige Energieplan wiederhergestellt.
-var previousPlan = null;
-var activeGame = "";
-var activeName = "";
-var ramFreedText = "";
-
-function normalizePath(value) {
-  return String(value || "").trim().replace(/\//g, "\\").toLowerCase();
-}
-
-function formatMb(mb) {
-  var value = Number(mb) || 0;
-  if (value >= 1024) {
-    return (Math.round(value / 102.4) / 10).toString().replace(".", ",") + " GB";
-  }
-  return Math.round(value) + " MB";
-}
-
-function loadProfile() {
-  var profile = {
-    power_plan: "high",
-    close_apps: true,
-    clean_memory: true,
-    boost_game: true
-  };
-  var config = null;
-  try {
-    config = pc.gameConfig();
-  } catch (error) {
-    pc.log("Spiel-Konfiguration nicht lesbar: " + error);
-    return profile;
-  }
-  var profiles = (config && config.game_profiles) || {};
-  var saved = profiles[normalizePath(activeGame)];
-  if (!saved) return profile;
-  if (saved.power_plan === "high" || saved.power_plan === "balanced" || saved.power_plan === "saver") {
-    profile.power_plan = saved.power_plan;
-  }
-  if (saved.close_apps !== undefined) profile.close_apps = saved.close_apps !== false;
-  if (saved.clean_memory !== undefined) profile.clean_memory = saved.clean_memory !== false;
-  if (saved.boost_game !== undefined) profile.boost_game = saved.boost_game !== false;
-  return profile;
-}
-
-function activate() {
-  activeGame = normalizePath(pc.game());
-  activeName = activeGame ? activeGame.split("\\").pop() : "";
-  var profile = loadProfile();
-  var config = pc.gameConfig();
-  ramFreedText = "";
-  pc.log("Game Optimization startet" + (activeGame ? " fuer " + activeGame : ""));
-  pc.log("Profil: Energieplan " + profile.power_plan
-    + ", Apps schliessen " + (profile.close_apps ? "an" : "aus")
-    + ", RAM bereinigen " + (profile.clean_memory ? "an" : "aus")
-    + ", Spiel priorisieren " + (profile.boost_game ? "an" : "aus"));
-  previousPlan = pc.powerPlan();
-  pc.log("Energieplan vorher: " + previousPlan);
-  pc.setPowerPlan(profile.power_plan);
-  pc.log("Energieplan -> " + profile.power_plan);
-
-  if (profile.close_apps) {
-    var killList = config.kill_list || [];
-    if (killList.length === 0) {
-      pc.log("Keine Hintergrund-Apps geschlossen (Kill-Liste ist leer).");
-    } else {
-      var killResult = pc.killProcesses(killList);
-      var killed = (killResult && killResult.killed) ? killResult.killed : [];
-      if (killed.length > 0) {
-        pc.log("Hintergrund-Apps geschlossen: " + killed.join(", "));
-      } else {
-        pc.log("Keine App aus der Kill-Liste lief gerade: " + killList.join(", "));
-      }
-    }
-  } else {
-    pc.log("Hintergrund-Apps bleiben offen (Spiel-Einstellung).");
-  }
-
-  if (profile.clean_memory) {
-    var memory = pc.cleanMemory();
-    var freed = Math.max(0, (Number(memory.before_used_mb) || 0) - (Number(memory.used_mb) || 0));
-    ramFreedText = formatMb(freed);
-    pc.log("RAM bereinigt: " + ramFreedText + " freigegeben ("
-      + formatMb(memory.before_used_mb) + " -> " + formatMb(memory.used_mb) + " belegt, "
-      + memory.trimmed + " Prozesse bereinigt)");
-    if (!memory.admin) {
-      pc.log("Hinweis: ohne Administratorrechte bleibt die Standby-Liste unveraendert.");
-    }
-    pc.log("> RAM bereinigt: " + ramFreedText + " freigegeben");
-  } else {
-    pc.log("RAM wird nicht bereinigt (Spiel-Einstellung).");
-  }
-
-  if (activeGame && profile.boost_game) {
-    var boosted = pc.boost(activeGame);
-    if (boosted.ok) {
-      pc.log("Spiel priorisiert: " + boosted.process + " (PID " + boosted.pid + ")");
-    } else {
-      pc.log("Spiel laeuft noch nicht - Prioritaet nicht gesetzt.");
-    }
-  }
-
-  var status = activeName ? ("optimiert: " + activeName) : "optimiert";
-  if (ramFreedText) status += " · RAM " + ramFreedText + " freigegeben";
-  pc.setStatus(status);
-  pc.log("> Optimierung aktiv");
-}
-
-function stop() {
-  if (previousPlan) {
-    pc.setPowerPlan(previousPlan);
-    pc.log("Energieplan zurueck auf " + previousPlan);
-  }
-  pc.setStatus("");
-  pc.log("> Optimierung beendet");
-}
-"#;
-
-const SYSTEM_MONITOR_JS: &str = r#"
-// System-Monitor: meldet Auslastung, sobald sie sich aendert.
-var last = "";
-
-function activate() {
-  pc.log("System-Monitor aktiv (Takt 5 s)");
-}
-
-function tick() {
-  var metrics = pc.metrics();
-  var cpu = metrics.cpu_percent === null ? "-" : metrics.cpu_percent;
-  var line = "CPU " + cpu + " %, RAM " + metrics.ram_percent + " %";
-  if (line !== last) {
-    pc.log(line);
-    last = line;
-  }
-  pc.setStatus(line);
-}
-"#;
-
-/// Schreibt die vier fest eingebauten PC-Apps in den Datenordner.
+/// Schreibt die fest eingebauten PC-Apps in den Datenordner.
 ///
 /// - Fehlende Apps werden neu angelegt.
 /// - Aeltere eingebaute Versionen werden aktualisiert.
@@ -660,7 +460,7 @@ pub fn bundle_of(app: &App, id: &str) -> Result<Bundle, String> {
         permissions: manifest.permissions,
         interval_ms: manifest.interval_ms,
         idle_timeout_s: manifest.idle_timeout_s,
-        settings: Vec::new(),
+        settings: manifest.settings.clone(),
         files,
     })
 }
@@ -1993,10 +1793,17 @@ pub fn push_line(app: &Arc<App>, id: &str, line: &str) {
         while buffer.len() > OUTPUT_MAX {
             buffer.pop_front();
         }
-        // Lock erst droppen, dann publizieren (kein Deadlock).
-        buffer.iter().cloned().collect::<Vec<_>>().join("\n")
+        if app.live.receiver_count() == 0 {
+            // Niemand hoert zu: Join und Publish sparen (der Puffer waechst weiter).
+            None
+        } else {
+            // Lock erst droppen, dann publizieren (kein Deadlock).
+            Some(buffer.iter().cloned().collect::<Vec<_>>().join("\n"))
+        }
     };
-    app.live.publish(LiveMessage::PluginOutput { id: id.to_string(), output });
+    if let Some(output) = output {
+        app.live.publish(LiveMessage::PluginOutput { id: id.to_string(), output });
+    }
     if line.starts_with('>') {
         let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
         log_event(app, &mut guard, "plugin", line.trim_start_matches('>').trim(), true);
@@ -2051,10 +1858,6 @@ pub fn start_confirmed(app: &Arc<App>, id: &str, game: Option<String>, auto: boo
                 game: game.clone(),
                 auto,
                 done: Arc::clone(&done),
-                // Kein Idle-Timeout mehr: laufende Apps laufen bis zum manuellen
-                // Stop oder Dienstende (0 = idle_loop beendet nichts).
-                idle_timeout_s: 0,
-                last_seen: Arc::new(Mutex::new(Instant::now())),
                 host: Arc::clone(&host),
             },
         );
@@ -2159,13 +1962,6 @@ pub fn stop(app: &Arc<App>, id: &str) -> Result<String, String> {
 /// Letzte Ausgabezeilen eines Plugins.
 pub fn output(app: &Arc<App>, id: &str, lines: usize) -> String {
     let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
-    // Frueher galt ein Abruf als Nutzung (Pflichtregel D2). Heute laeuft jede
-    // App bis zum manuellen Stop; der Stempel bleibt nur defensiv bestehen.
-    if let Some(run) = state.runs.get(id) {
-        if let Ok(mut seen) = run.last_seen.lock() {
-            *seen = Instant::now();
-        }
-    }
     let Some(buffer) = state.output.get(id) else {
         return String::new();
     };
@@ -2175,52 +1971,6 @@ pub fn output(app: &Arc<App>, id: &str, lines: usize) -> String {
         text.push('\n');
     }
     text
-}
-
-// ---------------- Idle-Timeout (Pflichtregel D2) ----------------
-
-/// Reine Zeitpruefung (bleibt fuer Tests erhalten): ist der Timeout ohne Abruf
-/// abgelaufen? (0 = nie). Laufende Apps tragen inzwischen immer `0`.
-pub fn idle_expired(last_seen: Instant, now: Instant, timeout_s: u64) -> bool {
-    timeout_s > 0
-        && now.saturating_duration_since(last_seen) >= Duration::from_secs(timeout_s)
-}
-
-/// Beendet Plugins, deren Ausgabe zu lange niemand abgerufen hat. Laufende
-/// Apps tragen inzwischen immer `idle_timeout_s = 0`, daher findet diese
-/// Schleife keine Kandidaten mehr.
-pub fn stop_idle(app: &Arc<App>) {
-    let due: Vec<(String, u64)> = {
-        let state = app.jsplugins.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        state
-            .runs
-            .iter()
-            .filter_map(|(id, run)| {
-                let last = *run.last_seen.lock().ok()?;
-                idle_expired(last, now, run.idle_timeout_s)
-                    .then(|| (id.clone(), run.idle_timeout_s))
-            })
-            .collect()
-    };
-    for (id, timeout_s) in due {
-        push_line(app, &id, &format!("> Nach {timeout_s} s ohne Abruf beendet"));
-        // `stop` protokolliert das Ende selbst; ein bereits beendetes Plugin
-        // liefert hier nur einen Fehler, der bewusst verworfen wird.
-        let _ = stop(app, &id);
-    }
-}
-
-/// Hintergrund-Schleife fuer [`stop_idle`] (Takt 30 s). Bleibt aktiv, beendet
-/// aber nichts mehr, weil laufende Apps keinen Idle-Timeout mehr haben.
-pub async fn idle_loop(app: Arc<App>) {
-    let mut ticker = tokio::time::interval(IDLE_CHECK);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        ticker.tick().await;
-        let worker = Arc::clone(&app);
-        let _ = tokio::task::spawn_blocking(move || stop_idle(&worker)).await;
-    }
 }
 
 // ---------------- Host-Funktionen ----------------
@@ -2517,29 +2267,12 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
             let name = args
                 .get(0)
                 .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+                .unwrap_or_default();
             let payload = args
                 .get(1)
                 .cloned()
                 .unwrap_or(Value::Object(Map::new()));
-            let mut state = app
-                .jsplugins
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let events = state
-                .events
-                .entry(host.plugin_id.clone())
-                .or_default();
-            events.push_back(PluginEvent {
-                name,
-                payload,
-                epoch_ms: now_epoch() * 1000.0,
-            });
-            while events.len() > EVENTS_MAX {
-                events.pop_front();
-            }
-            drop(state);
+            emit_event(app, &host.plugin_id, name, payload)?;
             Ok(json!({ "ok": true }))
         }
         // Ausgabe des Plugins leeren (benoetigt `log`-Berechtigung).
@@ -2916,17 +2649,6 @@ mod tests {
     }
 
     #[test]
-    fn idle_timeout_prueft_nur_nach_ablauf() {
-        let start = Instant::now();
-        // Vor Ablauf: weiterlaufen.
-        assert!(!idle_expired(start, start + Duration::from_secs(299), 300));
-        // Genau abgelaufen: beenden.
-        assert!(idle_expired(start, start + Duration::from_secs(300), 300));
-        // 0 = nie beenden (z. B. Game Optimization laeuft bis zum Stop).
-        assert!(!idle_expired(start, start + Duration::from_secs(86_400), 0));
-    }
-
-    #[test]
     fn paket_und_manifest_tragen_den_idle_timeout() {
         let bundle = Bundle {
             id: "demo".to_string(),
@@ -3200,6 +2922,7 @@ mod tests {
         wanted.insert("name".to_string(), json!("geheim"));
         save_values(&app, "demo", &wanted).unwrap();
         let bundle = bundle_of(&app, "demo").unwrap();
+        assert_eq!(bundle.settings, sample_schema());
         assert!(!bundle.files.contains_key(SETTINGS_FILE));
         assert!(bundle.files.contains_key(DEFAULT_ENTRY));
         // Laufzeitdaten (`data.json`) gehoeren ebenfalls nicht ins Paket.
@@ -3326,33 +3049,6 @@ mod tests {
         assert!(!version_newer("2.9", "2.10"));
         assert!(version_newer("1.2.1", "1.2"));
         assert!(!version_newer("1.2.0", "1.2"));
-    }
-
-    #[test]
-    fn update_available_vergleicht_installiert_mit_katalog() {
-        let (app, dir) = test_app("update-check");
-        write_plugin(&app, "demo", Vec::new());
-        // Manifest mit installierter Version schreiben.
-        let manifest = Manifest {
-            id: "demo".to_string(),
-            name: "Demo".to_string(),
-            version: "1".to_string(),
-            entry: DEFAULT_ENTRY.to_string(),
-            ..Default::default()
-        };
-        std::fs::write(
-            plugin_dir(&app, "demo").join("plugin.json"),
-            serde_json::to_string_pretty(&manifest).unwrap(),
-        )
-        .unwrap();
-
-        // Katalog-Eintrag simulieren: wir muessen den Katalog ueberschreiben,
-        // da `catalog()` vom Netzwerk liest. Stattdessen pruefen wir die
-        // Hilfsfunktion `plugin_update_available` indirekt durch das Erstellen
-        // einer passenden plugin.json und eines Katalogs im Datenordner? Nein –
-        // `catalog()` laedt immer remote. Wir pruefen daher nur `version_neuer`
-        // und den Backup-Pfad.
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -3538,7 +3234,7 @@ mod tests {
     }
 
     #[test]
-    fn seed_legt_vier_pakete_und_index_an() {
+    fn seed_legt_zwei_pakete_und_index_an() {
         let (app, dir) = test_app("store-seed");
         seed_store(&app).unwrap();
         let index = load_index(&app).expect("Index fehlt");

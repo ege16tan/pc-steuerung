@@ -31,6 +31,11 @@ const WINLOGON_KEY_REG: &str =
 /// Status faelschlich `armed=false`.
 const IMPORT_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// Abstand zwischen zwei Registry-Pruefungen waehrend des Imports. Jede Runde
+/// startet einen `reg.exe`-Prozess; 350 ms reichen fuer den 8-s-Import locker
+/// und schonen die CPU waehrend der Wartezeit.
+const POLL_INTERVAL_MS: u64 = 350;
+
 /// Name des Aufgabenplanung-Eintrags. Doppelt backslash-quotiert, weil
 /// der voll qualifizierte Pfad in `schtasks` so erwartet wird.
 pub const TASK_NAME: &str = r"\PC Agent WoL";
@@ -181,8 +186,11 @@ pub fn apply_now(
         return Err(format!("elevated Import: {e}"));
     }
     // Auf das Ende des Imports warten und das Ergebnis pruefen, statt blind
-    // den (noch alten) Registry-Stand zu melden.
-    let mut status = read_registry();
+    // den (noch alten) Registry-Stand zu melden. Der Task-Status wird einmal
+    // geprueft; in der Schleife wird nur noch die Registry gelesen (ein
+    // `reg query` je Runde statt reg + schtasks).
+    let task_ready = task_exists();
+    let mut status = status_from_registry(task_ready);
     let deadline = Instant::now() + IMPORT_TIMEOUT;
     while !(status.enabled && !status.user.is_empty() && status.auto_logon_count.unwrap_or(0) > 0) {
         if Instant::now() >= deadline {
@@ -195,9 +203,12 @@ pub fn apply_now(
                 TASK_NAME
             ));
         }
-        std::thread::sleep(Duration::from_millis(120));
-        status = read_registry();
+        std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
+        status = status_from_registry(task_ready);
     }
+    // Der Task raeumt die .reg selbst auf; falls sein `del /f` nicht lief,
+    // loeschen wir sie hier best effort nach (kein Klartext-Kennwort liegen lassen).
+    let _ = std::fs::remove_file(&path);
     Ok(status)
 }
 
@@ -216,13 +227,16 @@ pub fn cancel(app: &App) -> Result<AutoLogonStatus, String> {
     }
     // Wie beim Vormerken: auf den Import warten und pruefen, ob wirklich
     // aufgeraeumt wurde (sonst bliebe das Klartext-Kennwort in HKLM stehen).
+    let task_ready = task_exists();
     let deadline = Instant::now() + IMPORT_TIMEOUT;
     loop {
-        let status = read_registry();
+        let values = query_winlogon_values();
+        let status = status_from_values(&values, task_ready);
         if !status.enabled
             && status.auto_logon_count.is_none()
-            && query_value("DefaultPassword").is_none()
+            && value_from(&values, "DefaultPassword").is_none()
         {
+            let _ = std::fs::remove_file(&path);
             return Ok(status);
         }
         if Instant::now() >= deadline {
@@ -230,11 +244,13 @@ pub fn cancel(app: &App) -> Result<AutoLogonStatus, String> {
             // hier noch einmal explizit loeschen (braucht Adminrechte; schlaegt
             // das fehl, ist das ein echter Fehler und wird gemeldet).
             let _ = delete_value("DefaultPassword");
-            let status = read_registry();
+            let values = query_winlogon_values();
+            let status = status_from_values(&values, task_ready);
             if !status.enabled
                 && status.auto_logon_count.is_none()
-                && query_value("DefaultPassword").is_none()
+                && value_from(&values, "DefaultPassword").is_none()
             {
+                let _ = std::fs::remove_file(&path);
                 return Ok(status);
             }
             return Err(format!(
@@ -243,7 +259,7 @@ pub fn cancel(app: &App) -> Result<AutoLogonStatus, String> {
                 TASK_NAME
             ));
         }
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
     }
 }
 
@@ -290,15 +306,66 @@ pub fn status(_app: &App) -> AutoLogonStatus {
     read_registry()
 }
 
-/// Liest die drei relevanten Werte aus der Registry. Fehlende Werte
-/// bleiben `false`/leer/`None` statt Fehler — eine jungfraeuliche
-/// Registry liefert einfach noch nichts.
-fn read_registry() -> AutoLogonStatus {
-    let enabled = query_value("AutoAdminLogon")
+/// Liest alle relevanten Winlogon-Werte mit EINEM `reg query <key>`.
+/// Fehler (kein reg.exe, Exit ungleich 0) liefern eine leere Liste; die
+/// Aufrufer behandeln das wie eine jungfraeuliche Registry.
+fn query_winlogon_values() -> Vec<(String, String)> {
+    let output = match std::process::Command::new("reg.exe")
+        .args(["query", WINLOGON_KEY])
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return Vec::new(),
+    };
+    parse_reg_values(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Parst die Ausgabe von `reg.exe query <key>` in (Name, Wert)-Paare.
+/// Header- und Leerzeilen werden uebergangen; unterstuetzt REG_SZ, REG_DWORD
+/// und REG_EXPAND_SZ. Der Wert bleibt getrimmt, der Name ohne Anfuehrungszeichen.
+fn parse_reg_values(text: &str) -> Vec<(String, String)> {
+    let mut values = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with('"') {
+            continue;
+        }
+        let Some(end) = trimmed[1..].find('"') else {
+            continue;
+        };
+        let name = &trimmed[1..1 + end];
+        let rest = trimmed[1 + end + 1..].trim_start();
+        for kind in ["REG_SZ", "REG_DWORD", "REG_EXPAND_SZ"] {
+            if let Some(value) = rest.strip_prefix(kind) {
+                // Nur ein echter Typ-Token zaehlt (danach Leerzeichen oder Zeilenende).
+                if value.is_empty() || value.starts_with(char::is_whitespace) {
+                    values.push((name.to_string(), value.trim().to_string()));
+                }
+                break;
+            }
+        }
+    }
+    values
+}
+
+/// Wert aus der Liste (Name case-insensitiv); bei Dubletten der letzte.
+fn value_from<'a>(values: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    values
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// Baut den Status aus den gelesenen Registry-Werten. Fehlende Werte bleiben
+/// `false`/leer/`None` statt Fehler — eine jungfraeuliche Registry liefert
+/// einfach noch nichts.
+fn status_from_values(values: &[(String, String)], task_ready: bool) -> AutoLogonStatus {
+    let enabled = value_from(values, "AutoAdminLogon")
         .map(|value| value.trim() == "1")
         .unwrap_or(false);
-    let user = query_value("DefaultUserName").unwrap_or_default();
-    let auto_logon_count = query_value("AutoLogonCount").and_then(|value| {
+    let user = value_from(values, "DefaultUserName").unwrap_or_default().to_string();
+    let auto_logon_count = value_from(values, "AutoLogonCount").and_then(|value| {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             None
@@ -310,35 +377,20 @@ fn read_registry() -> AutoLogonStatus {
         enabled,
         user,
         auto_logon_count,
-        task_ready: task_exists(),
+        task_ready,
     }
 }
 
-/// `reg.exe query <key> /v <name>`, Wert ohne den Header zurueck.
-fn query_value(name: &str) -> Option<String> {
-    let output = std::process::Command::new("reg.exe")
-        .args(["query", WINLOGON_KEY, "/v", name])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        let prefix = format!("{name}    ");
-        let prefix2 = format!("{name} ");
-        if trimmed.starts_with(&prefix) || trimmed.starts_with(&prefix2) {
-            let rest = trimmed.strip_prefix(&prefix).or_else(|| trimmed.strip_prefix(&prefix2))?;
-            let rest = rest.trim_start();
-            for kind in ["REG_SZ", "REG_DWORD"] {
-                if let Some(value) = rest.strip_prefix(kind) {
-                    return Some(value.trim().to_string());
-                }
-            }
-        }
-    }
-    None
+/// Liest den Status frisch aus der Registry (ein `reg query` + Task-Check).
+fn read_registry() -> AutoLogonStatus {
+    let values = query_winlogon_values();
+    status_from_values(&values, task_exists())
+}
+
+/// Wie [`read_registry`], prueft den Task aber nicht erneut (fuer Warteschleifen).
+fn status_from_registry(task_ready: bool) -> AutoLogonStatus {
+    let values = query_winlogon_values();
+    status_from_values(&values, task_ready)
 }
 
 /// `reg.exe delete <key> /v <name> /f`. Exit 1 = Wert nicht vorhanden ist OK.
@@ -364,8 +416,9 @@ fn delete_value(name: &str) -> Result<(), String> {
 /// vorher wird per `schtasks /query` geprueft, ob der Eintrag schon da
 /// ist (kein erneutes Anlegen).
 ///
-/// Aufgabentext (`/TR`):
-///   `cmd.exe /c "if exist "<reg>" reg import "<reg>" && del /f "<reg>""`
+/// Aufgabentext (`/TR`), bewusst ohne aeussere Quotes um die if-Kette
+/// (`cmd.exe /c` entfernt sie sonst):
+///   `cmd.exe /c if exist "<reg>" reg import "<reg>" && del /f "<reg>"`
 /// Die innere `.cmd`-Anweisung laeuft mit `Highest`-Privileg und schreibt
 /// damit `HKLM\…\Winlogon`. Die Datei wird direkt nach Import geloescht,
 /// damit kein Klartext-Passwort auf Platte liegen bleibt.
@@ -373,7 +426,7 @@ pub fn prepare_elevated_import(app: &App) -> Result<(), String> {
     if task_exists() {
         return Ok(());
     }
-    let reg_path = reg_file(app).to_string_for_command_line();
+    let reg_path = reg_file(app).to_string_lossy().into_owned();
     // Anfuehrungszeichen im .reg-Pfad (z. B. "PC Steuerung") werden als
     // \" geschrieben; Backslashes bleiben normal.
     if reg_path.contains('"') || reg_path.contains('\r') || reg_path.contains('\n') {
@@ -617,21 +670,52 @@ fn current_principal() -> Option<String> {
     }
 }
 
-/// Pfad-String fuer die Befehlszeile — exakt das, was die Windows-Shell
-/// fuer `cmd.exe` nimmt. Auf Windows ist das einfach `lossy().into_owned()`.
-trait ToCommandLine {
-    fn to_string_for_command_line(&self) -> String;
-}
-
-impl ToCommandLine for PathBuf {
-    fn to_string_for_command_line(&self) -> String {
-        self.to_string_lossy().into_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reg_query_ausgabe_wird_zu_wert_paaren() {
+        // Typische `reg query <key>`-Ausgabe (Leerzeichen/Tabs als Trenner,
+        // Header, Leerzeile, Werte mit Leerzeichen und ein leerer Wert).
+        let text = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\r\n    \"AutoAdminLogon\"    REG_SZ    1\r\n    \"AutoLogonCount\"    REG_DWORD    0x1\r\n    \"DefaultUserName\"    REG_SZ    PC\\egeta\r\n    \"DefaultPassword\"    REG_SZ    \r\n";
+        let values = parse_reg_values(text);
+        assert!(values.contains(&("AutoAdminLogon".to_string(), "1".to_string())));
+        assert!(values.contains(&("AutoLogonCount".to_string(), "0x1".to_string())));
+        assert!(values.contains(&("DefaultUserName".to_string(), "PC\\egeta".to_string())));
+        // Leerer Wert bleibt vorhanden (wichtig fuer die Password-Pruefung).
+        assert!(values.contains(&("DefaultPassword".to_string(), String::new())));
+        assert_eq!(values.len(), 4);
+    }
+
+    #[test]
+    fn status_aus_werten_entspricht_der_registry_auswertung() {
+        let values = vec![
+            ("autoAdminLogon".to_string(), "1".to_string()),
+            ("DefaultUserName".to_string(), "egeta".to_string()),
+            ("AutoLogonCount".to_string(), "0x1".to_string()),
+        ];
+        let status = status_from_values(&values, true);
+        assert!(status.enabled);
+        assert_eq!(status.user, "egeta");
+        assert!(status.auto_logon_count.is_none(), "Hex-DWORD bleibt wie bisher None");
+        assert!(status.task_ready);
+        // Leere / fehlende Registry-Ausgabe -> alles aus.
+        let leer = status_from_values(&[], false);
+        assert!(!leer.enabled);
+        assert!(leer.user.is_empty());
+        assert!(leer.auto_logon_count.is_none());
+        assert!(!leer.task_ready);
+        // Zahl als REG_SZ wird gelesen.
+        let zahl = status_from_values(&[("AutoLogonCount".to_string(), "1".to_string())], false);
+        assert_eq!(zahl.auto_logon_count, Some(1));
+        // `value_from` ist case-insensitiv und nimmt bei Dubletten den letzten.
+        let doppelt = vec![
+            ("DefaultUserName".to_string(), "alt".to_string()),
+            ("defaultusername".to_string(), "neu".to_string()),
+        ];
+        assert_eq!(value_from(&doppelt, "DefaultUserName"), Some("neu"));
+    }
 
     #[test]
     fn escape_reg_string_einfache_zeichen() {

@@ -73,7 +73,6 @@ pub struct SessionMessages {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionHeader {
-    pub id: String,
     pub cwd: String,
 }
 
@@ -370,16 +369,17 @@ fn parse_line(line: &str) -> Option<Value> {
     serde_json::from_str::<Value>(trimmed).ok()
 }
 
-/// Kopftzeile (`type: "session"`) mit ID und `cwd`. Die erste nicht-leere
-/// Zeile muss eine gueltige Sitzungskopfzeile sein, sonst `None`.
+/// Kopftzeile (`type: "session"`) mit `cwd`; eine vorhandene `id` muss ein
+/// String sein. Die erste nicht-leere Zeile muss eine gueltige
+/// Sitzungskopfzeile sein, sonst `None`.
 pub fn parse_session_header(text: &str) -> Option<SessionHeader> {
     let first = text.lines().find(|line| !line.trim().is_empty())?;
     let value = parse_line(first.trim_start_matches('\u{feff}'))?;
     if value.get("type").and_then(Value::as_str) != Some("session") {
         return None;
     }
+    value.get("id").and_then(Value::as_str)?;
     Some(SessionHeader {
-        id: value.get("id").and_then(Value::as_str)?.to_string(),
         cwd: value
             .get("cwd")
             .and_then(Value::as_str)
@@ -738,8 +738,8 @@ mod tests {
     #[test]
     fn kopfzeile_und_titel_werden_gelesen() {
         let header = parse_session_header(&sample_log()).unwrap();
-        assert_eq!(header.id, "session-abc");
         assert_eq!(header.cwd, "D:\\Goodnight my pc");
+        assert!(parse_session_header("{\"type\":\"session\",\"cwd\":\"x\"}").is_none());
         assert_eq!(extract_title(&sample_log()), "Mein Titel");
         assert_eq!(extract_title("{\"type\":\"session\"}\nkein json"), "");
         assert!(parse_session_header("kein json").is_none());

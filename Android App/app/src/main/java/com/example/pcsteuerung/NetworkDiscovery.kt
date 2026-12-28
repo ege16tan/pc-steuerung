@@ -24,7 +24,7 @@ data class DiscoveredPc(
     val wolEnabled: Boolean,
 )
 
-private const val AGENT_PORT = 8000
+internal val AGENT_PORTS = listOf(47821, 8000)
 private const val AGENT_APP_ID = "pc-steuerung"
 private const val PAIRING_PATH = "/pairing-info"
 private const val CONNECT_TIMEOUT_MS = 700
@@ -37,7 +37,7 @@ private const val OVERALL_TIMEOUT_MS = 12_000L
 private data class WifiTarget(val network: Network, val ip: String, val prefixLength: Int)
 
 /**
- * Scannt das lokale WLAN-Subnetz nach PC-Steuerung-Agenten (Port 8000, GET /pairing-info).
+ * Scannt das lokale WLAN-Subnetz nach PC-Steuerung-Agenten auf neuen und alten Ports.
  * Alle Verbindungen werden an das WLAN-Netz gebunden, damit sie auch bei aktivem
  * Mobilfunk-Standardnetz ueber WLAN laufen. Liefert eine Liste aller gefundenen PCs
  * (blockierend, daher auf Dispatchers.IO rufen).
@@ -60,8 +60,10 @@ fun discoverPcs(context: Context): List<DiscoveredPc> {
         try {
             executor.execute {
                 try {
-                    val pc = probeHost(target.network, host, AGENT_PORT)
-                    if (pc != null && seen.add("${pc.host}:${pc.port}")) {
+                    // Erst den neuen Port fragen, nur bei Fehlschlag den alten.
+                    val pc = probeHost(target.network, host, AGENT_PORTS[0])
+                        ?: probeHost(target.network, host, AGENT_PORTS[1])
+                    if (pc != null && seen.add(pc.host)) {
                         results.add(pc)
                     }
                 } catch (_: Exception) {
