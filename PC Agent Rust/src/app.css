@@ -84,7 +84,7 @@ h1 { font-size: clamp(26px, 2.3vw, 34px); letter-spacing: -.035em }
 h2 { font-size: 18px }
 h3 { font-size: 16px }
 p:not(:empty) { margin: 8px 0 12px; max-width: 78ch }
-p, .mut, .sub, .lab, .empty, .reason, .autoCmd, .procExe, #steamBody { color: var(--muted) }
+p, .mut, .sub, .lab, .empty, .reason, .autoCmd, .procExe { color: var(--muted) }
 .sub, .lab, .autoCmd, .procExe, small { font-size: 13px }
 .sub, .lab, .autoCmd, .procExe, .hint, .live-note, .live-stamp { color: var(--muted) }
 .hint, .live-note, .live-stamp { font-size: 12.5px }
@@ -319,7 +319,6 @@ h4 { margin: 18px 0 8px; font-size: 13px; font-weight: 680; letter-spacing: .02e
 
 /* ---------- Übersicht ---------- */
 .dashboard > .load,
-.dashboard > .steam-card { grid-column: span 7 }
 .dashboard > .timer-card,
 .dashboard > .plan-card { grid-column: span 5 }
 .hero {
@@ -387,11 +386,6 @@ h4 { margin: 18px 0 8px; font-size: 13px; font-weight: 680; letter-spacing: .02e
 #plans button.on { background: var(--soft); border-color: var(--accent); color: var(--accent) }
 #plans button.on::after { content: "Aktiv"; color: var(--accent); font-weight: 650 }
 
-/* Steam */
-.steam-state { display: flex; align-items: flex-start; gap: 10px }
-.steam-state .dot { margin-top: 6px }
-.steam-state strong { display: block; font-size: 14.5px }
-.steam-state .sub { display: block; margin-top: 2px }
 
 /* Spieloptimierung */
 .game-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px }

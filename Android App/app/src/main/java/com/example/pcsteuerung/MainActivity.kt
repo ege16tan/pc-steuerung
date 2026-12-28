@@ -340,83 +340,6 @@ private fun statusColor(status: PcStatus): Color = when (status) {
     PcStatus.UNKNOWN -> Color(0xFF9E9E9E)
 }
 
-// ---------------------------------------------------------------------------
-// Daten der Kacheln: Steam, Routinen und Ereignisse werden absichtlich
-// tolerant gelesen (optJSON*). Ein Agent ohne die neue Route /steam antwortet
-// mit 404 - die Kachel zeigt dann "nicht verfuegbar" statt abzustuerzen.
-// ---------------------------------------------------------------------------
-
-/** Ein Download aus `GET /steam` bzw. `GET /downloads`. */
-data class SteamDownload(
-    val appId: String = "",
-    val name: String = "",
-)
-
-/**
- * Antwort von `GET /steam` (Vertrag: docs/architecture/steam-plugin-und-kacheln.md).
- * Alles optional, damit auch ein halbfertiger Agent die App nicht stoert.
- */
-data class SteamStatus(
-    val detected: Boolean = false,
-    val millennium: Boolean = false,
-    val running: Boolean = false,
-    val downloading: Boolean = false,
-    val appName: String = "",
-    val downloads: List<SteamDownload> = emptyList(),
-)
-
-private fun JSONObject.optText(name: String, fallback: String = ""): String {
-    val value = optString(name, fallback).trim()
-    return value.ifBlank { fallback }
-}
-
-private fun parseDownloadArray(array: JSONArray?): List<SteamDownload> {
-    if (array == null) return emptyList()
-    val out = ArrayList<SteamDownload>(array.length())
-    for (index in 0 until array.length()) {
-        val item = array.optJSONObject(index) ?: continue
-        val name = item.optText("name").ifBlank { item.optText("app_name") }
-        if (name.isBlank()) continue
-        out.add(
-            SteamDownload(
-                appId = item.optString("app_id"),
-                name = name,
-            )
-        )
-    }
-    return out
-}
-
-/** `GET /steam` auswerten; null, wenn die Route fehlt oder die Antwort unlesbar ist. */
-fun parseSteam(body: String): SteamStatus? {
-    if (body.startsWith("HTTP ")) return null
-    return runCatching {
-        val json = JSONObject(body)
-        val downloads = parseDownloadArray(json.optJSONArray("downloads"))
-        SteamStatus(
-            detected = json.optBoolean("detected", false),
-            millennium = json.optBoolean("millennium", false),
-            running = json.optBoolean("running", false),
-            downloading = json.optBoolean("downloading", downloads.isNotEmpty()),
-            appName = json.optText("app_name").ifBlank { downloads.firstOrNull()?.name.orEmpty() },
-            downloads = downloads,
-        )
-    }.getOrNull()
-}
-
-/** `GET /downloads` auswerten: Liste oder `{"downloads": [...]}`. */
-fun parseDownloads(body: String): List<SteamDownload> {
-    val text = body.trim()
-    if (text.isEmpty() || text.startsWith("HTTP ")) return emptyList()
-    return runCatching {
-        if (text.startsWith("[")) {
-            parseDownloadArray(JSONArray(text))
-        } else {
-            parseDownloadArray(JSONObject(text).optJSONArray("downloads"))
-        }
-    }.getOrDefault(emptyList())
-}
-
 // Routinen-Modell, Parser und Kurztexte liegen in `Routines.kt` (Phase E).
 
 // Ereignis-Modell (`AgentEvent`), Parser (`parseEvents`), Filter, Suche,
@@ -1507,10 +1430,7 @@ fun MainApp(
     var routinesFresh by remember { mutableStateOf(false) }
     var templatesFresh by remember { mutableStateOf(false) }
 
-    // Kachel-Kurzstatus: Steam, Routinen und Ereignisse. Alles tolerant, weil
-    // /steam und /downloads erst mit einem neuen Agenten kommen (404 -> null).
-    var steam by remember { mutableStateOf<SteamStatus?>(null) }
-    var steamLoading by remember { mutableStateOf(true) }
+    // Kachel-Kurzstatus für Routinen und Ereignisse.
     var routines by remember { mutableStateOf<List<RoutineInfo>>(emptyList()) }
     var routinesLoading by remember { mutableStateOf(true) }
     // Vorlagen (`GET /routine-templates`): bleibt leer, wenn der Agent die
@@ -1564,7 +1484,7 @@ fun MainApp(
     var gameConfig by remember { mutableStateOf<GameConfig?>(null) }
     var gamesLoading by remember { mutableStateOf(true) }
     var gamesRefresh by remember { mutableIntStateOf(0) }
-    // `POST /games/scan` durchsucht Steam, Epic, GOG und eigene Ordner; das
+    // `POST /games/scan` durchsucht Epic, GOG und eigene Ordner; das
     // dauert laenger und laeuft ohne bekannten Fortschritt (unbestimmt).
     var gamesScanning by remember { mutableStateOf(false) }
 
@@ -1605,18 +1525,45 @@ fun MainApp(
         }
     }
 
-    fun startPlugin(plugin: PluginInfo, autoClose: Boolean) {
-        pluginAction("/plugins/${plugin.id}/start", "POST", "${plugin.name} gestartet", "start:${plugin.id}") {
+    var optimizerConfirmation by remember { mutableStateOf<Triple<List<String>, Boolean, (String) -> Unit>?>(null) }
+    val currentOptimizerProfile by rememberUpdatedState(active.id)
+    LaunchedEffect(active.id) { optimizerConfirmation = null }
+
+    fun confirmOptimizer(game: GameEntry? = null, action: (String) -> Unit) {
+        if (busy) return
+        val profileId = active.id
+        scope.launch {
+            busy = true
+            val config = try {
+                withContext(Dispatchers.IO) {
+                    parseGameConfig(httpCall(active.base, "/game-config", active.authHeader()))
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                busy = false
+            }
+            if (currentOptimizerProfile != profileId) {
+                optimizerConfirmation = null
+            } else if (config == null) {
+                message = "Prozessliste konnte nicht geladen werden. Optimierung nicht gestartet."
+            } else {
+                val target = game?.exe?.ifBlank { game.name }.orEmpty()
+                val closeApps = config.gameProfiles[gamePathKey(target)]?.closeApps ?: true
+                optimizerConfirmation = Triple(config.killList, closeApps, action)
+            }
+        }
+    }
+
+    fun startPlugin(plugin: PluginInfo, autoClose: Boolean, confirmed: String? = null) {
+        val query = confirmed?.let { "?confirmed=$it" }.orEmpty()
+        pluginAction("/plugins/${plugin.id}/start$query", "POST", "${plugin.name} gestartet", "start:${plugin.id}") {
             if (autoClose && route == Route.PluginDetail(plugin.id)) route = Route.PcApps
         }
     }
 
     fun stopPlugin(plugin: PluginInfo) =
         pluginAction("/plugins/${plugin.id}/stop", "POST", "${plugin.name} beendet", "stop:${plugin.id}")
-
-    fun togglePluginRunning(plugin: PluginInfo) {
-        if (plugin.running) stopPlugin(plugin) else startPlugin(plugin, autoClose = false)
-    }
 
     fun toggleAutoStart(plugin: PluginInfo, enabled: Boolean) =
         pluginAction(
@@ -1631,7 +1578,7 @@ fun MainApp(
      * genau dieses Spiel (EXE-Pfad als `game`-Parameter). Laeuft der Optimierer
      * schon (anderes Spiel), wird er zuerst beendet und neu gestartet.
      */
-    fun optimizeGame(game: GameEntry) {
+    fun optimizeGame(game: GameEntry, confirmed: String) {
         if (busy) return
         scope.launch {
             busy = true
@@ -1641,7 +1588,7 @@ fun MainApp(
                 val encoded = Uri.encode(target)
                 val result = withContext(Dispatchers.IO) {
                     try {
-                        val startPath = "/plugins/game-optimizer/start?game=$encoded"
+                        val startPath = "/plugins/game-optimizer/start?game=$encoded&confirmed=$confirmed"
                         var answer = httpCall(active.base, startPath, active.authHeader(), "POST")
                         if (answer.startsWith("HTTP ") && answer.contains("laeuft bereits")) {
                             httpCall(active.base, "/plugins/game-optimizer/stop", active.authHeader(), "POST")
@@ -1767,6 +1714,8 @@ fun MainApp(
         routinesOffline = false
         routinesFresh = false
         templatesFresh = false
+        games = emptyList()
+        gameConfig = null
         gamesLoading = true
         gamesScanning = false
         historyLoading = false
@@ -1938,7 +1887,7 @@ fun MainApp(
 
 
     /** Schreibende Spiele-Aktion (z. B. `POST /games/scan`), danach neu laden. */
-    fun gameAction(path: String, method: String, body: String?, success: String) {
+    fun gameAction(path: String, method: String, body: String?, success: String, afterSuccess: () -> Unit = {}) {
         if (busy) return
         val scanning = path == "/games/scan"
         scope.launch {
@@ -1956,6 +1905,7 @@ fun MainApp(
                 message = if (result.startsWith("HTTP ") || result.startsWith("Nicht")) {
                     result
                 } else {
+                    afterSuccess()
                     success
                 }
                 gamesRefresh++
@@ -1972,10 +1922,10 @@ fun MainApp(
      * komplette Zustand (GET -> Feld aendern -> POST); der neue Zustand wird
      * sofort angezeigt, die Antwort des Agenten korrigiert ihn danach.
      */
-    fun saveGameConfig(next: GameConfig, success: String) {
+    fun saveGameConfig(next: GameConfig, success: String, afterSuccess: () -> Unit = {}) {
         if (busy) return
         gameConfig = next
-        gameAction("/game-config", "POST", gameConfigJson(next), success)
+        gameAction("/game-config", "POST", gameConfigJson(next), success, afterSuccess)
     }
 
     /**
@@ -2016,43 +1966,6 @@ fun MainApp(
                 busy = false
             }
         }
-    }
-
-    /**
-     * Steam-Status: zuerst `GET /steam`, sonst die reine Download-Liste von
-     * `GET /downloads`. Fehlt beides (alter Agent, 404), bleibt [steam] null -
-     * Kachel und Seite zeigen dann "nicht verfuegbar".
-     */
-    suspend fun loadSteam() {
-        steamLoading = true
-        val result = withContext(Dispatchers.IO) {
-            try {
-                val primary = parseSteam(httpCall(active.base, "/steam", active.authHeader()))
-                if (primary != null) {
-                    primary
-                } else {
-                    val raw = httpCall(active.base, "/downloads", active.authHeader())
-                    if (raw.startsWith("HTTP ")) {
-                        null
-                    } else {
-                        val list = parseDownloads(raw)
-                        SteamStatus(
-                            detected = true,
-                            millennium = false,
-                            running = list.isNotEmpty(),
-                            downloading = list.isNotEmpty(),
-                            appName = list.firstOrNull()?.name.orEmpty(),
-                            downloads = list,
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Steam-Status nicht verfuegbar", e)
-                null
-            }
-        }
-        steam = result
-        steamLoading = false
     }
 
     /** Routinen des Agenten (`GET /routines`). */
@@ -2409,7 +2322,6 @@ fun MainApp(
             Route.Home, Route.More -> {
                 loadPlugins()
                 loadRoutines()
-                loadSteam()
                 loadSensors()
                 loadWarnings()
                 loadAutoLogon()
@@ -2450,7 +2362,6 @@ fun MainApp(
                 loadGames()
                 loadPlugins()
             }
-            Route.Steam -> loadSteam()
             Route.Warnings -> loadWarnings()
             Route.Routines -> {
                 loadRoutines()
@@ -2489,7 +2400,7 @@ fun MainApp(
         }
     }
 
-    // Kacheln der Startseite regelmaessig auffrischen (Plugins, Steam, Routinen,
+    // Kacheln der Startseite regelmaessig auffrischen (Plugins, Routinen,
     // Systemwerte), aber nur solange die Seite sichtbar ist - kein Funkverkehr
     // im Hintergrund.
     LaunchedEffect(active, route, refresh, pluginRefresh) {
@@ -2499,7 +2410,6 @@ fun MainApp(
                 delay(15_000)
                 loadPlugins()
                 loadRoutines()
-                loadSteam()
                 loadSensors()
             }
         }
@@ -2844,26 +2754,50 @@ fun MainApp(
         }
     }
 
+    optimizerConfirmation?.let { (processes, closeApps, action) ->
+        AlertDialog(
+            onDismissRequest = { optimizerConfirmation = null },
+            title = { Text("Optimierung starten?") },
+            text = {
+                val description = when {
+                    processes.isEmpty() -> "Es sind keine Programme zum Schließen eingetragen."
+                    !closeApps -> "Das Spielprofil lässt Programme offen. Wenn diese Einstellung geändert wird, können folgende Programme geschlossen werden:\n\n"
+                    else -> "Diese Programme können geschlossen werden:\n\n"
+                }
+                Text(description + processes.joinToString("\n"), Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    optimizerConfirmation = null
+                    action(Uri.encode(JSONArray(processes).toString()))
+                }) { Text("Starten") }
+            },
+            dismissButton = {
+                TextButton(onClick = { optimizerConfirmation = null }) { Text("Abbrechen") }
+            },
+        )
+    }
+
     val polygonUi = LocalPolygonUi.current
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                val destinations = listOf(
-                    Triple(Route.Home, Icons.Default.Home, R.string.nav_home),
-                    Triple(Route.Control, ExpressiveIcons.Power, R.string.nav_control),
-                    Triple(Route.Sensors, ExpressiveIcons.Activity, R.string.nav_system),
-                    Triple(Route.More, ExpressiveIcons.Grid, R.string.nav_more),
-                )
-                destinations.forEach { (destination, icon, label) ->
-                    val selected = route == destination || (destination == Route.More &&
-                        route !in listOf(Route.Home, Route.Control, Route.Sensors))
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { route = destination },
-                        icon = { Icon(icon, contentDescription = null) },
-                        label = { Text(stringResource(label)) },
-                    )
+            val destinations = listOf(
+                Triple(Route.Home, Icons.Default.Home, R.string.nav_home),
+                Triple(Route.Control, ExpressiveIcons.Power, R.string.nav_control),
+                Triple(Route.Sensors, ExpressiveIcons.Activity, R.string.nav_system),
+                Triple(Route.More, ExpressiveIcons.Grid, R.string.nav_more),
+            )
+            if (destinations.any { (destination) -> route == destination }) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    destinations.forEach { (destination, icon, label) ->
+                        NavigationBarItem(
+                            selected = route == destination,
+                            onClick = { route = destination },
+                            icon = { Icon(icon, contentDescription = null) },
+                            label = { Text(stringResource(label)) },
+                        )
+                    }
                 }
             }
         },
@@ -2908,8 +2842,6 @@ fun MainApp(
                         events = events,
                         warnings = warnings,
                         autoLogon = autoLogonStatus,
-                        steam = steam,
-                        steamLoading = steamLoading,
                         sensors = sensors,
                         games = games,
                         mini = mini,
@@ -2988,19 +2920,6 @@ fun MainApp(
                         )
                     }
 
-                    Route.Steam -> ActionPage(
-                        title = stringResource(R.string.page_steam_title),
-                        subtitle = stringResource(R.string.page_steam_subtitle),
-                        onBack = { route = backTarget(Route.Steam) },
-                    ) {
-                        SteamPage(
-                            steam = steam,
-                            loading = steamLoading,
-                            busy = busy,
-                            onRefresh = { refresh++ },
-                        )
-                    }
-
                     is Route.PluginDetail -> {
                         val plugin = plugins.firstOrNull { it.id == screen.id }
                         ActionPage(
@@ -3033,7 +2952,12 @@ fun MainApp(
                                     pluginSettingsError = null
                                 },
                                 onSaveSettings = { savePluginSettings(screen.id) },
-                                onStart = { if (plugin != null) startPlugin(plugin, pluginAutoClose) },
+                                onStart = {
+                                    if (plugin != null) {
+                                        if (plugin.id == "game-optimizer") confirmOptimizer { confirmed -> startPlugin(plugin, pluginAutoClose, confirmed) }
+                                        else startPlugin(plugin, pluginAutoClose)
+                                    }
+                                },
                                 onStop = { plugin?.let(::stopPlugin) },
                                 onToggleAutoStart = { enabled -> plugin?.let { toggleAutoStart(it, enabled) } },
                                 onRefresh = { pluginRefresh++ },
@@ -3043,82 +2967,94 @@ fun MainApp(
                         }
                     }
 
-                    Route.GameOptimization -> ActionPage(
-                        title = stringResource(R.string.page_games_title),
-                        subtitle = stringResource(R.string.page_games_subtitle),
-                        onBack = { route = backTarget(Route.GameOptimization) },
-                    ) {
-                        GameOptimizationPage(
-                            games = games,
-                            config = gameConfig,
-                            loading = gamesLoading,
-                            busy = busy,
-                            scanning = gamesScanning,
-                            optimizerRunning = plugins.firstOrNull { it.id == "game-optimizer" }?.running == true,
-                            optimizerGame = plugins.firstOrNull { it.id == "game-optimizer" }?.game.orEmpty(),
-                            onRefresh = { gamesRefresh++ },
-                            onScan = { gameAction("/games/scan", "POST", null, context.getString(R.string.games_scanned)) },
-                            onCleanMemory = { cleanMemoryNow() },
-                            onOptimize = { game -> optimizeGame(game) },
-                            onStopOptimize = { stopOptimizer() },
-                            onProfileChange = { game, profile ->
-                                val config = gameConfig
-                                if (config != null) {
-                                    saveGameConfig(
-                                        withGameProfile(config, game, profile),
-                                        context.getString(R.string.games_profile_saved, game.name),
-                                    )
-                                }
+                    Route.GameOptimization -> {
+                        var showAdd by rememberSaveable(active.id) { mutableStateOf(false) }
+                        ActionPage(
+                            title = if (showAdd) stringResource(R.string.games_add)
+                                    else stringResource(R.string.page_games_title),
+                            subtitle = if (showAdd) null else stringResource(R.string.page_games_subtitle),
+                            onBack = {
+                                if (showAdd) showAdd = false
+                                else route = backTarget(Route.GameOptimization)
                             },
-                            onToggleHidden = { game ->
-                                val config = gameConfig
-                                if (config != null) {
-                                    val hide = !isHiddenGame(game, config.hidden)
-                                    saveGameConfig(
-                                        config.copy(
-                                            hidden = withHidden(config.hidden, game, hide)
-                                        ),
-                                        if (hide) {
-                                            "${game.name} ausgeblendet"
-                                        } else {
-                                            "${game.name} eingeblendet"
-                                        },
-                                    )
-                                }
-                            },
-                            onAddManual = { name, exe ->
-                                val config = gameConfig
-                                if (config != null) {
-                                    saveGameConfig(
-                                        withCustomGame(
-                                            config,
-                                            GameEntry(name = name.trim(), exe = exe.trim()),
-                                        ),
-                                        "${name.trim()} hinzugefügt",
-                                    )
-                                }
-                            },
-                            onDeleteManual = { game ->
-                                val config = gameConfig
-                                if (config != null) {
-                                    saveGameConfig(
-                                        withoutCustomGame(config, game),
-                                        "${game.name} gelöscht",
-                                    )
-                                }
-                            },
-                            onKillChange = { name, present ->
-                                val config = gameConfig
-                                if (config != null) {
-                                    saveGameConfig(
-                                        config.copy(
-                                            killList = withKillEntry(config.killList, name, present)
-                                        ),
-                                        if (present) "$name aufgenommen" else "$name entfernt",
-                                    )
-                                }
-                            },
-                        )
+                        ) {
+                            GameOptimizationPage(
+                                profile = active,
+                                showAdd = showAdd,
+                                onShowAdd = { showAdd = it },
+                                games = games,
+                                config = gameConfig,
+                                loading = gamesLoading,
+                                busy = busy,
+                                scanning = gamesScanning,
+                                optimizerRunning = plugins.firstOrNull { it.id == "game-optimizer" }?.running == true,
+                                optimizerGame = plugins.firstOrNull { it.id == "game-optimizer" }?.game.orEmpty(),
+                                onRefresh = { gamesRefresh++ },
+                                onScan = { gameAction("/games/scan", "POST", null, context.getString(R.string.games_scanned)) },
+                                onCleanMemory = { cleanMemoryNow() },
+                                onOptimize = { game -> confirmOptimizer(game) { confirmed -> optimizeGame(game, confirmed) } },
+                                onStopOptimize = { stopOptimizer() },
+                                onProfileChange = { game, profile ->
+                                    val config = gameConfig
+                                    if (config != null) {
+                                        saveGameConfig(
+                                            withGameProfile(config, game, profile),
+                                            context.getString(R.string.games_profile_saved, game.name),
+                                        )
+                                    }
+                                },
+                                onToggleHidden = { game ->
+                                    val config = gameConfig
+                                    if (config != null) {
+                                        val hide = !isHiddenGame(game, config.hidden)
+                                        saveGameConfig(
+                                            config.copy(
+                                                hidden = withHidden(config.hidden, game, hide)
+                                            ),
+                                            if (hide) {
+                                                "${game.name} ausgeblendet"
+                                            } else {
+                                                "${game.name} eingeblendet"
+                                            },
+                                        )
+                                    }
+                                },
+                                onAddManual = { name, exe, afterSuccess ->
+                                    val config = gameConfig
+                                    if (config != null) {
+                                        saveGameConfig(
+                                            withCustomGame(
+                                                config,
+                                                GameEntry(name = name.trim(), exe = exe.trim()),
+                                            ),
+                                            "${name.trim()} hinzugefügt",
+                                            afterSuccess,
+                                        )
+                                    }
+                                },
+                                onDeleteManual = { game, afterSuccess ->
+                                    val config = gameConfig
+                                    if (config != null) {
+                                        saveGameConfig(
+                                            withoutCustomGame(config, game),
+                                            "${game.name} gelöscht",
+                                            afterSuccess,
+                                        )
+                                    }
+                                },
+                                onKillChange = { name, present ->
+                                    val config = gameConfig
+                                    if (config != null) {
+                                        saveGameConfig(
+                                            config.copy(
+                                                killList = withKillEntry(config.killList, name, present)
+                                            ),
+                                            if (present) "$name aufgenommen" else "$name entfernt",
+                                        )
+                                    }
+                                },
+                            )
+                        }
                     }
 
                     Route.PcApps -> ActionPage(
@@ -3129,14 +3065,11 @@ fun MainApp(
                         PcAppsPage(
                             plugins = plugins,
                             busy = busy,
-                            busyKey = pluginBusyKey,
                             loading = pluginsLoading,
                             offline = pluginsOffline,
                             cachedAt = pluginsCachedAt,
                             onRefresh = { pluginRefresh++ },
                             onOpen = { route = Route.PluginDetail(it.id) },
-                            onToggleRunning = ::togglePluginRunning,
-                            onToggleAutoStart = ::toggleAutoStart,
                         )
                     }
                     Route.Energy -> ActionPage(
@@ -4886,7 +4819,6 @@ sealed interface Route {
 
     /** Systemwerte (CPU, RAM, GPU, Netzwerk, Datentraeger, Luefter, Temperaturen). */
     data object Sensors : Route
-    data object Steam : Route
 
     /** Detailseite einer PC-App (Zustand, Start/Stop, Auto-Start, Ausgabe). */
     data class PluginDetail(val id: String) : Route
@@ -4990,7 +4922,7 @@ private data class HomeTileSpec(
     val icon: ImageVector,
     val dotColor: Color? = null,
     val pulsing: Boolean = false,
-    /** Optionaler Fortschritt 0..1 (z. B. laufender Steam-Download). */
+    /** Optionaler Fortschritt 0..1. */
     val progress: Float? = null,
 )
 
@@ -5240,8 +5172,6 @@ private fun HomeScreen(
     events: List<AgentEvent>,
     warnings: WarningsStatus?,
     autoLogon: AutoLogonStatus?,
-    steam: SteamStatus?,
-    steamLoading: Boolean,
     sensors: SensorsStatus?,
     games: List<GameEntry>,
     mini: MiniStatus? = null,
@@ -5258,15 +5188,6 @@ private fun HomeScreen(
         runningPlugins > 0 ->
             stringResource(R.string.tile_plugins_active, installedCount, runningPlugins)
         else -> stringResource(R.string.tile_plugins_count, installedCount)
-    }
-    val steamStatus = when {
-        steam == null && steamLoading -> stringResource(R.string.tile_steam_checking)
-        steam == null -> stringResource(R.string.tile_steam_unavailable)
-        steam.downloading && steam.appName.isNotBlank() ->
-            stringResource(R.string.tile_steam_downloading, steam.appName)
-        steam.downloading -> stringResource(R.string.tile_steam_download_count, steam.downloads.size)
-        !steam.detected -> stringResource(R.string.tile_steam_not_detected)
-        else -> stringResource(R.string.tile_steam_no_downloads)
     }
     val routineStatus = if (routines.isEmpty()) {
         stringResource(R.string.tile_no_routines)
@@ -5325,14 +5246,6 @@ private fun HomeScreen(
             icon = ExpressiveIcons.Activity,
         ),
         HomeTileSpec(
-            route = Route.Steam,
-            title = stringResource(R.string.tile_steam),
-            status = steamStatus,
-            icon = ExpressiveIcons.Download,
-            dotColor = if (steam?.downloading == true) statusColor(PcStatus.ONLINE) else null,
-            pulsing = steam?.downloading == true,
-        ),
-        HomeTileSpec(
             route = Route.GameOptimization,
             title = stringResource(R.string.tile_games),
             status = stringResource(R.string.tile_games_status, games.size),
@@ -5386,7 +5299,7 @@ private fun HomeScreen(
         ),
     )
 
-    val orderedTiles = listOf(Route.Sensors, Route.Energy, Route.Routines, Route.Steam, Route.PcApps,
+    val orderedTiles = listOf(Route.Sensors, Route.Energy, Route.Routines, Route.PcApps,
         Route.GameOptimization, Route.Warnings, Route.WakeLogin, Route.History, Route.Chat, Route.Settings)
         .mapNotNull { target -> tiles.firstOrNull { it.route == target } }
     val visibleTiles = if (more || !expressive) orderedTiles else orderedTiles.drop(1).take(4)
@@ -6210,11 +6123,6 @@ private fun WarningEditor(
     }
 }
 
-/**
- * Aktionsseite Steam. `GET /steam` ist neu im Agenten: Fehlt die Route (404)
- * oder ist die Antwort unlesbar, zeigt die Seite "nicht verfuegbar" - sie
- * stuerzt nie ab und blockiert keine andere Funktion.
- */
 @Composable
 private fun EmptyStateCard(
     icon: ImageVector,
@@ -6299,164 +6207,6 @@ private fun StatusNotice(icon: ImageVector, text: String) {
     }
 }
 
-@Composable
-private fun SteamPage(
-    steam: SteamStatus?,
-    loading: Boolean,
-    busy: Boolean,
-    onRefresh: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        when {
-            steam == null && loading -> {
-                ExpressiveFeature {
-                    ExpressiveLoading(text = stringResource(R.string.steam_loading))
-                }
-            }
-
-            steam == null -> {
-                ExpressiveFeature(color = colors.errorContainer, contentColor = colors.onErrorContainer) {
-                    Text(stringResource(R.string.steam_unavailable), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(stringResource(R.string.steam_unavailable_hint), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
-            else -> SteamDetails(steam = steam)
-        }
-
-        Button(
-            onClick = onRefresh,
-            enabled = !busy && !loading,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            shape = RoundedCornerShape(24.dp),
-        ) {
-            if (loading) {
-                ExpressiveButtonSpinner()
-            } else {
-                Icon(Icons.Default.Refresh, contentDescription = null)
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(if (loading) R.string.steam_loading else R.string.steam_refresh))
-        }
-    }
-}
-
-/** Erkannte Installation, Millennium und laufende Downloads im Entwurfsraster. */
-@Composable
-private fun SteamDetails(steam: SteamStatus) {
-    val colors = MaterialTheme.colorScheme
-    val chipLabels = listOf(
-        if (steam.detected) stringResource(R.string.steam_detected) else stringResource(R.string.steam_not_detected),
-        if (steam.running) stringResource(R.string.steam_running) else stringResource(R.string.steam_not_running),
-        if (steam.millennium) stringResource(R.string.steam_millennium_on) else stringResource(R.string.steam_millennium_off),
-    )
-    val chipActive = listOf(steam.detected, steam.running, steam.millennium)
-    val activeDownload = steam.downloads.firstOrNull()
-
-    // Hero: laufender Download (oder Steam-Zustand) gross und auf einen Blick.
-    ExpressiveFeature {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatusDot(
-                color = if (steam.running || steam.downloading) statusColor(PcStatus.ONLINE) else colors.onSecondaryContainer.copy(alpha = 0.5f),
-                pulsing = steam.downloading,
-            )
-            Text(
-                text = if (steam.running) stringResource(R.string.steam_running) else stringResource(R.string.steam_not_running),
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        Text(
-            text = activeDownload?.name ?: stringResource(R.string.tile_steam),
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = when {
-                steam.downloading -> "Download läuft"
-                !steam.detected -> stringResource(R.string.steam_not_detected)
-                else -> stringResource(R.string.steam_no_downloads)
-            },
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            chipLabels.forEachIndexed { index, label ->
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (chipActive[index]) colors.primary else colors.secondaryContainer.copy(alpha = 0.55f),
-                    contentColor = if (chipActive[index]) colors.onPrimary else colors.onSecondaryContainer,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-    }
-
-    ExpressiveHeading(stringResource(R.string.steam_downloads_title))
-    if (steam.downloads.isEmpty()) {
-        ExpressiveBox {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
-                    Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.steam_no_downloads), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        stringResource(R.string.steam_no_downloads_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    } else {
-        ExpressiveBox {
-            steam.downloads.forEachIndexed { index, download ->
-                if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
-                        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                            Icon(ExpressiveIcons.Download, contentDescription = null, modifier = Modifier.size(22.dp))
-                        }
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = download.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text("Download läuft", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Aktionsseite Spiele-Optimierung (`GET /games`, `GET/POST /game-config`)
 //
@@ -6474,6 +6224,9 @@ private fun gameUiKey(game: GameEntry): String =
 
 @Composable
 private fun GameOptimizationPage(
+    profile: Profile,
+    showAdd: Boolean,
+    onShowAdd: (Boolean) -> Unit,
     games: List<GameEntry>,
     config: GameConfig?,
     loading: Boolean,
@@ -6488,20 +6241,48 @@ private fun GameOptimizationPage(
     onStopOptimize: () -> Unit,
     onProfileChange: (GameEntry, GameProfile) -> Unit,
     onToggleHidden: (GameEntry) -> Unit,
-    onAddManual: (String, String) -> Unit,
-    onDeleteManual: (GameEntry) -> Unit,
+    onAddManual: (String, String, () -> Unit) -> Unit,
+    onDeleteManual: (GameEntry, () -> Unit) -> Unit,
     onKillChange: (String, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    var showAdd by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("") }
-    var newExe by remember { mutableStateOf("") }
+    val profileId = profile.id
     var newKill by remember { mutableStateOf("") }
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val library = remember(context, profileId) { context.getSharedPreferences("game_library_$profileId", 0) }
+    var libraryKeys by remember(profileId) { mutableStateOf(library.getStringSet("games", emptySet()).orEmpty().toSet()) }
+    LaunchedEffect(profileId, loading, games, config) {
+        if (!loading && config != null && !library.getBoolean("initialized", false)) {
+            libraryKeys = games.map(::gameUiKey).toSet()
+            library.edit().putStringSet("games", libraryKeys).putBoolean("initialized", true).apply()
+        }
+    }
+    if (showAdd) {
+        GameAddScreen(
+            profile = profile,
+            games = games,
+            busy = busy || config == null,
+            scanning = scanning,
+            onScan = onScan,
+            onAdd = { name, exe, afterSuccess ->
+                onAddManual(name, exe) {
+                    val key = gameUiKey(GameEntry(name = name, exe = exe))
+                    libraryKeys = libraryKeys + key
+                    library.edit().putStringSet("games", libraryKeys).putBoolean("initialized", true).apply()
+                    afterSuccess()
+                }
+            },
+            onBack = { onShowAdd(false) },
+        )
+        return
+    }
+    val ratings = remember(context) { context.getSharedPreferences("game_ratings", 0) }
+    val showStars = ratings.getBoolean("show_stars", true)
 
     val hiddenEntries = config?.hidden.orEmpty()
-    val visible = games.filterNot { isHiddenGame(it, hiddenEntries) }
-    val hidden = games.filter { isHiddenGame(it, hiddenEntries) }
+    val libraryGames = games.filter { gameUiKey(it) in libraryKeys }
+    val visible = libraryGames.filterNot { isHiddenGame(it, hiddenEntries) }
+    val hidden = libraryGames.filter { isHiddenGame(it, hiddenEntries) }
     val selected = selectedKey?.let { key -> games.firstOrNull { gameUiKey(it) == key } }
 
     // Oeffentliche Metadaten einmal je Spiel laden. Fehlender Schluessel =
@@ -6550,7 +6331,7 @@ private fun GameOptimizationPage(
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            text = if (optimizerRunning && optimizerGame.isNotBlank()) optimizerGame else stringResource(R.string.games_count, games.size),
+                            text = if (optimizerRunning && optimizerGame.isNotBlank()) optimizerGame else stringResource(R.string.games_count, libraryGames.size),
                             style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
@@ -6640,6 +6421,8 @@ private fun GameOptimizationPage(
                 game = game,
                 meta = metas[gameMetaCacheKey(game.name, game.appId)],
                 hidden = false,
+                rating = ratings.getInt("$profileId:${gamePathKey(game.exe)}", 0),
+                showStars = showStars,
                 onClick = { selectedKey = gameUiKey(game) },
             )
         }
@@ -6666,6 +6449,8 @@ private fun GameOptimizationPage(
                     game = game,
                     meta = metas[gameMetaCacheKey(game.name, game.appId)],
                     hidden = true,
+                    rating = ratings.getInt("$profileId:${gamePathKey(game.exe)}", 0),
+                    showStars = showStars,
                     onClick = { selectedKey = gameUiKey(game) },
                 )
             }
@@ -6686,17 +6471,13 @@ private fun GameOptimizationPage(
                 )
                 OutlinedButton(
                     enabled = !busy,
-                    onClick = {
-                        newName = ""
-                        newExe = ""
-                        showAdd = true
-                    },
+                    onClick = { onShowAdd(true) },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.games_manual_add))
+                    Text(stringResource(R.string.games_add))
                 }
             }
         }
@@ -6769,45 +6550,6 @@ private fun GameOptimizationPage(
         }
     }
 
-    if (showAdd) {
-        AlertDialog(
-            onDismissRequest = { showAdd = false },
-            title = { Text(stringResource(R.string.games_manual_add)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = { Text(stringResource(R.string.games_manual_name)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = newExe,
-                        onValueChange = { newExe = it },
-                        label = { Text(stringResource(R.string.games_manual_exe)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = newName.isNotBlank() && newExe.isNotBlank(),
-                    onClick = {
-                        showAdd = false
-                        onAddManual(newName, newExe)
-                    },
-                ) { Text(stringResource(R.string.games_manual_save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAdd = false }) {
-                    Text(stringResource(R.string.games_cancel))
-                }
-            },
-        )
-    }
-
     if (selected != null) {
         val metaKey = gameMetaCacheKey(selected.name, selected.appId)
         GameDetailDialog(
@@ -6826,8 +6568,11 @@ private fun GameOptimizationPage(
             onDismiss = { selectedKey = null },
             onToggleHidden = { onToggleHidden(selected) },
             onDelete = if (selected.isManual) ({
-                selectedKey = null
-                onDeleteManual(selected)
+                onDeleteManual(selected) {
+                    selectedKey = null
+                    libraryKeys = libraryKeys - gameUiKey(selected)
+                    library.edit().putStringSet("games", libraryKeys).apply()
+                }
             }) else null,
         )
     }
@@ -6839,6 +6584,8 @@ private fun GameCoverCard(
     game: GameEntry,
     meta: GameMeta?,
     hidden: Boolean,
+    rating: Int,
+    showStars: Boolean,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(UiTokens.RadiusStandard)
@@ -6907,6 +6654,9 @@ private fun GameCoverCard(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
         )
+        if (rating in 1..5) {
+            Text(if (showStars) "★".repeat(rating) else "$rating/5", style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
@@ -7326,21 +7076,6 @@ private fun GameInfoTab(
                     value = "$score / 100",
                 )
             }
-        }
-        Text(
-            text = stringResource(R.string.games_detail_meta_hint),
-            fontSize = 10.sp,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        TextButton(
-            onClick = {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(meta.storeUrl)))
-                }.onFailure { Log.w(TAG, "Steam-Seite konnte nicht geoeffnet werden", it) }
-            },
-            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-        ) {
-            Text(stringResource(R.string.games_detail_steam))
         }
     } else if (!metaLoaded) {
         Row(
@@ -7997,7 +7732,6 @@ private fun RoutineEditorDialog(
                         ) {
                             listOf(
                                 ROUTINE_EVENT_GAME_STOPPED to R.string.routines_event_game,
-                                ROUTINE_EVENT_DOWNLOAD_DONE to R.string.routines_event_download,
                                 ROUTINE_EVENT_IDLE to R.string.routines_event_idle,
                             ).forEach { (event, label) ->
                                 FilterChip(

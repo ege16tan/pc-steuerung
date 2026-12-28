@@ -102,7 +102,10 @@ pub fn manifests(app: &App) -> Vec<Manifest> {
             let Ok(manifest) = serde_json::from_str::<Manifest>(&text) else {
                 continue;
             };
-            if manifest.id.trim().is_empty() || out.iter().any(|known| known.id == manifest.id) {
+            if manifest.id.trim().is_empty()
+                || crate::jsplugins::is_retired(&manifest.id)
+                || out.iter().any(|known| known.id == manifest.id)
+            {
                 continue;
             }
             out.push(manifest);

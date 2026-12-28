@@ -1,11 +1,11 @@
 //! Spiele-Erkennung fuer die Spiel-Optimierung.
 //!
-//! Gesucht wird in Steam-Bibliotheken (inkl. `libraryfolders.vdf`), Epic
+//! Gesucht wird bei Epic
 //! (`LauncherInstalled.dat`), GOG (Registry) und in eigenen Ordnern aus
 //! `game-config.json`. Nur Lesen – es wird nichts installiert oder geaendert.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,7 @@ use crate::commands::run;
 
 /// Quelle fuer manuell in der App hinzugefuegte Spiele.
 pub const SOURCE_MANUAL: &str = "manuell";
+const SOURCE_LIBRARY: &str = "Bibliothek";
 
 /// Ein gefundenes Spiel (Anzeigename + EXE-Pfad).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -22,8 +23,7 @@ pub struct Game {
     pub exe: String,
     #[serde(default)]
     pub source: String,
-    /// Steam-App-ID, wenn der Scan sie aus dem App-Manifest kennt (fuer die
-    /// Cover/Metadaten in der Android-App; fehlt bei Epic/GOG/manuell).
+    /// App-ID in aelteren Cache-Dateien.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appid: Option<u32>,
 }
@@ -106,6 +106,79 @@ pub fn load_config(app: &App) -> GameConfig {
         .unwrap_or_default()
 }
 
+#[derive(Serialize)]
+pub struct BrowseEntry {
+    name: String,
+    path: String,
+    directory: bool,
+    exe: Option<String>,
+}
+
+pub fn browse_root(path: &Path) -> bool {
+    #[cfg(windows)]
+    return path.is_absolute()
+        && matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+        );
+    #[cfg(not(windows))]
+    path.is_absolute()
+}
+
+pub fn browse_files(root: &Path, path: &Path) -> std::io::Result<(Vec<BrowseEntry>, bool)> {
+    use std::io::{Error, ErrorKind};
+
+    if !browse_root(root)
+        || path.components().any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(Error::new(ErrorKind::InvalidInput, "Ungültiger Spielordner"));
+    }
+
+    let base = root.canonicalize()?;
+    if !browse_root(&base) {
+        return Err(Error::new(ErrorKind::PermissionDenied, "Spielordner liegt auf einem Netzlaufwerk"));
+    }
+    let folder = base.join(path).canonicalize()?;
+    if !folder.starts_with(&base) {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "Ordner liegt außerhalb des Spielordners",
+        ));
+    }
+
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    for (index, item) in std::fs::read_dir(folder)?.enumerate() {
+        if index == 5000 || entries.len() == 500 {
+            truncated = true;
+            break;
+        }
+        let Ok(item) = item else { continue };
+        let Ok(kind) = item.file_type() else { continue };
+        let Ok(name) = item.file_name().into_string() else { continue };
+        let relative = path.join(&name);
+        let directory = kind.is_dir();
+        let executable = kind.is_file()
+            && relative.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+        if !directory && !executable {
+            continue;
+        }
+        // Windows-Junctions koennen als Verzeichnisse erscheinen.
+        if !item.path().canonicalize().is_ok_and(|target| target.starts_with(&base)) {
+            continue;
+        }
+        entries.push(BrowseEntry {
+            name,
+            path: relative.display().to_string(),
+            directory,
+            exe: (!directory).then(|| root.join(relative).display().to_string()),
+        });
+    }
+    entries.sort_by_cached_key(|entry| (!entry.directory, entry.name.to_lowercase()));
+    Ok((entries, truncated))
+}
+
 pub fn save_config(app: &App, config: &GameConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(config).map_err(|error| error.to_string())?;
     std::fs::write(&app.game_config_file, json).map_err(|error| error.to_string())
@@ -134,7 +207,15 @@ pub fn cached(app: &App) -> (Vec<Game>, Option<String>) {
         return (Vec::new(), None);
     };
     match serde_json::from_str::<GamesCache>(&text) {
-        Ok(cache) => (cache.games, Some(cache.scanned_at)),
+        Ok(mut cache) => {
+            for game in &mut cache.games {
+                if game.source == "Steam" {
+                    game.source = SOURCE_LIBRARY.to_string();
+                    game.appid = None;
+                }
+            }
+            (cache.games, Some(cache.scanned_at))
+        }
         Err(_) => (Vec::new(), None),
     }
 }
@@ -192,18 +273,16 @@ pub fn scan_and_store(app: &App) -> Vec<Game> {
 /// Sucht Spiele in allen bekannten Quellen und entfernt Doppelte.
 pub fn scan(app: &App) -> Vec<Game> {
     let config = load_config(app);
-    let mut games: Vec<Game> = Vec::new();
-    games.extend(steam_games());
+    let (mut games, _) = cached(app);
+    // Eintraege aus der frueheren Quelle dauerhaft in der Bibliothek behalten.
+    games.retain(|game| game.source == SOURCE_LIBRARY);
     games.extend(epic_games());
     games.extend(gog_games());
     for path in &config.scan_paths {
         games.extend(folder_games(Path::new(path)));
     }
     let mut seen = HashSet::new();
-    games.retain(|game| {
-        let key = game.exe.replace('/', "\\").to_ascii_lowercase();
-        seen.insert(key)
-    });
+    games.retain(|game| seen.insert(path_key(&game.exe)));
     games.sort_by_key(|game| game.name.to_ascii_lowercase());
     games
 }
@@ -333,147 +412,6 @@ fn reg_value(lines: &[String], name: &str) -> Option<String> {
         }
     }
     None
-}
-
-// ---------------- Steam ----------------
-
-fn steam_games() -> Vec<Game> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Some(path) = steam_install_path() {
-        roots.push(PathBuf::from(path));
-    }
-    for base in ["ProgramFiles(x86)", "ProgramFiles"] {
-        if let Ok(dir) = std::env::var(base) {
-            let candidate = PathBuf::from(dir).join("Steam");
-            if candidate.is_dir() {
-                roots.push(candidate);
-            }
-        }
-    }
-    roots.sort();
-    roots.dedup();
-
-    let mut libraries: Vec<PathBuf> = Vec::new();
-    for root in &roots {
-        push_unique(&mut libraries, root.clone());
-    }
-    for root in &roots {
-        let vdf = root.join("steamapps").join("libraryfolders.vdf");
-        if let Ok(text) = std::fs::read_to_string(&vdf) {
-            for path in vdf_paths(&text) {
-                push_unique(&mut libraries, PathBuf::from(path));
-            }
-        }
-    }
-
-    let mut out = Vec::new();
-    for library in libraries {
-        let steamapps = library.join("steamapps");
-        let common = steamapps.join("common");
-        let Ok(entries) = std::fs::read_dir(&common) else {
-            continue;
-        };
-        let app_ids = steam_app_ids(&steamapps);
-        for entry in entries.flatten() {
-            if !entry.path().is_dir() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
-            let appid = app_ids
-                .iter()
-                .find(|(folder, _)| folder.eq_ignore_ascii_case(&name))
-                .map(|(_, id)| *id);
-            if let Some(exe) = pick_best_exe(&entry.path()) {
-                out.push(Game {
-                    name,
-                    exe: exe.display().to_string(),
-                    source: "Steam".to_string(),
-                    appid,
-                });
-            }
-        }
-    }
-    out
-}
-
-/// Liest `steamapps/appmanifest_*.acf` und liefert je Eintrag den
-/// Installationsordner (`installdir`) mit seiner Steam-App-ID.
-fn steam_app_ids(steamapps: &Path) -> Vec<(String, u32)> {
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(steamapps) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if !file_name.starts_with("appmanifest_") || !file_name.ends_with(".acf") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(entry.path()) else {
-            continue;
-        };
-        let mut appid: Option<u32> = None;
-        let mut install_dir: Option<String> = None;
-        for line in text.lines() {
-            let trimmed = line.trim();
-            let lower = trimmed.to_ascii_lowercase();
-            if appid.is_none() && lower.starts_with("\"appid\"") {
-                appid = quoted_value(trimmed).and_then(|value| value.trim().parse::<u32>().ok());
-            } else if install_dir.is_none() && lower.starts_with("\"installdir\"") {
-                install_dir = quoted_value(trimmed);
-            }
-        }
-        if let (Some(appid), Some(dir)) = (appid, install_dir) {
-            if appid > 0 && !dir.is_empty() {
-                out.push((dir, appid));
-            }
-        }
-    }
-    out
-}
-
-/// Fuegt einen Bibliothekspfad ein, wenn er nicht schon (schreibweisenunabhaengig) drin ist.
-fn push_unique(list: &mut Vec<PathBuf>, path: PathBuf) {
-    let key = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
-    let exists = list
-        .iter()
-        .any(|known| known.to_string_lossy().replace('/', "\\").to_ascii_lowercase() == key);
-    if !exists {
-        list.push(path);
-    }
-}
-
-fn steam_install_path() -> Option<String> {
-    let lines = reg_query(r"HKCU\Software\Valve\Steam", Some("SteamPath"));
-    if let Some(value) = reg_value(&lines, "SteamPath") {
-        return Some(value);
-    }
-    let lines = reg_query(r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", Some("InstallPath"));
-    reg_value(&lines, "InstallPath")
-}
-
-/// Liest `"path"    "D:\\Spiele\\Steam"`-Zeilen aus `libraryfolders.vdf`.
-fn vdf_paths(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if !trimmed.to_ascii_lowercase().starts_with("\"path\"") {
-            continue;
-        }
-        if let Some(value) = quoted_value(trimmed) {
-            // In VDF sind Backslashes verdoppelt; manche Eintraege nutzen "/".
-            out.push(value.replace("\\\\", "\\").replace('/', "\\"));
-        }
-    }
-    out
-}
-
-/// Zweiter Wert einer Zeile wie `"key"    "value"`.
-fn quoted_value(line: &str) -> Option<String> {
-    let mut parts = line.split('"');
-    parts.next()?; // vor dem ersten Anfuehrungszeichen
-    parts.next()?; // Schluessel
-    parts.next()?; // zwischen den Paaren
-    parts.next().map(|value| value.to_string())
 }
 
 // ---------------- Epic ----------------
@@ -746,30 +684,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vdf_liest_bibliothekspfade() {
-        let text = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\Spiele\\\\Steam\"\n\t}\n}";
-        let paths = vdf_paths(text);
-        assert_eq!(
-            paths,
-            vec![
-                r"C:\Program Files (x86)\Steam".to_string(),
-                r"D:\Spiele\Steam".to_string()
-            ]
-        );
-    }
+    fn dateiauswahl_listet_nur_ordner_und_exe_im_spielordner() {
+        let root = std::env::temp_dir().join(format!("pcagent-browse-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Unterordner")).unwrap();
+        std::fs::write(root.join("Unterordner").join("Spiel.EXE"), []).unwrap();
+        std::fs::write(root.join("privat.txt"), []).unwrap();
 
-    #[test]
-    fn steam_app_ids_liest_appmanifest() {
-        let dir = std::env::temp_dir().join(format!("pcagent-acf-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("appmanifest_108710.acf"),
-            "\"AppState\"\n{\n\t\"appid\"\t\t\"108710\"\n\t\"name\"\t\t\"Alan Wake\"\n\t\"installdir\"\t\t\"Alan Wake\"\n}\n",
-        )
-        .unwrap();
-        std::fs::write(dir.join("appmanifest_kaputt.acf"), "kein vdf").unwrap();
-        assert_eq!(steam_app_ids(&dir), vec![("Alan Wake".to_string(), 108710)]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        let (entries, truncated) = browse_files(&root, Path::new("")).unwrap();
+        assert!(!truncated);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].directory);
+        let (entries, _) = browse_files(&root, Path::new(&entries[0].path)).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "Spiel.EXE");
+        assert!(entries[0].exe.is_some());
+        assert!(browse_files(&root, Path::new("..")).is_err());
+        assert!(browse_files(&root, &root).is_err());
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -865,6 +797,27 @@ mod tests {
             source: SOURCE_MANUAL.to_string(),
             appid: None,
         }
+    }
+
+    #[test]
+    fn alter_spieleintrag_bleibt_nach_wiederholtem_scan_in_der_bibliothek() {
+        let dir = std::env::temp_dir().join(format!("pcagent-library-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = App::new(String::new(), &dir, 8000);
+        let mut legacy = spiel("Altspiel", r"C:\Spiele\Alt\old.exe");
+        legacy.appid = Some(42);
+        store_cache(&app, &[legacy.clone(), legacy]);
+
+        assert_eq!(cached(&app).0[0].source, SOURCE_LIBRARY);
+        for _ in 0..2 {
+            let games = scan_and_store(&app);
+            let library: Vec<_> = games.iter().filter(|game| game.source == SOURCE_LIBRARY).collect();
+            assert_eq!(library.len(), 1);
+            assert_eq!(library[0].name, "Altspiel");
+            assert_eq!(library[0].exe, r"C:\Spiele\Alt\old.exe");
+            assert_eq!(library[0].appid, None);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

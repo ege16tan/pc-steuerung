@@ -57,6 +57,32 @@ data class GameConfig(
     val gameProfiles: Map<String, GameProfile> = emptyMap(),
 )
 
+internal data class GameBrowseEntry(val name: String, val path: String, val directory: Boolean, val exe: String?)
+
+internal data class GameBrowseResult(
+    val roots: List<String>,
+    val entries: List<GameBrowseEntry>,
+    val truncated: Boolean,
+)
+
+internal fun parseGameBrowse(body: String): GameBrowseResult {
+    val json = JSONObject(body)
+    val entries = json.getJSONArray("entries")
+    return GameBrowseResult(
+        roots = json.getJSONArray("roots").gameTexts(),
+        entries = List(entries.length()) { index ->
+            val entry = entries.getJSONObject(index)
+            GameBrowseEntry(
+                name = entry.getString("name"),
+                path = entry.getString("path"),
+                directory = entry.getBoolean("directory"),
+                exe = if (entry.isNull("exe")) null else entry.getString("exe"),
+            )
+        },
+        truncated = json.getBoolean("truncated"),
+    )
+}
+
 /** Erlaubte Energieplaene fuer ein Spiel-Profil. */
 val GAME_PROFILE_PLANS: List<String> = listOf("high", "balanced", "saver")
 
@@ -146,7 +172,9 @@ fun parseGameConfig(body: String): GameConfig? {
     return runCatching {
         val json = JSONObject(body.trim())
         GameConfig(
-            killList = json.gameTexts("kill_list"),
+            killList = json.optJSONArray("kill_list")?.let { list ->
+                (0 until list.length()).mapNotNull { list.opt(it) as? String }
+            }.orEmpty(),
             scanPaths = json.gameTexts("scan_paths"),
             auto = json.optBoolean("auto", false),
             hidden = json.gameTexts("hidden"),

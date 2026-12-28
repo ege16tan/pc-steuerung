@@ -1,4 +1,6 @@
-# Projektstatus – 27.12.2026
+# Projektstatus – laufende UI-Überarbeitung
+
+> Änderungen in Arbeit; Release und Geräteprüfung stehen noch aus.
 
 Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orientierung, kein Ersatz für die technischen Details in `AGENTS.md` und den Komponenten-READMEs.
 
@@ -7,13 +9,13 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 - **Windows-Agent in Rust:** HTTP-API, lokale Web-UI, Status/Systemmesswerte, Steueraktionen, Benutzerrollen und Ereignisprotokoll.
 - **Windows-Desktop-App:** ein Fenster und Tray-Symbol in einer WinForms-EXE; startet und überwacht den Agenten.
 - **Android-App:** Jetpack-Compose-Oberfläche mit PC-Profilen, Wake-on-LAN, Steuerung, Routinen, Plugins, Warnungen und laufendem Status.
-- **PC-Apps:** JavaScript-Engine Boa mit eingeschränkter `pc.*`-Host-API und Manifest-Einstellungen; vier feste, nicht löschbare Apps (Game Optimization, System-Monitor, Steam + Millennium, Steam + Millennium live) mit An/Aus und Auto-Start beim Dienststart (`pc-apps.json`). Marktplatz, Entdecken, Installieren, Aktualisieren und Entfernen gibt es in Android und Web-UI nicht mehr; der interne Plugin-Store bleibt als Paketquelle.
+- **PC-Apps:** JavaScript-Engine Boa mit eingeschränkter `pc.*`-Host-API und Manifest-Einstellungen; zwei feste, nicht löschbare Apps (Game Optimization und System-Monitor) mit An/Aus und Auto-Start beim Dienststart (`pc-apps.json`). Marktplatz, Entdecken, Installieren, Aktualisieren und Entfernen gibt es in Android und Web-UI nicht mehr; der interne Plugin-Store bleibt als Paketquelle.
 - **Routinen:** Uhrzeit-, manuelle und Ereignis-Auslöser, Bedingungen, Aktionsketten mit Wartezeiten sowie Laufverlauf.
 - **Warnungen:** Schwellenregeln mit Dauer, die vom Agenten ausgewertet und von Android gemeldet werden.
 - **Wake & Login:** optionaler einmaliger Windows-Login nach WoL über `\PC Agent WoL`.
 - **Mini-Agent + Service-Autostart:** `pc-mini-agent.exe` läuft als Windows-Dienst `pc-mini-agent` (LocalSystem, Start automatic) ab dem Boot und damit vor der Windows-Anmeldung; `/mini/ping` und `/wake` funktionieren schon dann, `/mini/start-main` antwortet vor dem Login mit 409. `pc-agent.exe` startet der Dienst einmalig je Anmeldung in der aktiven Benutzersitzung (`ServiceAutoStart`) oder auf Anforderung. Optional im LAN erreichbar (Desktop-Checkbox; der Dienst bindet ohne Neustart neu). Die Android-App kann den Service öffnen/schließen, solange sie sichtbar ist.
 - **Installer (Inno Setup, updatefähig):** `installer\build-installer.ps1` baut `dist\PC-Steuerung-Setup-<version>.exe`; eine neue Setup-Datei aktualisiert eine vorhandene Installation (gleiche AppId), beendet App/Service/Mini-Agent und lässt den Datenordner unangetastet. Kein In-App-Updater der Desktop-App.
-- **Steam:** Erkennung von Steam/Millennium und aktive Downloads mit Spielname. Prozent, Tempo und Restzeit wurden bewusst entfernt.
+- **Steam:** Integration und automatische Suche nach Steam-Spielen wurden entfernt. Bestehende Download-fertig-Routinen bleiben gespeichert, lösen jedoch nicht mehr aus; frühere PC-App-Dateien bleiben erhalten.
 
 ## Versionsstand im Quellcode
 

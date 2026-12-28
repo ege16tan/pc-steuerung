@@ -9,7 +9,6 @@
 //! GET /plugins/{id}/output,
 //! GET/POST /plugins/{id}/settings (Einstellungen aus dem Manifest, Phase G4),
 //! GET /games, POST /games/scan, GET/POST /game-config,
-//! GET /steam, GET /downloads (Steam, nur Lesen),
 //! GET /chat/sessions, GET /chat/messages, POST /chat/send (DSH-Chats),
 //! GET/POST /routines, DELETE /routines/{id}, POST /routines/{id}/run,
 //! GET /routine-templates (fertige Vorlagen, Phase E5).
@@ -1392,9 +1391,16 @@ pub async fn plugin_start(
         }
     }
 
+    let confirmed = if id == "game-optimizer" {
+        match first_query(&query, "confirmed").and_then(|value| serde_json::from_str::<Vec<String>>(value).ok()) {
+            Some(names) if names == crate::games::load_config(&app).kill_list => Some(names),
+            _ => return error_response(StatusCode::CONFLICT, "Prozessliste fehlt oder hat sich geändert. Bitte erneut bestätigen.".to_string()),
+        }
+    } else { None };
+
     // JavaScript-Plugin? Dann laeuft es im Agenten, nicht als EXE.
     if js_manifest(&app, &id).is_some() {
-        return match crate::jsplugins::start(&app, &id, game, auto) {
+        return match crate::jsplugins::start_confirmed(&app, &id, game, auto, confirmed) {
             Ok(value) => Json(value).into_response(),
             Err(message) => {
                 let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1402,6 +1408,10 @@ pub async fn plugin_start(
                 error_response(StatusCode::BAD_REQUEST, message)
             }
         };
+    }
+
+    if id == "game-optimizer" {
+        return error_response(StatusCode::CONFLICT, "Der alte Optimierer unterstützt keine Prozessbestätigung.".to_string());
     }
 
     match crate::plugins::start(&app, &id, game, auto) {
@@ -1644,7 +1654,44 @@ pub async fn apps_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
     }
 }
 
-/// POST /games/scan — Spiele suchen (Steam, Epic, GOG, eigene Ordner).
+/// POST /games/browse — Ordner und EXE-Dateien innerhalb konfigurierter Spielordner.
+pub async fn games_browse(
+    State(app): State<SharedApp>,
+    _auth: WriteAuth,
+    Json(request): Json<GamesBrowseRequest>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || {
+        let roots: Vec<_> = crate::games::load_config(&app)
+            .scan_paths
+            .into_iter()
+            .filter(|root| crate::games::browse_root(std::path::Path::new(root)))
+            .collect();
+        let (entries, truncated) = if let Some(root) = request.root {
+            if !roots.contains(&root) {
+                return error_response(StatusCode::FORBIDDEN, "Spielordner ist nicht freigegeben.".to_string());
+            }
+            match crate::games::browse_files(std::path::Path::new(&root), std::path::Path::new(&request.path)) {
+                Ok(result) => result,
+                Err(_) => return error_response(StatusCode::BAD_REQUEST, "Ordner kann nicht geöffnet werden.".to_string()),
+            }
+        } else {
+            (Vec::new(), false)
+        };
+        Json(json!({ "roots": roots, "entries": entries, "truncated": truncated })).into_response()
+    }).await {
+        Ok(response) => response,
+        Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "Ordnerabfrage fehlgeschlagen.".to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct GamesBrowseRequest {
+    root: Option<String>,
+    #[serde(default)]
+    path: String,
+}
+
+/// POST /games/scan — Spiele suchen (Epic, GOG, eigene Ordner).
 pub async fn games_scan_ep(State(app): State<SharedApp>, _auth: WriteAuth) -> Response {
     let worker = Arc::clone(&app);
     let result = tokio::task::spawn_blocking(move || crate::games::scan_and_store(&worker)).await;
@@ -1703,56 +1750,6 @@ pub async fn game_config_set(
         Err(message) => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Speichern fehlgeschlagen: {message}"),
-        ),
-    }
-}
-
-// ---------------- Steam (nur Lesen) ----------------
-
-/// GET /steam — Steam-Status: Installation, Millennium, Downloads, Tempo.
-///
-/// Die Datei- und Prozessabfragen laufen in einem eigenen Thread
-/// (`spawn_blocking`), damit der HTTP-Dienst fluessig bleibt.
-pub async fn steam_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
-    let worker = Arc::clone(&app);
-    match tokio::task::spawn_blocking(move || crate::steam::status(&worker)).await {
-        Ok(status) => Json(status).into_response(),
-        Err(error) => error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Steam-Status fehlgeschlagen: {error}"),
-        ),
-    }
-}
-
-/// GET /downloads — laufende Steam-Downloads (read-only, MVP).
-///
-/// Gleiche Datenquelle wie `downloads` in `GET /steam`. Die Antwort enthaelt
-/// zusaetzlich die Kopfzeile (`app_name`, `downloading`), damit der Fallback-Pfad
-/// auf dem Phone (bei Fehlen von `/steam`) die Anzeige „Steam laedt <Name>" bekommt.
-pub async fn downloads_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
-    let worker = Arc::clone(&app);
-    match tokio::task::spawn_blocking(move || crate::steam::status(&worker)).await {
-        Ok(status) => {
-            let downloads: Vec<_> = status
-                .downloads
-                .iter()
-                .map(|d| {
-                    json!({
-                        "app_id": d.app_id,
-                        "name": d.name,
-                    })
-                })
-                .collect();
-            let body = json!({
-                "downloads": downloads,
-                "app_name": status.app_name,
-                "downloading": status.downloading,
-            });
-            Json(body).into_response()
-        }
-        Err(error) => error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Downloads konnten nicht gelesen werden: {error}"),
         ),
     }
 }

@@ -18,22 +18,6 @@
       "version": "1",
       "url": "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/system-monitor.json",
       "sha256": "B7C968F4EEE3B7C81647CFF9E763D987084B59C4A87ABEA30883BE40EADD404E"
-    },
-    {
-      "id": "steam-millennium",
-      "name": "Steam + Millennium",
-      "description": "Zeigt Steam-Installation, Millennium-Status und laufende Downloads (nur Lesen).",
-      "version": "3",
-      "url": "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/steam-millennium.json",
-      "sha256": "6E0E37E94C234ABBDA25093A70A076A473EA1D5802751DCCE35B5920964AAB20"
-    },
-    {
-      "id": "millennium-live",
-      "name": "Steam + Millennium (live)",
-      "description": "Liest Steam-Installation, Millennium-Status und laufende Downloads mit Tempo und Restzeit im 1-s-Takt (nur Lesen).",
-      "version": "1",
-      "url": "https://raw.githubusercontent.com/ege16tan/pc-steuerung/main/plugin-catalog/millennium-live.json",
-      "sha256": "3A3AEEEF9E2C109FA824543E4E100AE710990894853B43576BB0366175834E54"
     }
   ]
 }

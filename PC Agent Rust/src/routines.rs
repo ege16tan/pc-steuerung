@@ -872,7 +872,6 @@ pub async fn tick_once(app: &SharedApp) {
             .any(|routine| routine.trigger.kind == "event" && routine.trigger.event == event)
     };
     let wants_game = needs("game_stopped");
-    let wants_download = needs("download_done");
     let wants_idle = needs("idle");
     let wants_plan = routines
         .iter()
@@ -881,18 +880,8 @@ pub async fn tick_once(app: &SharedApp) {
     // Nur pruefen, was eine eingeschaltete Routine braucht: `tasklist` und
     // `powercfg` starten Prozesse, Steam liest die Platte.
     let running = if wants_game { Some(running_games(app).await) } else { None };
-    let downloading = if wants_download {
-        let task_app = app.clone();
-        Some(
-            tokio::task::spawn_blocking(move || {
-                crate::steam::status(task_app.as_ref()).downloading
-            })
-            .await
-            .unwrap_or(false),
-        )
-    } else {
-        None
-    };
+    // Fruehere Download-Routinen bleiben gespeichert, koennen aber nicht mehr ausloesen.
+    let downloading = None;
     let idle_s = if wants_idle { idle_seconds() } else { 0 };
     let plan = if wants_plan { active_plan(app).await } else { String::new() };
 

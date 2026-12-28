@@ -86,7 +86,7 @@ class RoutinesTest {
         val routine = parseRoutines(body).single()
         assertEquals("event", routine.trigger.type)
         assertEquals("download_done", routine.trigger.event)
-        assertEquals("Bei Download fertig", routine.triggerText)
+        assertEquals("Download fertig (nicht mehr unterstützt)", routine.triggerText)
         assertEquals(listOf("Ruhezustand (nach 10s)"), routine.actionTexts)
         // enabled fehlt -> an
         assertTrue(routine.enabled)
@@ -306,7 +306,7 @@ class RoutinesTest {
             routineTriggerText(RoutineTrigger(type = ROUTINE_TRIGGER_EVENT, event = ROUTINE_EVENT_GAME_STOPPED)),
         )
         assertEquals(
-            "Bei Download fertig",
+            "Download fertig (nicht mehr unterstützt)",
             routineTriggerText(RoutineTrigger(type = ROUTINE_TRIGGER_EVENT, event = ROUTINE_EVENT_DOWNLOAD_DONE)),
         )
         assertEquals(

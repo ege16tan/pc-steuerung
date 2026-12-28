@@ -24,7 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -35,8 +34,6 @@ import java.net.URL
  * Der Dienst zeigt genau dann eine laufende (ONGOING) Fortschritts-Karte, wenn
  * es etwas zu zeigen gibt:
  *
- *  a) Steam-Download  -> `GET /steam` (Fallback `GET /downloads`)
- *                        Titel = Spiel, Text = Prozent, Tempo und Restzeit
  *  b) Herunterfahren  -> `pending_seconds` / `pending_shutdown` aus `GET /status`
  *  c) Startphase      -> "PC startet ...", bis `/status` antwortet
  *  d) Dauerkarte      -> Agent antwortet und es laeuft nichts: "PC ist an" mit
@@ -57,8 +54,7 @@ import java.net.URL
  * als normale Fortschritts-Benachrichtigung.
  *
  * Der Countdown laeuft lokal im Sekundentakt weiter (der Agent wird nur alle
- * [POLL_MS] gefragt), Downloads werden im ruhigen 3-s-Takt gelesen - Steam
- * schreibt die `.acf` ohnehin nicht oefter. Alle Netzaufrufe laufen in
+ * [POLL_MS] gefragt). Alle Netzaufrufe laufen in
  * `Dispatchers.IO`; kaputte Antworten (401/404/JSON-Fehler, PC aus) fuehren
  * hoechstens zum Zustand "unbekannt" - nie zu einem Absturz.
  */
@@ -78,7 +74,6 @@ class LiveStatusService : Service() {
 
     /** Dauerkarte aktiv? (Einstellung `onlineCard`, Default an) */
     private var onlineCard = true
-    private var liveDownloads = true
     private var liveCountdown = true
     private var liveWarnings = true
     private var liveStarting = true
@@ -130,7 +125,6 @@ class LiveStatusService : Service() {
         // wird bei jedem Aufruf neu gelesen, damit Umschalten sofort wirkt.
         onlineCard = AppSettingsStore.load(this).onlineCard
         val s = AppSettingsStore.load(this)
-        liveDownloads = s.liveDownloads
         liveCountdown = s.liveCountdown
         liveWarnings = s.liveWarnings
         liveStarting = s.liveStarting
@@ -236,11 +230,6 @@ class LiveStatusService : Service() {
         // angefordert wurde.
         if (reachable) waitOnline = false
 
-        // Nur fragen, wenn der Agent ueberhaupt antwortet. 404 = Route fehlt
-        // (aeltere Agent-Version) -> Steam-Zustand ehrlich ueberspringen.
-        val downloads = if (reachable) readDownloads(active, auth) else emptyList()
-        val running = if (liveDownloads) downloads else emptyList()
-
         val remaining = status?.pendingRemaining ?: 0
         val total = status?.pendingTotal ?: 0
         idleCard = false
@@ -259,13 +248,6 @@ class LiveStatusService : Service() {
                 countdownRemaining = remaining
                 countdownSyncedAt = now
                 postForeground(notificationCountdown(countdownTotal, remaining))
-                true
-            }
-            running.isNotEmpty() -> {
-                clearGrace()
-                countdownTotal = 0
-                countdownRemaining = 0
-                postForeground(notificationDownload(running))
                 true
             }
             // Antwortet der Agent und laeuft nichts, uebernimmt die Dauerkarte
@@ -312,16 +294,6 @@ class LiveStatusService : Service() {
     /** Etwas laeuft: die Unerreichbar-Frist zuruecksetzen. */
     private fun clearGrace() {
         unreachableSinceMs = 0L
-    }
-
-    /** `GET /steam`, bei fehlender Route `GET /downloads`; im Zweifel leer. */
-    private suspend fun readDownloads(active: Profile, auth: AuthHeader?): List<LiveDownload> {
-        val steam = httpGet(active.base, "/steam", auth)
-        if (steam.code in 200..299) return parseLiveDownloads(steam.body).orEmpty()
-        if (steam.code != 404) return emptyList()
-        val fallback = httpGet(active.base, "/downloads", auth)
-        if (fallback.code !in 200..299) return emptyList()
-        return parseLiveDownloads(fallback.body).orEmpty()
     }
 
     // -----------------------------------------------------------------------
@@ -739,31 +711,6 @@ class LiveStatusService : Service() {
         )
     }
 
-    private fun notificationDownload(running: List<LiveDownload>): Notification {
-        val single = running.singleOrNull()
-        val title: String = if (single != null) {
-            if (single.name.isBlank()) {
-                getString(R.string.live_title_download_plain)
-            } else {
-                getString(R.string.live_title_download_one, single.name)
-            }
-        } else {
-            resources.getQuantityString(
-                R.plurals.live_title_download_many,
-                running.size,
-                running.size,
-            )
-        }
-        return buildNotification(
-            LiveCard(
-                title = title,
-                text = "",
-                // Reine Statuskarte ohne Fortschrittsbalken: es gibt nur den Namen.
-                progress = false,
-            )
-        )
-    }
-
     // -----------------------------------------------------------------------
     // Kleine Helfer
     // -----------------------------------------------------------------------
@@ -895,11 +842,6 @@ fun liveShutdownPath(delaySeconds: Int): String =
 // JSON liefert null/leer statt einer Ausnahme.
 // ---------------------------------------------------------------------------
 
-/** Ein laufender Download aus `GET /steam` bzw. `GET /downloads`. */
-data class LiveDownload(
-    val name: String = "",
-)
-
 /** Was `GET /status` fuer die Live-Karte hergibt. */
 data class LiveStatusSnapshot(
     val deviceName: String = "",
@@ -923,44 +865,6 @@ fun parseLiveStatus(body: String): LiveStatusSnapshot? {
             pendingRemaining = json.optInt("pending_shutdown", 0),
         )
     }.getOrNull()
-}
-
-/**
- * `GET /steam` bzw. `GET /downloads` auswerten.
- * null = Route fehlt / Antwort unlesbar (z. B. aeltere Agent-Version).
- */
-fun parseLiveDownloads(body: String): List<LiveDownload>? {
-    val text = body.trim()
-    if (text.isEmpty() || text.startsWith("HTTP ")) return null
-    return runCatching {
-        if (text.startsWith("[")) {
-            liveDownloadsFrom(JSONArray(text))
-        } else {
-            val json = JSONObject(text)
-            val list = liveDownloadsFrom(json.optJSONArray("downloads"))
-            if (list.isNotEmpty()) {
-                list
-            } else {
-                // Einzeldownload: /steam liefert den Namen auch auf oberster Ebene.
-                if (json.optBoolean("downloading", false)) {
-                    listOf(LiveDownload(name = json.optString("app_name").trim()))
-                } else {
-                    emptyList()
-                }
-            }
-        }
-    }.getOrNull()
-}
-
-private fun liveDownloadsFrom(array: JSONArray?): List<LiveDownload> {
-    if (array == null || array.length() == 0) return emptyList()
-    val out = ArrayList<LiveDownload>(array.length())
-    for (index in 0 until array.length()) {
-        val item = array.optJSONObject(index) ?: continue
-        val name = item.optString("name").trim().ifBlank { item.optString("app_name").trim() }
-        out.add(LiveDownload(name = name))
-    }
-    return out
 }
 
 // ---------------------------------------------------------------------------

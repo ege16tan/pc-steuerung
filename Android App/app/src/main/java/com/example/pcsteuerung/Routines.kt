@@ -28,7 +28,7 @@ import org.json.JSONObject
  * "Vorlagen" dann einfach aus.
  *
  * Hinweis zu den Texten: die Kurztexte des Ausloesers ("Mo–Fr 18:00",
- * "Bei Download fertig", "Manuell") entstehen in [routineTriggerText]. Sie
+ * "Bei Spiel beendet", "Manuell") entstehen in [routineTriggerText]. Sie
  * stehen hier und nicht in `strings.xml`, weil sie eine reine Funktion ohne
  * Android-Abhaengigkeiten sind (Unit-Tests in `RoutinesTest.kt`).
  */
@@ -40,13 +40,12 @@ const val ROUTINE_TRIGGER_EVENT = "event"
 
 /** Ereignisse fuer `trigger.type = event`. */
 const val ROUTINE_EVENT_GAME_STOPPED = "game_stopped"
-const val ROUTINE_EVENT_DOWNLOAD_DONE = "download_done"
+const val ROUTINE_EVENT_DOWNLOAD_DONE = "download_done" // Nur für bestehende Routinen.
 const val ROUTINE_EVENT_IDLE = "idle"
 
 /** Alle Ereignisse, die die App anbietet. */
 val ROUTINE_EVENTS = listOf(
     ROUTINE_EVENT_GAME_STOPPED,
-    ROUTINE_EVENT_DOWNLOAD_DONE,
     ROUTINE_EVENT_IDLE,
 )
 
@@ -391,7 +390,7 @@ fun routineDaysText(days: List<Int>): String {
 /** Kurztext eines Ereignisses ("Bei Download fertig", bei inaktiv mit Minuten). */
 fun routineEventText(event: String, idleMinutes: Int = 0): String = when (event) {
     ROUTINE_EVENT_GAME_STOPPED -> "Bei Spiel beendet"
-    ROUTINE_EVENT_DOWNLOAD_DONE -> "Bei Download fertig"
+    ROUTINE_EVENT_DOWNLOAD_DONE -> "Download fertig (nicht mehr unterstützt)"
     ROUTINE_EVENT_IDLE ->
         if (idleMinutes > 0) "Bei PC inaktiv ($idleMinutes min)" else "Bei PC inaktiv"
     else -> ""
@@ -451,7 +450,7 @@ data class RoutineDraft(
     val triggerType: String = ROUTINE_TRIGGER_TIME,
     val at: String = "18:00",
     val days: List<Int> = listOf(1, 2, 3, 4, 5),
-    val event: String = ROUTINE_EVENT_DOWNLOAD_DONE,
+    val event: String = ROUTINE_EVENT_GAME_STOPPED,
     val idleMinutes: String = "30",
     val conditionDays: List<Int> = emptyList(),
     val conditionPlugin: String = "",
@@ -563,7 +562,7 @@ fun routineToDraft(routine: RoutineInfo): RoutineDraft = RoutineDraft(
     triggerType = routine.trigger.type,
     at = routine.trigger.at.ifBlank { "18:00" },
     days = routine.trigger.days,
-    event = routine.trigger.event.ifBlank { ROUTINE_EVENT_DOWNLOAD_DONE },
+    event = routine.trigger.event.ifBlank { ROUTINE_EVENT_GAME_STOPPED },
     idleMinutes = routine.trigger.idleMinutes.takeIf { it > 0 }?.toString() ?: "30",
     conditionDays = routine.trigger.conditions.days,
     conditionPlugin = routine.trigger.conditions.plugin,

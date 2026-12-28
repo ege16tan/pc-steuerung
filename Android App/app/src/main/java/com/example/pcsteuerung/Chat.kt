@@ -270,8 +270,8 @@ private const val CHAT_LIMIT = 80
 /**
  * Live-Ansicht der DSH-Unterhaltung im Material-3-Expressive-Stil:
  * Assistent links als helle Blase mit Markdown-Darstellung, Nutzer rechts
- * als farbige Blase, oben Titel, Live-Anzeige und die Sitzungen als Chips,
- * unten eine abgerundete Eingabeleiste mit grossem Senden-Knopf. Fragt nur
+ * als farbige Blase, oben Sitzungstitel, Live-Anzeige und die Sitzungen als Chips,
+ * unten eine abgerundete Eingabeleiste mit Senden-Knopf. Fragt nur
  * nach, solange die Ansicht sichtbar ist, und bricht beim Verlassen ab.
  */
 @Composable
@@ -302,7 +302,6 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
     val title = shownDetail?.title?.takeIf { it.isNotBlank() }
         ?: current?.title?.takeIf { it.isNotBlank() }
         ?: current?.let { sessionFallback(it) }
-        ?: stringResource(R.string.chat_title)
 
     LaunchedEffect(baseUrl, selectedId, refreshKey, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -411,24 +410,30 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
         }
     }
 
-    val chatTitle = stringResource(R.string.chat_title)
-
     Column(modifier = Modifier.fillMaxSize().imePadding()) {
-        // Kopf: Titel + Live-Anzeige, darunter die Sitzungen als scrollbare Chips.
         Column(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                ExpressiveHeading(text = chatTitle, modifier = Modifier.weight(1f))
-                Spacer(modifier = Modifier.width(8.dp))
+                if (title != null) {
+                    Text(
+                        text = title,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = if (live) MaterialTheme.colorScheme.primaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -454,13 +459,6 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                 }
             }
             if (sessions.isNotEmpty()) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -478,7 +476,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                                     sendError = null
                                 }
                             },
-                            modifier = Modifier.widthIn(max = 232.dp),
+                            modifier = Modifier.widthIn(min = 48.dp, max = 232.dp),
                         )
                     }
                 }
@@ -522,8 +520,8 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         itemsIndexed(
                             items = messages,
@@ -559,16 +557,15 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
             }
         }
 
-        // Composer: abgerundete Leiste am unteren Rand, grosser Senden-Knopf rechts.
         Surface(
             shape = RoundedCornerShape(30.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedTextField(
                     value = input,
@@ -606,7 +603,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                 Spacer(modifier = Modifier.width(4.dp))
                 if (sending) {
                     Box(
-                        modifier = Modifier.size(56.dp),
+                        modifier = Modifier.size(48.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         LoadingIndicator(
@@ -625,7 +622,7 @@ fun ChatScreen(baseUrl: String, authHeader: () -> AuthHeader?) {
                         else MaterialTheme.colorScheme.surfaceContainerHighest,
                         contentColor = if (canSend) MaterialTheme.colorScheme.onPrimary
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(56.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -681,7 +678,7 @@ private fun ChatWorkingIndicator(modifier: Modifier = Modifier) {
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -738,7 +735,7 @@ private fun ChatMessageRow(message: ChatMessage, modifier: Modifier = Modifier) 
                 color = colors.primaryContainer,
                 contentColor = colors.onPrimaryContainer,
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     SelectionContainer {
                         MarkdownText(
                             text = message.text,
@@ -787,7 +784,7 @@ private fun ChatMessageRow(message: ChatMessage, modifier: Modifier = Modifier) 
                 color = colors.surfaceContainerHigh,
                 contentColor = colors.onSurface,
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     SelectionContainer {
                         MarkdownText(
                             text = message.text,

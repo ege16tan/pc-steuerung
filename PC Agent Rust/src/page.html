@@ -119,16 +119,6 @@
         <div id="plans"></div>
       </article>
 
-      <article class="steam-card">
-        <div class="card-head">
-          <div class="card-title">
-            <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg></span>
-            <h2>Steam-Downloads</h2>
-          </div>
-        </div>
-        <div id="steamBody" class="steam-body">Keine Daten</div>
-      </article>
-
       <article class="wide game-card">
         <div class="card-head">
           <div class="card-title">
@@ -265,7 +255,7 @@
           </div>
           <div id="routineEventBox" class="sub-block" hidden>
             <div class="form-grid two">
-              <label>Ereignis <select id="routineEvent" aria-label="Ereignis der Routine"><option value="game_stopped">Spiel beendet</option><option value="download_done">Download fertig</option><option value="idle">PC inaktiv</option></select></label>
+              <label>Ereignis <select id="routineEvent" aria-label="Ereignis der Routine"><option value="game_stopped">Spiel beendet</option><option value="idle">PC inaktiv</option></select></label>
               <label>Minuten ohne Eingabe <input id="routineIdle" type="number" min="1" max="1440" step="1" value="30" aria-label="Minuten ohne Eingabe"></label>
             </div>
             <p class="hint">Inaktivität in Minuten ohne Tastatur oder Maus</p>
@@ -319,7 +309,7 @@
             <span class="icon-chip"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg></span>
             <div>
               <h2>Werkzeuge</h2>
-              <p class="card-sub">Steam-Status und Spiel-Optimierung (Spiele, Kill-Liste, eigene Einträge).</p>
+              <p class="card-sub">Spiel-Optimierung (Spiele, Prozessliste, eigene Einträge).</p>
             </div>
           </div>
         </div>
@@ -352,12 +342,6 @@
           <div id="detailSettingsFields" class="settings-grid"></div>
           <div class="btns form-actions"><button class="go" id="btnSaveSettings">Speichern</button></div>
           <p id="detailSettingsHint"></p>
-        </div>
-
-        <div id="detailSteam" class="detail-block" hidden>
-          <div class="block-head"><h3>Steam-Status</h3></div>
-          <p id="steamStateLine" class="hint"></p>
-          <div id="steamDownloads" class="list"></div>
         </div>
 
         <div id="detailGames" class="games-manage" hidden>

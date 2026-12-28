@@ -700,6 +700,28 @@ fn modus_endpunkt_entfernt_und_shutdown_validiert() {
     assert_eq!(pending, 0.0, "ungueltige Anfragen duerfen nichts planen: {status}");
 }
 
+#[test]
+fn dateiauswahl_braucht_csrf_und_freigegebenen_ordner() {
+    let Some(agent) = Agent::start() else { return };
+    let root = agent.data_dir.join("Spiele");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("Spiel.exe"), []).unwrap();
+    let config = json!({ "scan_paths": [&root] }).to_string();
+    let query = json!({ "root": &root }).to_string();
+    let browse = "/games/browse";
+
+    expect_status(&agent.post_without_csrf(browse, Some("{}")), 403, browse);
+    expect_status(&agent.post(browse, Some(&query)), 403, browse);
+    expect_status(&agent.post("/game-config", Some(&config)), 200, "/game-config");
+
+    let response = agent.post(browse, Some(&query));
+    expect_status(&response, 200, browse);
+    assert_eq!(response.json()["entries"][0]["name"], "Spiel.exe");
+
+    let outside = json!({ "root": &root, "path": ".." }).to_string();
+    expect_status(&agent.post(browse, Some(&outside)), 400, browse);
+}
+
 /// 7) GET /games: `scanned_at` und eine Liste (darf leer sein).
 #[test]
 fn games_liste_ist_lesbar() {

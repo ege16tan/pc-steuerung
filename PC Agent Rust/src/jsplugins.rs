@@ -97,13 +97,7 @@ pub struct Manifest {
     /// Datei im Plugin-Ordner (relativ), Standard `main.js`.
     pub entry: String,
 /// Freigegebene Host-Funktionen: `log`, `status`, `metrics`, `power`,
-    /// `games`, `process`, `steam`, `steam_control`.
-    ///
-    /// `steam` gibt `pc.steam()` frei (read-only: Steam-Pfad, Millennium,
-    /// laufende Downloads). Die Daten liest der Agent in `src/steam.rs`; das
-    /// Plugin selbst bekommt keinen Dateisystem-Zugriff.
-    ///
-    /// `steam_control` erlaubt Steam-Download-Steuerung (Pause/Resume/Priorität) und Spiel-Start.
+    /// `games` und `process` erlauben den Zugriff auf Spiele und Prozesse.
     pub permissions: Vec<String>,
     /// Abstand der `tick()`-Aufrufe; 0 = kein Takt.
     pub interval_ms: u64,
@@ -312,6 +306,10 @@ pub fn read_manifest(dir: &Path) -> Option<Manifest> {
     manifest.is_valid().then_some(manifest)
 }
 
+pub fn is_retired(id: &str) -> bool {
+    matches!(id, "steam-millennium" | "millennium-live")
+}
+
 /// Alle bekannten Manifeste: Datenordner, dann EXE-Ordner; erste ID gewinnt.
 pub fn manifests(app: &App) -> Vec<Manifest> {
     let mut out: Vec<Manifest> = Vec::new();
@@ -327,6 +325,9 @@ pub fn manifests(app: &App) -> Vec<Manifest> {
             let Some(manifest) = read_manifest(&path) else {
                 continue;
             };
+            if is_retired(&manifest.id) {
+                continue;
+            }
             if out.iter().any(|known| known.id == manifest.id) {
                 continue;
             }
@@ -344,29 +345,12 @@ pub fn is_installed(app: &App, id: &str) -> bool {
 
 // ---------------- Eingebaute Plugins ----------------
 
-/// Die vier fest eingebauten PC-Apps. `game-optimizer` und `system-monitor`
-/// bleiben Rust-Bundles; die beiden Steam-Pakete kommen exakt aus
-/// `plugin-catalog/*.json` (include_str + Deserialisierung) und sind damit
-/// identisch zum lokalen Store.
+/// Die fest eingebauten PC-Apps.
 pub fn builtin_bundles() -> Vec<Bundle> {
     vec![
         game_optimizer_bundle(),
         system_monitor_bundle(),
-        embedded_bundle(
-            "steam-millennium",
-            include_str!("../../plugin-catalog/steam-millennium.json"),
-        ),
-        embedded_bundle(
-            "millennium-live",
-            include_str!("../../plugin-catalog/millennium-live.json"),
-        ),
     ]
-}
-
-/// Deserialisiert ein zur Compile-Zeit eingebettetes Marktplatz-Paket.
-fn embedded_bundle(id: &str, text: &str) -> Bundle {
-    serde_json::from_str(text)
-        .unwrap_or_else(|error| panic!("eingebettetes Paket '{id}' ist kaputt: {error}"))
 }
 
 fn game_optimizer_bundle() -> Bundle {
@@ -686,6 +670,9 @@ pub fn bundle_of(app: &App, id: &str) -> Result<Bundle, String> {
 /// Ein laufendes Plugin wird zuerst gestoppt; laesst es sich nicht beenden,
 /// bleibt der Ordner erhalten und es wird ein Fehler gemeldet.
 pub fn uninstall(app: &Arc<App>, id: &str) -> Result<(), String> {
+    if is_retired(id) {
+        return Err(format!("Plugin '{id}' wird nicht mehr unterstützt"));
+    }
     if !safe_component(id) {
         return Err("Ungueltige Plugin-ID".to_string());
     }
@@ -1123,7 +1110,7 @@ pub fn validate_values(
 /// Manifest eines **installierten** Plugins (nur Datenordner, dort liegen die
 /// bearbeitbaren Einstellungen).
 pub fn installed_manifest(app: &App, id: &str) -> Option<Manifest> {
-    if !safe_component(id) {
+    if !safe_component(id) || is_retired(id) {
         return None;
     }
     read_manifest(&plugin_dir(app, id))
@@ -1437,11 +1424,9 @@ const STORE_SOURCE: &str = "pc-local";
 const MAX_PACKAGE_BYTES: usize = 1024 * 1024;
 
 /// Eingebettete Pakete (identisch zu `plugin-catalog/*.json`).
-const SEED_PACKAGES: [&str; 4] = [
+const SEED_PACKAGES: [&str; 2] = [
     include_str!("../../plugin-catalog/game-optimizer.json"),
     include_str!("../../plugin-catalog/system-monitor.json"),
-    include_str!("../../plugin-catalog/steam-millennium.json"),
-    include_str!("../../plugin-catalog/millennium-live.json"),
 ];
 
 /// Ein Eintrag im Store-Index.
@@ -1483,6 +1468,9 @@ fn load_index(app: &App) -> Option<StoreIndex> {
 }
 
 pub fn index_entry(app: &App, id: &str) -> Option<StoreEntry> {
+    if is_retired(id) {
+        return None;
+    }
     load_index(app)?.plugins.into_iter().find(|entry| entry.id == id)
 }
 
@@ -1573,6 +1561,9 @@ pub fn seed_store(app: &App) -> Result<(), String> {
     let seeds = seed_packages();
     let mut plugins: Vec<StoreEntry> = Vec::new();
     for entry in old_plugins {
+        if is_retired(&entry.id) {
+            continue;
+        }
         if plugins.iter().any(|known| known.id == entry.id) {
             continue;
         }
@@ -1608,6 +1599,7 @@ pub fn store_listing(app: &App) -> Value {
     let plugins: Vec<Value> = index
         .plugins
         .iter()
+        .filter(|entry| !is_retired(&entry.id))
         .map(|entry| {
             let package = read_package(app, entry);
             let size = package.as_ref().map(|text| text.len()).unwrap_or(0);
@@ -1683,6 +1675,9 @@ pub fn refresh_store(app: &App) -> Result<Value, String> {
     let mut staged: Vec<(StoreEntry, String)> = Vec::new();
     let mut unchanged = 0usize;
     for item in &remote {
+        if is_retired(&item.id) {
+            continue;
+        }
         let current = index.plugins.iter().find(|entry| entry.id == item.id).cloned();
         if current.as_ref().is_some_and(|local| {
             !version_newer(&item.version, &local.version) && read_package(app, local).is_ok()
@@ -1718,6 +1713,9 @@ pub fn refresh_store(app: &App) -> Result<Value, String> {
 /// Prueft ID, Version, SHA-256 und Groessenlimit. Installiert nicht automatisch;
 /// danach kann `install_from_store` das Plugin ins Plugin-Verzeichnis schreiben.
 pub fn import_bundle(app: &App, id: &str, text: &str) -> Result<StoreEntry, String> {
+    if is_retired(id) {
+        return Err(format!("Plugin '{id}' wird nicht mehr unterstützt"));
+    }
     if !safe_component(id) {
         return Err("Ungueltige Plugin-ID".to_string());
     }
@@ -2012,6 +2010,10 @@ fn set_status(app: &Arc<App>, id: &str, text: &str) {
 
 /// Startet ein Plugin.
 pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Result<Value, String> {
+    start_confirmed(app, id, game, auto, None)
+}
+
+pub fn start_confirmed(app: &Arc<App>, id: &str, game: Option<String>, auto: bool, confirmed: Option<Vec<String>>) -> Result<Value, String> {
     let manifest = manifests(app)
         .into_iter()
         .find(|manifest| manifest.id == id)
@@ -2030,6 +2032,7 @@ pub fn start(app: &Arc<App>, id: &str, game: Option<String>, auto: bool) -> Resu
         plugin_id: manifest.id.clone(),
         permissions: manifest.permissions.iter().cloned().collect(),
         game: game.clone(),
+        confirmed,
     });
     let started_at = now_epoch();
     // Reservierung unter derselben Sperre wie die Pruefung: zwei parallele
@@ -2229,6 +2232,7 @@ pub(crate) struct HostCtx {
     permissions: HashSet<String>,
     /// Beim Start uebergebenes Spiel (EXE-Pfad), z. B. fuer `game-optimizer`.
     game: Option<String>,
+    confirmed: Option<Vec<String>>,
 }
 
 /// Baut die JavaScript-Bruecke: `__pc_host(name, json)`.
@@ -2293,16 +2297,6 @@ const PRELUDE: &str = r#"
     scanGames: function () { return call("scanGames", []); },
     gameConfig: function () { return call("gameConfig", []); },
     game: function () { return call("game", []); },
-    steam: function () { return call("steam", []); },
-    // Steam Control (benoetigt Berechtigung "steam_control")
-    steamControl: {
-      pauseDownload: function (appId) { return call("steamPauseDownload", [String(appId)]); },
-      resumeDownload: function (appId) { return call("steamResumeDownload", [String(appId)]); },
-      setPriority: function (appId, priority) { return call("steamSetPriority", [String(appId), String(priority)]); },
-      setBandwidthLimit: function (limitKbps) { return call("steamSetBandwidthLimit", [Number(limitKbps) || 0]); },
-      launchGame: function (appId, args) { return call("steamLaunchGame", [String(appId), args ? String(args) : ""]); },
-      launchWithMillennium: function (appId, profile) { return call("steamLaunchWithMillennium", [String(appId), profile ? String(profile) : ""]); },
-    },
     settings: function () { return call("settings", []); },
     data: function () { return call("data", []); },
     dataSet: function (values) { return call("dataSet", [values || {}]); },
@@ -2416,7 +2410,6 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
         "metrics" => Some("metrics"),
         "powerPlan" | "setPowerPlan" | "shutdown" | "abort" | "hibernate" => Some("power"),
         "games" | "scanGames" => Some("games"),
-        "steam" => Some("steam"),
         "settings" => Some("settings"),
         "data" | "dataSet" => Some("data"),
         "emit" => Some("emit"),
@@ -2425,7 +2418,6 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
         // Anzeigetext in der Plugin-Kachel (kein Zugriff, keine Aktion), und
         // eingebaute Plugins wie system-monitor nutzen es ohne `status`-Recht.
         "killProcesses" | "boost" | "cleanMemory" | "isAdmin" => Some("process"),
-        "steamPauseDownload" | "steamResumeDownload" | "steamSetPriority" | "steamSetBandwidthLimit" | "steamLaunchGame" | "steamLaunchWithMillennium" => Some("steam_control"),
         _ => None,
     };
     if let Some(needed) = permission {
@@ -2507,36 +2499,6 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
             let config = crate::games::load_config(app);
             Ok(serde_json::to_value(config).unwrap_or(Value::Null))
         }
-        // Steam nur lesen: Pfad, Millennium-Erkennung und Downloads.
-        "steam" => Ok(serde_json::to_value(crate::steam::status(app)).unwrap_or(Value::Null)),
-        // Steam Control (benoetigt "steam_control")
-        "steamPauseDownload" => {
-            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
-            crate::steam::steam_pause_download(app, app_id)
-        }
-        "steamResumeDownload" => {
-            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
-            crate::steam::steam_resume_download(app, app_id)
-        }
-        "steamSetPriority" => {
-            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
-            let priority = args.get(1).and_then(Value::as_str).unwrap_or("normal");
-            crate::steam::steam_set_priority(app, app_id, priority)
-        }
-        "steamSetBandwidthLimit" => {
-            let limit_kbps = args.get(0).and_then(Value::as_u64).unwrap_or(0) as u32;
-            crate::steam::steam_set_bandwidth_limit(app, limit_kbps)
-        }
-        "steamLaunchGame" => {
-            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
-            let args_str = args.get(1).and_then(Value::as_str).unwrap_or_default();
-            crate::steam::steam_launch_game(app, app_id, args_str)
-        }
-        "steamLaunchWithMillennium" => {
-            let app_id = args.get(0).and_then(Value::as_str).unwrap_or_default();
-            let profile = args.get(1).and_then(Value::as_str).unwrap_or_default();
-            crate::steam::steam_launch_with_millennium(app, app_id, profile)
-        }
         // Einstellungen aus `settings.json` (Phase G4), nur lesend.
         "settings" => Ok(Value::Object(load_values(app, &host.plugin_id))),
         // Freie Daten des Plugins (Phase M1): lesen und schreiben.
@@ -2608,6 +2570,9 @@ fn host_call(host: &HostCtx, name: &str, args: &Value) -> Result<Value, String> 
                         .collect()
                 })
                 .unwrap_or_default();
+            if host.plugin_id == "game-optimizer" && host.confirmed.as_ref() != Some(&names) {
+                return Err("Prozessliste hat sich geändert oder wurde nicht bestätigt".to_string());
+            }
             let killed = crate::optimize::kill_list(&names, None);
             Ok(json!({ "killed": killed }))
         }
@@ -2702,6 +2667,7 @@ mod tests {
     fn unbekannte_hostfunktion_ist_ein_fehler() {
         let (app, dir) = test_app("host-unknown");
         let host = HostCtx {
+            confirmed: None,
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
@@ -2710,6 +2676,21 @@ mod tests {
         let error = host_call(&host, "gibtesnicht", &Value::Null).unwrap_err();
         assert!(error.contains("Unbekannte Host-Funktion"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn optimizer_verweigert_geaenderte_prozessliste() {
+        let (app, dir) = test_app("optimizer-confirmation");
+        let host = HostCtx {
+            app: Arc::clone(&app),
+            plugin_id: "game-optimizer".to_string(),
+            permissions: HashSet::from(["process".to_string()]),
+            game: None,
+            confirmed: Some(vec!["allowed.exe".to_string()]),
+        };
+        assert!(host_call(&host, "killProcesses", &json!([["other.exe"]])).is_err());
+        assert!(host_call(&HostCtx { confirmed: None, ..host }, "killProcesses", &json!([["allowed.exe"]])).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2740,6 +2721,7 @@ mod tests {
     fn host_liefert_das_spiel_nur_mit_status_recht() {
         let (app, dir) = test_app("host-game");
         let host = HostCtx {
+            confirmed: None,
             app: Arc::clone(&app),
             plugin_id: "game-optimizer".to_string(),
             permissions: HashSet::from(["status".to_string()]),
@@ -2750,6 +2732,7 @@ mod tests {
             json!(r"D:\Spiele\Test\Test.exe")
         );
         let denied = HostCtx {
+            confirmed: None,
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
@@ -2764,6 +2747,7 @@ mod tests {
     fn fehlende_berechtigung_wird_abgelehnt() {
         let (app, dir) = test_app("host-permission");
         let host = HostCtx {
+            confirmed: None,
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
@@ -2883,17 +2867,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Pfad zum Marktplatz-Paket `steam-millennium` im Repository.
-    fn steam_package() -> Bundle {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("plugin-catalog")
-            .join("steam-millennium.json");
-        let text =
-            std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        serde_json::from_str(&text).expect("Paket ist kein gueltiges Plugin-JSON")
-    }
-
     #[test]
     fn katalog_hashes_stimmen_mit_lokalen_paketen_ueberein() {
         let entries = try_parse_catalog(DEFAULT_CATALOG).unwrap_or_default();
@@ -2920,51 +2893,16 @@ mod tests {
     }
 
     #[test]
-    fn katalogpaket_steam_millennium_ist_gueltig() {
-        let bundle = steam_package();
-        assert_eq!(bundle.id, "steam-millennium");
-        assert_eq!(bundle.interval_ms, 2000);
-        assert!(bundle.permissions.iter().any(|right| right == "steam"));
-        assert!(bundle.permissions.iter().any(|right| right == "log"));
-        let manifest = bundle.manifest();
-        assert!(manifest.is_valid());
-        let code = bundle.files.get(&bundle.entry).expect("main.js fehlt");
-        assert!(code.contains("function activate"));
-        assert!(code.contains("function tick"));
-        assert!(code.contains("pc.steam()"));
-    }
-
-    #[test]
-    fn katalogpaket_js_laesst_sich_in_boa_laden() {
-        let bundle = steam_package();
-        let code = bundle.files.get(&bundle.entry).unwrap().clone();
-        // Nur laden (kein activate/tick): dabei wird keine Host-Funktion gerufen.
-        let mut context = JsContext::default();
-        context
-            .eval(Source::from_bytes(PRELUDE.as_bytes()))
-            .expect("Vorspann laedt");
-        context
-            .eval(Source::from_bytes(code.as_bytes()))
-            .expect("Plugin-Code laedt");
-        let check = context
-            .eval(Source::from_bytes(b"typeof pc.steam === 'function'"))
-            .expect("Pruefung laeuft");
-        assert!(check.to_boolean(), "pc.steam() fehlt im Vorspann");
-    }
-
-    #[test]
     fn feed_enthaelt_alle_eintraege() {
         let entries = try_parse_catalog(DEFAULT_CATALOG).unwrap_or_default();
         assert_eq!(
             entries.len(),
-            4,
-            "Katalog-Fallback sollte die 4 Katalogeintraege liefern"
+            2,
+            "Katalog-Fallback sollte die 2 Katalogeintraege liefern"
         );
         for id in [
             "game-optimizer",
             "system-monitor",
-            "steam-millennium",
-            "millennium-live",
         ] {
             assert!(
                 entries.iter().any(|entry| entry.id == id),
@@ -2975,39 +2913,6 @@ mod tests {
             assert!(!entry.id.trim().is_empty(), "id fehlt");
             assert!(!entry.url.trim().is_empty(), "url fehlt bei {}", entry.id);
         }
-    }
-
-    #[test]
-    fn steam_ohne_berechtigung_wird_abgelehnt() {
-        let (app, dir) = test_app("host-steam-deny");
-        let host = HostCtx {
-            app: Arc::clone(&app),
-            plugin_id: "x".to_string(),
-            permissions: HashSet::new(),
-            game: None,
-        };
-        let error = host_call(&host, "steam", &Value::Null).unwrap_err();
-        assert!(error.contains("Berechtigung 'steam' fehlt"));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn steam_mit_berechtigung_liefert_status() {
-        let (app, dir) = test_app("host-steam-ok");
-        let mut permissions = HashSet::new();
-        permissions.insert("steam".to_string());
-        let host = HostCtx {
-            app: Arc::clone(&app),
-            plugin_id: "x".to_string(),
-            permissions,
-            game: None,
-        };
-        let value = host_call(&host, "steam", &Value::Null).unwrap();
-        // Auch ohne Steam-Installation kommt ein vollstaendiges JSON zurueck.
-        assert!(value.get("detected").is_some());
-        assert!(value.get("millennium").is_some());
-        assert!(value.get("downloads").is_some());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -3368,6 +3273,7 @@ mod tests {
         let (app, dir) = test_app("settings-deny");
         write_plugin(&app, "x", sample_schema());
         let host = HostCtx {
+            confirmed: None,
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
@@ -3384,6 +3290,7 @@ mod tests {
         let (app, dir) = test_app("settings-allow");
         write_plugin(&app, "x", sample_schema());
         let host = HostCtx {
+            confirmed: None,
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::from(["settings".to_string()]),
@@ -3481,6 +3388,7 @@ mod tests {
         let (app, dir) = test_app("data-perm");
         write_plugin(&app, "x", Vec::new());
         let denied = HostCtx {
+            confirmed: None,
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::new(),
@@ -3494,6 +3402,7 @@ mod tests {
         host_call(&denied, "setStatus", &json!(["ok"])).unwrap();
 
         let allowed = HostCtx {
+            confirmed: None,
             app: Arc::clone(&app),
             plugin_id: "x".to_string(),
             permissions: HashSet::from(["data".to_string()]),
@@ -3636,8 +3545,8 @@ mod tests {
         assert_eq!(index.catalog_version, 2);
         assert_eq!(index.source, "pc-local");
         assert_eq!(index.synced_at.len(), 19, "synced_at: {}", index.synced_at);
-        assert_eq!(index.plugins.len(), 4);
-        for id in ["game-optimizer", "system-monitor", "steam-millennium", "millennium-live"] {
+        assert_eq!(index.plugins.len(), 2);
+        for id in ["game-optimizer", "system-monitor"] {
             let entry = index.plugins.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id} fehlt"));
             assert!(entry.builtin && entry.file == format!("{id}.json"));
             assert!(read_package(&app, entry).is_ok(), "{id} nicht lesbar");
@@ -3655,7 +3564,7 @@ mod tests {
         assert_eq!(listing["catalogVersion"], 2);
         assert_eq!(listing["source"], "pc-local");
         let plugins = listing["plugins"].as_array().unwrap();
-        assert_eq!(plugins.len(), 4);
+        assert_eq!(plugins.len(), 2);
         for item in plugins {
             for key in [
                 "id", "name", "description", "version", "sha256", "size", "permissions",
@@ -3712,7 +3621,7 @@ mod tests {
         assert_eq!(store_listing(&app)["plugins"].as_array().unwrap().len(), 0);
         assert!(install_from_store(&app, "system-monitor").is_err());
         seed_store(&app).unwrap();
-        assert_eq!(load_index(&app).unwrap().plugins.len(), 4);
+        assert_eq!(load_index(&app).unwrap().plugins.len(), 2);
         install_from_store(&app, "system-monitor").unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3720,9 +3629,9 @@ mod tests {
     #[test]
     fn kaputtes_paket_wird_neu_geseedet() {
         let (app, dir) = store_app("store-broken-pkg");
-        std::fs::write(store_dir(&app).join("millennium-live.json"), "xxx").unwrap();
+        std::fs::write(store_dir(&app).join("system-monitor.json"), "xxx").unwrap();
         seed_store(&app).unwrap();
-        let entry = index_entry(&app, "millennium-live").unwrap();
+        let entry = index_entry(&app, "system-monitor").unwrap();
         assert!(read_package(&app, &entry).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3867,20 +3776,18 @@ mod tests {
     }
 
     #[test]
-    fn vier_builtins_werden_installiert_und_sind_nicht_loeschbar() {
+    fn builtins_werden_installiert_und_sind_nicht_loeschbar() {
         let (app, dir) = test_app("builtin-four");
         ensure_builtins(&app);
         for id in [
             "game-optimizer",
             "system-monitor",
-            "steam-millennium",
-            "millennium-live",
         ] {
             let manifest = installed_manifest(&app, id).unwrap_or_else(|| panic!("{id} fehlt"));
             assert!(manifest.builtin, "{id} muss builtin sein");
         }
         // Feste Apps sind nicht loeschbar und bleiben erhalten.
-        for id in ["game-optimizer", "steam-millennium"] {
+        for id in ["game-optimizer", "system-monitor"] {
             let error = uninstall(&app, id).unwrap_err();
             assert!(error.contains("fest eingebaute App"), "unerwartet: {error}");
             assert!(plugin_dir(&app, id).is_dir(), "{id} wurde entfernt");
@@ -3889,22 +3796,20 @@ mod tests {
     }
 
     #[test]
-    fn nicht_builtin_steam_installation_wird_umgestellt_und_settings_bleiben() {
-        let (app, dir) = test_app("builtin-convert");
-        seed_store(&app).unwrap();
-        // Frueher aus dem Store installierte Steam-App: builtin=false.
-        install_from_store(&app, "steam-millennium").unwrap();
-        assert!(!installed_manifest(&app, "steam-millennium").unwrap().builtin);
-        // Nutzer-Einstellungen anlegen, die beim Umstellen erhalten bleiben muessen.
-        let settings_path = settings_file(&app, "steam-millennium");
-        std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+    fn entfernte_steam_app_bleibt_auf_platte_aber_ist_unsichtbar() {
+        let (app, dir) = test_app("retired-steam");
+        let text = include_str!("../../plugin-catalog/system-monitor.json")
+            .replace("system-monitor", "steam-millennium");
+        let bundle: Bundle = serde_json::from_str(&text).unwrap();
+        install_text(&app, &bundle.id, &bundle.version, &text).unwrap();
+        let settings_path = settings_file(&app, &bundle.id);
         std::fs::write(&settings_path, r#"{"notify":true}"#).unwrap();
-
         ensure_builtins(&app);
-
-        let manifest = installed_manifest(&app, "steam-millennium").unwrap();
-        assert!(manifest.builtin, "Steam-App muss auf builtin umgestellt werden");
-        assert_eq!(std::fs::read_to_string(&settings_path).unwrap(), r#"{"notify":true}"#);
+        assert!(!manifests(&app).iter().any(|m| m.id == bundle.id));
+        assert!(installed_manifest(&app, &bundle.id).is_none());
+        assert!(import_bundle(&app, &bundle.id, &text).is_err());
+        assert!(uninstall(&app, &bundle.id).is_err());
+        assert_eq!(std::fs::read_to_string(settings_path).unwrap(), r#"{"notify":true}"#);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -15,7 +15,7 @@
 ; aus Desktop App\PcSteuerung.App.csproj).
 
 #ifndef AppVersion
-  #define AppVersion "0.23.0"
+  #define AppVersion "0.24.0"
 #endif
 
 #define AppName "PC Steuerung"

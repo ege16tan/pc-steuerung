@@ -13,6 +13,28 @@ import org.junit.Test
  */
 class GamesTest {
 
+    @Test
+    fun `browse distinguishes folders from executable files`() {
+        val result = parseGameBrowse("""
+            {"roots":["D:\\Games"],"entries":[
+              {"name":"Folder","path":"Folder","directory":true,"exe":null},
+              {"name":"Play.exe","path":"Play.exe","directory":false,"exe":"D:\\Games\\Play.exe"}
+            ],"truncated":true}
+        """)
+        assertEquals(listOf("D:\\Games"), result.roots)
+        assertTrue(result.entries[0].directory)
+        assertNull(result.entries[0].exe)
+        assertFalse(result.entries[1].directory)
+        assertEquals("D:\\Games\\Play.exe", result.entries[1].exe)
+        assertTrue(result.truncated)
+    }
+
+    @Test
+    fun `optimizer confirmation preserves the process snapshot exactly`() {
+        val config = parseGameConfig("""{"kill_list":["App.exe"," app.exe ","App.exe"]}""")
+        assertEquals(listOf("App.exe", " app.exe ", "App.exe"), config?.killList)
+    }
+
     // ---------------- GET /games ----------------
 
     @Test

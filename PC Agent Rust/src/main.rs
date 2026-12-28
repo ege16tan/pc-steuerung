@@ -37,7 +37,6 @@ mod plugins;
 mod routines;
 mod routes;
 mod sensors;
-mod steam;
 mod warnings;
 mod winlogon;
 mod wol;
@@ -314,6 +313,7 @@ async fn run_server(shared: SharedApp, port: u16) {
         )
         .route("/games", axum::routing::get(routes::games_ep))
         .route("/games/scan", axum::routing::post(routes::games_scan_ep))
+        .route("/games/browse", axum::routing::post(routes::games_browse))
         // Prozess-Übersicht (HTML) + lokaler App-Scanner (JSON, nur Lesen).
         .route("/apps", axum::routing::get(routes::apps_page))
         .route("/apps/data", axum::routing::get(routes::apps_ep))
@@ -321,9 +321,6 @@ async fn run_server(shared: SharedApp, port: u16) {
             "/game-config",
             axum::routing::get(routes::game_config_get).post(routes::game_config_set),
         )
-        // Steam-Erkennung (nur Lesen): Status fuer Plugin und App.
-        .route("/steam", axum::routing::get(routes::steam_ep))
-        .route("/downloads", axum::routing::get(routes::downloads_ep))
         // DSH-Chats: Sitzungsliste und sichtbare Nachrichten (lesen),
         // Nachricht an die DSH-Host-Bruecke senden (admin, WriteAuth).
         .route("/chat/sessions", axum::routing::get(routes::chat_sessions_ep))

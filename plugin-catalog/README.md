@@ -2,8 +2,7 @@
 
 Hier liegen die Pakete fuer den Markt+ des PC-Agenten. Ein Paket ist **eine
 JSON-Datei** mit Manifest und Quelltext – kein ZIP, keine zusaetzliche Crate.
-Beispiel im Ordner: `game-optimizer.json`, `system-monitor.json`,
-`steam-millennium.json`.
+Beispiele im Ordner: `game-optimizer.json` und `system-monitor.json`.
 
 ## Aufbau eines Pakets
 
@@ -52,8 +51,6 @@ Dateien an. Es gibt keinen Installer und keine EXE.
 | `power`   | `pc.powerPlan()`, `pc.setPowerPlan()`, `pc.shutdown()`, `pc.abort()`, `pc.hibernate()` |
 | `games`   | `pc.games()`, `pc.scanGames()`                        |
 | `process` | `pc.killProcesses()`, `pc.boost()`, `pc.cleanMemory()`, `pc.isAdmin()` |
-| `steam`   | `pc.steam()` (Steam-Pfad, Millennium, Downloads)       |
-| `steam_control` | `pc.steamPauseDownload()`, `pc.steamResumeDownload()`, `pc.steamSetPriority()`, `pc.steamSetBandwidthLimit()`, `pc.steamLaunchGame()`, `pc.steamLaunchWithMillennium()` |
 | `settings`| `pc.settings()` (die eigenen Einstellungen als Objekt)  |
 | `data`    | `pc.data()`, `pc.dataSet(werte)` (eigene `data.json`, max. 64 KiB) |
 | `emit`    | `pc.emit(name, payload)` (strukturiertes Ereignis fuer Routinen) |

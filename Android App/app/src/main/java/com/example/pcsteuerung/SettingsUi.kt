@@ -544,13 +544,6 @@ internal fun SettingsTab(
                     aliases = "Dauerkarte Live-Karte Statusleiste",
                 ),
                 SettingsSearchEntry(
-                    key = "live_downloads",
-                    title = stringResource(R.string.set_notif_downloads),
-                    subtitle = stringResource(R.string.set_notif_downloads_sub),
-                    section = stringResource(R.string.set_page_notifications),
-                    aliases = "Live-Karte Downloads Steam",
-                ),
-                SettingsSearchEntry(
                     key = "live_countdown",
                     title = stringResource(R.string.set_notif_countdown),
                     subtitle = stringResource(R.string.set_notif_countdown_sub),
@@ -606,6 +599,12 @@ internal fun SettingsTab(
                     subtitle = stringResource(R.string.set_appearance_columns_sub),
                     section = stringResource(R.string.set_page_appearance),
                     aliases = "Kachelanzahl Spalten",
+                ),
+                SettingsSearchEntry(
+                    key = "game_rating",
+                    title = stringResource(R.string.games_rating_stars),
+                    subtitle = stringResource(R.string.games_rating_stars_hint),
+                    section = stringResource(R.string.set_page_appearance),
                 ),
             ),
         ),
@@ -713,9 +712,9 @@ internal fun SettingsTab(
             "profiles", "test_connection", "pc_add" -> SettingsDest.PC_LIST
             "pc_edit", "pc_timer", "pc_mac", "pc_broadcast", "pc_mini_port" -> SettingsDest.PC_EDIT
             "control_mini_auto_start", "control_refresh" -> SettingsDest.CONTROL
-            "online_card", "live_downloads", "live_countdown", "live_warnings", "live_starting" ->
+            "online_card", "live_countdown", "live_warnings", "live_starting" ->
                 SettingsDest.NOTIFICATIONS
-            "theme", "palette", "accent", "tile_columns" -> SettingsDest.APPEARANCE
+            "theme", "palette", "accent", "tile_columns", "game_rating" -> SettingsDest.APPEARANCE
             "plugins_manage", "plugin_auto_close" -> SettingsDest.PLUGINS
             "history" -> SettingsDest.HISTORY
             "backup_export", "backup_import", "backup_reset" -> SettingsDest.BACKUP
@@ -2700,17 +2699,9 @@ private fun NotificationsPage(
                 SettingsCard(
                     palette = palette,
                     highlighted = highlightKey in listOf(
-                        "live_downloads", "live_countdown", "live_warnings", "live_starting",
+                        "live_countdown", "live_warnings", "live_starting",
                     ),
                 ) {
-                    SettingsToggleRow(
-                        title = stringResource(R.string.set_notif_downloads),
-                        subtitle = stringResource(R.string.set_notif_downloads_sub),
-                        checked = settings.liveDownloads,
-                        onCheckedChange = { onSettingsChange(settings.copy(liveDownloads = it)) },
-                        highlighted = highlightKey == "live_downloads",
-                    )
-                    SettingsDivider()
                     SettingsToggleRow(
                         title = stringResource(R.string.set_notif_countdown),
                         subtitle = stringResource(R.string.set_notif_countdown_sub),
@@ -2768,6 +2759,9 @@ private fun AppearancePage(
     highlightKey: String?,
     onSettingsChange: (AppSettings) -> Unit,
 ) {
+    val context = LocalContext.current
+    val ratings = remember(context) { context.getSharedPreferences("game_ratings", 0) }
+    var showStars by remember(ratings) { mutableStateOf(ratings.getBoolean("show_stars", true)) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2779,6 +2773,17 @@ private fun AppearancePage(
         TilePreview(settings = settings, palette = palette)
         Spacer(modifier = Modifier.height(16.dp))
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            SettingsCard(palette = palette, highlighted = highlightKey == "game_rating") {
+                SettingsToggleRow(
+                    title = stringResource(R.string.games_rating_stars),
+                    subtitle = stringResource(R.string.games_rating_stars_hint),
+                    checked = showStars,
+                    onCheckedChange = {
+                        showStars = it
+                        ratings.edit().putBoolean("show_stars", it).apply()
+                    },
+                )
+            }
             Column {
                 SettingsGroupLabel(stringResource(R.string.set_appearance_brightness))
                 SettingsCard(

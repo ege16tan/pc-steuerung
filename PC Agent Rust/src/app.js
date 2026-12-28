@@ -51,7 +51,6 @@ const state = {
   role: 'admin',
   live: false,
   status: null,
-  steam: null,
   events: [],
   games: [],
   scannedAt: null,
@@ -92,7 +91,7 @@ const state = {
   warningsError: '',
   warningsSignature: '',
   // Plugins (Phasen B1/B2/B4): Raster und die eine offene Detailansicht.
-  // `pluginDetail` = null | { kind: 'plugin', id } | { kind: 'steam' } | { kind: 'game' }.
+  // `pluginDetail` = null | { kind: 'plugin', id } | { kind: 'game' }.
   pluginDetail: null,
   pluginTileSignature: '',
   pluginOutput: '',
@@ -920,7 +919,6 @@ function render() {
   });
 
   renderStatusActions();
-  renderSteam();
   renderEvents();
   renderMetrics();
   renderTimer();
@@ -931,29 +929,6 @@ function render() {
   renderRoutines();
   renderSensors();
   renderWarnings();
-}
-
-function renderSteam() {
-  const host = $('steamBody');
-  if (!host) return;
-  const s = state.steam;
-  if (!s || !s.detected) {
-    host.innerHTML = '<div class="steam-state"><span class="dot" aria-hidden="true"></span>' +
-      '<div><strong>Steam nicht gefunden</strong><span class="sub">Auf diesem PC wurde keine Steam-Installation erkannt.</span></div></div>';
-    return;
-  }
-  if (!s.downloading) {
-    host.innerHTML = '<div class="steam-state"><span class="dot ok" aria-hidden="true"></span>' +
-      '<div><strong>Kein Download aktiv</strong><span class="sub">' +
-      (s.running ? 'Steam läuft.' : 'Steam ist nicht gestartet.') + '</span></div></div>';
-    return;
-  }
-  const name = s.app_name || 'Download';
-  const count = Array.isArray(s.downloads) ? s.downloads.length : 0;
-  const title = count > 1 ? count + ' Downloads aktiv' : 'Steam lädt ' + name + ' herunter';
-  host.innerHTML = '<div class="steam-state"><span class="dot download" aria-hidden="true"></span>' +
-    '<div><strong>' + esc(title) + '</strong><span class="sub">' +
-    (s.running ? 'Steam läuft.' : 'Steam ist nicht gestartet.') + '</span></div></div>';
 }
 
 function renderStatusActions() {
@@ -1599,7 +1574,7 @@ function pluginKindText(item) {
 
 /* ---------------- PC-Apps: Karten und Werkzeuge (Phase B1) ----------------
    Installierte Apps aus `/plugins` als Karten mit An/Aus- und Auto-Start-
-   Schalter; dazu zwei feste Werkzeug-Kacheln „Steam“ und „Spiel-Optimierung“.
+   Schalter; dazu eine feste Werkzeug-Kachel „Spiel-Optimierung“.
    Die App `game-optimizer` erscheint einmal als PC-App und einmal hinter der
    Werkzeug-Kachel „Spiel-Optimierung“ (Spiele, Kill-Liste). */
 
@@ -1618,25 +1593,9 @@ function autoStartHint(item) {
   return item.auto_start ? 'Startet beim Dienststart automatisch.' : 'Beim Dienststart automatisch starten.';
 }
 
-/// Werkzeug-Kacheln „Steam“ und „Spiel-Optimierung“ (reine Anzeige).
+/// Werkzeug-Kachel „Spiel-Optimierung“ (reine Anzeige).
 function pluginTools() {
-  const steam = state.steam;
-  const downloads = steam && Array.isArray(steam.downloads) ? steam.downloads.length : 0;
   const tools = [];
-  tools.push({
-    key: 'steam',
-    kind: 'steam',
-    id: '',
-    kindText: 'Downloads · Millennium',
-    name: 'Steam',
-    stateText: !steam ? 'wird geladen …'
-      : (!steam.detected ? 'nicht erkannt'
-        : (steam.downloading
-          ? (downloads > 1 ? downloads + ' Downloads' : 'lädt ' + (steam.app_name || 'Download') + ' herunter')
-          : 'bereit')),
-    active: !!(steam && steam.detected && steam.downloading),
-  });
-
   const optimizer = (state.plugins || []).find((item) => item.id === 'game-optimizer');
   tools.push({
     key: 'game',
@@ -1651,14 +1610,13 @@ function pluginTools() {
 }
 
 const APP_TILE_ICONS = {
-  steam: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5 M4 17v4h16v-4"/></svg>',
   game: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6z M6 11h4m-2-2v4 M15 12h.2 M18 10h.2"/></svg>',
 };
 
 /// Eine Werkzeug-Kachel im vorhandenen Kachel-Layout.
 function toolTile(tile) {
   return '<div class="tile' + (tile.active ? ' active' : '') + '">' +
-    '<div class="tile-head"><span class="tile-icon">' + (APP_TILE_ICONS[tile.kind] || APP_TILE_ICONS.steam) + '</span>' +
+    '<div class="tile-head"><span class="tile-icon">' + (APP_TILE_ICONS[tile.kind] || APP_TILE_ICONS.game) + '</span>' +
     (tile.active ? '<span class="chip">' + esc(tile.stateText) + '</span>'
       : '<span class="pill-soft">' + esc(tile.stateText) + '</span>') + '</div>' +
     '<div class="tile-body"><div class="lab">' + esc(tile.kindText) + '</div>' +
@@ -1708,7 +1666,7 @@ function renderPluginTiles() {
     [item.id, item.name, item.kind, item.version, item.running ? '1' : '0',
      item.auto_start ? '1' : '0', item.auto_start_allowed ? '1' : '0',
      item.available ? '1' : '0'].join('|')).join('#') +
-    '#' + JSON.stringify(state.steam || null) + '#' + write + '#' +
+    '#' + write + '#' +
     (state.connected ? '1' : '0') + '#' +
     (state.pluginDetail ? state.pluginDetail.kind + ':' + state.pluginDetail.id : '');
   if (signature === state.pluginTileSignature) return;
@@ -1773,8 +1731,6 @@ async function openPluginDetail(kind, id) {
   if (kind === 'plugin') {
     await refreshPluginSettings();
     await refreshPluginOutput();
-  } else if (kind === 'steam') {
-    await refreshSteamDetail();
   } else if (kind === 'game') {
     state.appsLoaded = false;
     state.appsError = '';
@@ -1827,7 +1783,6 @@ function renderPluginDetail() {
 
   const isPlugin = detail.kind === 'plugin';
   $('detailOutputBox').hidden = !isPlugin;
-  $('detailSteam').hidden = detail.kind !== 'steam';
   $('detailGames').hidden = detail.kind !== 'game';
   // Auto-Start-Schalter nur bei einer PC-App (Spiel-Optimierung ist ausgenommen).
   const autoStartBox = $('detailAutoStart');
@@ -1872,17 +1827,6 @@ function renderPluginDetail() {
     return;
   }
 
-  if (detail.kind === 'steam') {
-    $('detailKind').textContent = 'Steam · nur Lesen';
-    $('detailTitle').textContent = 'Steam + Downloads';
-    $('detailSettings').hidden = true;
-    const box = $('detailActions');
-    box.innerHTML = '<button type="button" class="ghost" data-detail-act="refresh">Aktualisieren</button>';
-    box.querySelector('button[data-detail-act="refresh"]').onclick = () => refreshSteamDetail();
-    renderSteamDetail();
-    return;
-  }
-
   // Spiel-Optimierung: Verwaltung (Schnellaktionen bleiben in der Übersicht).
   const optimizer = (state.plugins || []).find((item) => item.id === 'game-optimizer') || null;
   $('detailKind').textContent = 'Spiel-Optimierung · Verwaltung';
@@ -1903,9 +1847,25 @@ function renderPluginDetail() {
   renderGameDetail();
 }
 
+async function confirmedProcesses() {
+  const config = await api('/game-config');
+  if (!config || !Array.isArray(config.kill_list)) throw new Error('Prozessliste konnte nicht geladen werden.');
+  const names = config.kill_list;
+  const ok = await askConfirm({ title: 'Optimierung starten?',
+    text: names.length ? 'Wenn das Profil Hintergrundprogramme schließt, betrifft das diese Programme:\n\n' + names.join('\n') : 'Es sind keine Programme zum Schließen eingetragen.',
+    ok: 'Starten', danger: true });
+  return ok ? encodeURIComponent(JSON.stringify(names)) : null;
+}
+
 /// Start/Stop eines Plugins samt Nachladen der Liste.
 async function pluginCommand(action, id) {
-  await api('/plugins/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
+  let suffix = '';
+  if (id === 'game-optimizer' && action === 'start') {
+    const confirmed = await confirmedProcesses();
+    if (confirmed === null) return;
+    suffix = '?confirmed=' + confirmed;
+  }
+  await api('/plugins/' + encodeURIComponent(id) + '/' + action + suffix, { method: 'POST' });
   await refreshPlugin();
   if (state.pluginDetail && state.pluginDetail.kind === 'plugin') await refreshPluginOutput();
 }
@@ -2193,53 +2153,6 @@ async function savePluginSettings() {
     $('btnSaveSettings').disabled = !canWrite();
     render();
   }
-}
-
-/* ---------------- Steam-Detailansicht (Phase B4) ---------------- */
-
-async function refreshSteamDetail() {
-  if (!state.connected) return;
-  try {
-    state.steam = await api('/steam');
-  } catch (error) {
-    // Der nächste Tick versucht es erneut; die Anzeige bleibt stehen.
-  }
-  renderSteamDetail();
-}
-
-function steamDownloadRow(download) {
-  return '<div class="devrow">' +
-    '<span class="dot download" aria-hidden="true"></span>' +
-    '<div class="grow"><strong>' + esc(download.name || 'Download') + '</strong>' +
-    '<div class="sub">Steam-Download</div></div>' +
-    '<span class="chip">lädt</span>' +
-    '</div>';
-}
-
-let steamDetailSignature = '';
-
-function renderSteamDetail() {
-  const line = $('steamStateLine');
-  const box = $('steamDownloads');
-  if (!line || !box) return;
-  const steam = state.steam;
-  const signature = JSON.stringify(steam || null);
-  if (signature === steamDetailSignature) return;
-  steamDetailSignature = signature;
-  if (!steam) {
-    line.textContent = 'Steam-Status wird geladen …';
-    box.innerHTML = '<div class="empty-state">Keine Downloads</div>';
-    return;
-  }
-  line.textContent = steam.detected
-    ? 'Erkannt' + (steam.steam_path ? ' · ' + steam.steam_path : '') +
-      ' · ' + (steam.running ? 'Steam läuft' : 'Steam ist nicht gestartet') +
-      ' · Millennium ' + (steam.millennium ? 'erkannt' : 'nicht erkannt')
-    : 'Steam ist auf diesem PC nicht erkannt.';
-  const list = (steam.detected && Array.isArray(steam.downloads)) ? steam.downloads : [];
-  box.innerHTML = list.length
-    ? list.map(steamDownloadRow).join('')
-    : '<div class="empty-state">Keine Downloads</div>';
 }
 
 /* ---------------- Spiel-Optimierung: Spiele und Konfiguration (Phase B4) --- */
@@ -3676,19 +3589,15 @@ async function wake() {
 async function optimizeSelected() {
   const exe = state.selectedGame;
   if (!exe) return;
-  const ok = await askConfirm({
-    title: 'Spiel optimieren',
-    text: 'PC für dieses Spiel optimieren?\n' + exe +
-      '\n\nApps aus der Kill-Liste werden geschlossen.',
-    ok: 'Optimieren',
-    danger: true,
-  });
-  if (!ok) return;
-  await api('/plugins/game-optimizer/start?game=' + encodeURIComponent(exe), { method: 'POST' });
+  const confirmed = await confirmedProcesses();
+  if (confirmed === null) return;
+  await api('/plugins/game-optimizer/start?game=' + encodeURIComponent(exe) + '&confirmed=' + confirmed, { method: 'POST' });
 }
 
 async function autoOptimize() {
-  await api('/plugins/game-optimizer/start?auto=1', { method: 'POST' });
+  const confirmed = await confirmedProcesses();
+  if (confirmed === null) return;
+  await api('/plugins/game-optimizer/start?auto=1&confirmed=' + confirmed, { method: 'POST' });
 }
 
 async function stopOptimize() {
@@ -3900,11 +3809,6 @@ async function tick() {
 
   if (state.connected) {
     await refreshMetrics();
-    try {
-      state.steam = await api('/steam');
-    } catch (error) {
-      state.steam = null;
-    }
     // Ereignisse (`/events`) werden nur im Log-Tab geladen – refreshLogTab().
   }
 
@@ -4265,7 +4169,6 @@ function resetData() {
   state.expandedRoutine = '';
   condPluginSignature = null;
   templateButtonsSignature = '';
-  steamDetailSignature = '';
   statusSignature = '';
   eventsSignature = '';
   usersSignature = '';
@@ -4339,7 +4242,7 @@ const DAY_LABELS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 // Kurztexte der Ereignis-Auslöser (Spiegel von routines::EVENTS im Agenten).
 const ROUTINE_EVENTS = {
   game_stopped: 'Spiel beendet',
-  download_done: 'Download fertig',
+  download_done: 'Download fertig (nicht mehr unterstützt)',
   idle: 'PC inaktiv',
 };
 

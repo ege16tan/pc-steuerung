@@ -322,7 +322,7 @@
     <string name="page_games_subtitle">Spiele-Optimierung auf dem PC</string>
     <string name="games_section_found">SPIELE AUF DEM PC</string>
     <string name="games_section_hidden">AUSGEBLENDET</string>
-    <string name="games_section_manual">MANUELL HINZUFÜGEN</string>
+    <string name="games_section_manual">SPIELE HINZUFÜGEN</string>
     <string name="games_section_kill">PROZESSE SCHLIESSEN (KILL-LISTE)</string>
     <string name="games_scan">Spiele suchen</string>
     <string name="games_refresh">Spiele aktualisieren</string>
@@ -335,7 +335,11 @@
     <string name="games_show">Einblenden</string>
     <string name="games_delete">Löschen</string>
     <string name="games_manual_add">Spiel manuell hinzufügen</string>
-    <string name="games_manual_hint">Name und EXE-Pfad eintragen (kein Datei-Picker).</string>
+    <string name="games_add">Spiel hinzufügen</string>
+    <string name="games_rating_value">%1$d von 5</string>
+    <string name="games_rating_stars">Spielbewertung als Sterne</string>
+    <string name="games_rating_stars_hint">Ausgeschaltet wird die Bewertung als Zahl angezeigt.</string>
+    <string name="games_manual_hint">Installierte Spiele suchen oder eine Programmdatei auf dem PC auswählen.</string>
     <string name="games_manual_name">Name</string>
     <string name="games_manual_exe">EXE-Pfad, z. B. D:\\Spiele\\game.exe</string>
     <string name="games_manual_save">Hinzufügen</string>
