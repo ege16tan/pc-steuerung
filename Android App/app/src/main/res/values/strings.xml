@@ -811,4 +811,5 @@
         <item quantity="one">PC-Status und 1 Ereignis</item>
         <item quantity="other">PC-Status und %1$d Ereignisse</item>
     </plurals>
+    <string name="vpn_active">VPN aktiv</string>
 </resources>

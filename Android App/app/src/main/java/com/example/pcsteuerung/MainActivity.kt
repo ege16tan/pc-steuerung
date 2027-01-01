@@ -5424,6 +5424,7 @@ private fun HomeScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(if (more) R.string.nav_more else R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                            VpnIndicator(modifier = Modifier.padding(end = 6.dp))
                             IconButton(onClick = onRefresh, enabled = !busy && !refreshing) {
                                 // Waehrend des Aktualisierens dreht der Knopf einen
                                 // unbestimmten Indikator statt des Aktualisieren-Symbols.
