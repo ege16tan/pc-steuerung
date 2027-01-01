@@ -27,6 +27,7 @@ mod auth;
 mod chat;
 mod commands;
 mod games;
+mod installed;
 mod journal;
 mod jsplugins;
 mod live;
@@ -316,6 +317,9 @@ async fn run_server(shared: SharedApp, port: u16) {
         // Prozess-Übersicht (HTML) + lokaler App-Scanner (JSON, nur Lesen).
         .route("/apps", axum::routing::get(routes::apps_page))
         .route("/apps/data", axum::routing::get(routes::apps_ep))
+        // Installierte Programme (wie die App-Liste in Windows) + Remote-Start.
+        .route("/installed-apps", axum::routing::get(routes::installed_apps_ep))
+        .route("/installed-apps/launch", axum::routing::post(routes::installed_app_launch))
         .route(
             "/game-config",
             axum::routing::get(routes::game_config_get).post(routes::game_config_set),

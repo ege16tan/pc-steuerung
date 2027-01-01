@@ -751,6 +751,65 @@ fn games_liste_ist_lesbar() {
     }
 }
 
+/// 7b) GET /installed-apps: Liste mit Text-Feldern und Wahrheitswert, `count` passt.
+#[test]
+fn installed_apps_liste_ist_lesbar() {
+    let Some(agent) = Agent::start() else { return };
+
+    let response = agent.get("/installed-apps");
+    expect_status(&response, 200, "GET /installed-apps");
+    let body = response.json();
+    let apps = body["apps"]
+        .as_array()
+        .unwrap_or_else(|| panic!("apps ist keine Liste: {body}"));
+    assert_eq!(
+        body["count"].as_u64(),
+        Some(apps.len() as u64),
+        "count passt nicht zur Liste: {body}"
+    );
+    for app in apps {
+        for key in ["id", "name", "version", "publisher", "install_location", "exe"] {
+            assert!(app[key].is_string(), "Programm ohne Text in '{key}': {app}");
+        }
+        assert!(
+            app["launchable"].is_boolean(),
+            "Programm ohne Wahrheitswert in 'launchable': {app}"
+        );
+        assert!(
+            !app["id"].as_str().unwrap_or_default().trim().is_empty(),
+            "Programm ohne Kennung: {app}"
+        );
+    }
+
+    // refresh-Parameter wird akzeptiert (gleiche Antwortform).
+    let refreshed = agent.get("/installed-apps?refresh=1");
+    expect_status(&refreshed, 200, "GET /installed-apps?refresh=1");
+    assert!(refreshed.json()["apps"].is_array(), "refresh ohne apps-Liste");
+}
+
+/// 7c) POST /installed-apps/launch: CSRF-Pflicht, leere Kennung 422, unbekannt 404.
+///     Es wird nie ein echtes Programm gestartet.
+#[test]
+fn installed_app_launch_validiert() {
+    let Some(agent) = Agent::start() else { return };
+
+    let body = json!({ "id": "" }).to_string();
+    let denied = agent.post_without_csrf("/installed-apps/launch", Some(&body));
+    expect_status(&denied, 403, "POST /installed-apps/launch ohne X-PC-Steuerung");
+
+    let empty = agent.post("/installed-apps/launch", Some(&body));
+    expect_status(&empty, 422, "POST /installed-apps/launch mit leerer Kennung");
+
+    let unknown = json!({ "id": "app-gibtes-garantiert-nicht" }).to_string();
+    let missing = agent.post("/installed-apps/launch", Some(&unknown));
+    expect_status(&missing, 404, "POST /installed-apps/launch mit unbekannter Kennung");
+    let payload = missing.json();
+    assert!(
+        payload["detail"].as_str().unwrap_or_default().contains("nicht gefunden"),
+        "404 ohne klaren Hinweis: {payload}"
+    );
+}
+
 /// 8) Unbekannter Pfad: 404 wie FastAPI.
 #[test]
 fn unbekannter_pfad_ist_404() {

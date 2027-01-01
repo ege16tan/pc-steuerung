@@ -1548,6 +1548,14 @@ fun MainApp(
     // dauert laenger und laeuft ohne bekannten Fortschritt (unbestimmt).
     var gamesScanning by remember { mutableStateOf(false) }
 
+    // Installierte Programme des PCs (`GET /installed-apps`): dieselbe Liste wie
+    // in den Windows-Einstellungen. Start per `POST /installed-apps/launch`.
+    var programs by remember { mutableStateOf<List<PcProgram>>(emptyList()) }
+    var programsLoading by remember { mutableStateOf(true) }
+    var programsOffline by remember { mutableStateOf(false) }
+    var programsRefresh by remember { mutableIntStateOf(0) }
+    var programBusyId by remember { mutableStateOf<String?>(null) }
+
     // ---------------- Plugins des Agenten ----------------
 
     fun pluginAction(
@@ -1783,6 +1791,11 @@ fun MainApp(
         gameConfig = null
         gamesLoading = true
         gamesScanning = false
+        programs = emptyList()
+        programsLoading = true
+        programsOffline = false
+        programsRefresh = 0
+        programBusyId = null
         historyLoading = false
         // Profilbezogene Zusatzstaende zuruecksetzen, sonst gehoeren
         // Bind-Hinweis bzw. Wake-&-Login-Status noch zum vorigen Profil.
@@ -1816,6 +1829,68 @@ fun MainApp(
             gameConfig = config
         } finally {
             gamesLoading = false
+        }
+    }
+
+    /**
+     * Installierte Programme (`GET /installed-apps`). [force] umgeht den kurzen
+     * Scan-Cache des Agenten (fuer den Aktualisieren-Knopf). Ein Fehler laesst
+     * die zuletzt geladene Liste stehen und setzt den Offline-Hinweis.
+     */
+    suspend fun loadPrograms(force: Boolean = false) {
+        programsLoading = true
+        try {
+            val list = withContext(Dispatchers.IO) {
+                try {
+                    httpCall(
+                        active.base,
+                        if (force) "/installed-apps?refresh=1" else "/installed-apps",
+                        active.authHeader(),
+                        readTimeoutMs = 20000,
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Programme konnten nicht geladen werden", e)
+                    null
+                }
+            }
+            if (list == null || list.startsWith("HTTP ")) {
+                programsOffline = true
+                return
+            }
+            programs = parseInstalledApps(list)
+            programsOffline = false
+        } finally {
+            programsLoading = false
+        }
+    }
+
+    /** Programm auf dem PC starten (`POST /installed-apps/launch` mit Kennung). */
+    fun launchProgram(program: PcProgram) {
+        if (busy || programBusyId != null || !program.canStart) return
+        scope.launch {
+            programBusyId = program.id
+            try {
+                val answer = withContext(Dispatchers.IO) {
+                    try {
+                        httpCall(
+                            active.base,
+                            "/installed-apps/launch",
+                            active.authHeader(),
+                            "POST",
+                            JSONObject().put("id", program.id).toString(),
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Programm konnte nicht gestartet werden", e)
+                        "Nicht erreichbar: ${e.message ?: "Fehler"}"
+                    }
+                }
+                message = when (val outcome = parseLaunchOutcome(answer, program.name)) {
+                    is LaunchOutcome.Started -> context.getString(R.string.programs_started, outcome.name)
+                    is LaunchOutcome.Failed -> outcome.detail
+                }
+            } finally {
+                programBusyId = null
+            }
         }
     }
 
@@ -2385,7 +2460,7 @@ fun MainApp(
 
     // Nachladen abhaengig von der sichtbaren Seite. Die Startseite braucht die
     // Kurzstatus, die Aktionsseiten ihre vollen Listen.
-    LaunchedEffect(active, route, pluginRefresh, refresh, gamesRefresh) {
+    LaunchedEffect(active, route, pluginRefresh, refresh, gamesRefresh, programsRefresh) {
         // `val current` statt `route`: der Zustand ist delegiert, ein Smart-Cast
         // auf `route` ist in Kotlin deshalb nicht erlaubt.
         when (val current = route) {
@@ -2435,6 +2510,8 @@ fun MainApp(
                 loadGames()
                 loadPlugins()
             }
+            // Installierte Programme; "Aktualisieren" auf der Seite erzwingt einen neuen Scan.
+            Route.InstalledApps -> loadPrograms(force = programsRefresh > 0)
             Route.Warnings -> loadWarnings()
             Route.Routines -> {
                 loadRoutines()
@@ -3125,6 +3202,21 @@ fun MainApp(
                             cachedAt = pluginsCachedAt,
                             onRefresh = { pluginRefresh++ },
                             onOpen = { route = Route.PluginDetail(it.id) },
+                        )
+                    }
+
+                    Route.InstalledApps -> ActionPage(
+                        title = stringResource(R.string.page_programs_title),
+                        subtitle = stringResource(R.string.page_programs_subtitle, active.name),
+                        onBack = { route = backTarget(screen) },
+                    ) {
+                        InstalledAppsPage(
+                            programs = programs,
+                            loading = programsLoading,
+                            offline = programsOffline,
+                            busyId = programBusyId,
+                            onRefresh = { programsRefresh++ },
+                            onLaunch = { program -> launchProgram(program) },
                         )
                     }
                     Route.Energy -> ActionPage(
@@ -4821,6 +4913,9 @@ sealed interface Route {
     data object GameOptimization : Route
     data object PcApps : Route
 
+    /** Installierte Programme des PCs (`GET /installed-apps`), Start per Tipp. */
+    data object InstalledApps : Route
+
     data object Routines : Route
     data object History : Route
     data object Energy : Route
@@ -5243,6 +5338,13 @@ private fun HomeScreen(
             status = stringResource(R.string.tile_games_status, games.size),
             icon = ExpressiveIcons.Game,
         ),
+        // Installierte Programme: Liste kommt erst beim Oeffnen der Seite.
+        HomeTileSpec(
+            route = Route.InstalledApps,
+            title = stringResource(R.string.tile_programs),
+            status = stringResource(R.string.tile_programs_status),
+            icon = ExpressiveIcons.Monitor,
+        ),
         HomeTileSpec(
             route = Route.Energy,
             title = stringResource(R.string.tile_energy),
@@ -5292,7 +5394,8 @@ private fun HomeScreen(
     )
 
     val orderedTiles = listOf(Route.Sensors, Route.Energy, Route.Routines, Route.PcApps,
-        Route.GameOptimization, Route.Warnings, Route.WakeLogin, Route.History, Route.Chat, Route.Settings)
+        Route.GameOptimization, Route.InstalledApps, Route.Warnings, Route.WakeLogin, Route.History,
+        Route.Chat, Route.Settings)
         .mapNotNull { target -> tiles.firstOrNull { it.route == target } }
     val visibleTiles = if (more || !expressive) orderedTiles else orderedTiles.drop(1).take(4)
     val pullState = rememberPullToRefreshState()

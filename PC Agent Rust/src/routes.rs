@@ -16,6 +16,7 @@
 //! GET /plugin-catalog, POST /plugin-catalog/refresh,
 //! GET /plugin-bundles, GET /plugin-bundles/{id}, POST /plugin-bundles/{id}/import,
 //! GET /games, POST /games/scan, POST /games/browse, GET/POST /game-config,
+//! GET /installed-apps, POST /installed-apps/launch (installierte Programme),
 //! GET /chat/sessions, GET /chat/messages, POST /chat/send (DSH-Chats),
 //! GET/POST /users, DELETE /users/{user},
 //! GET/POST /routines, DELETE /routines/{id}, POST /routines/{id}/run,
@@ -1763,6 +1764,89 @@ pub async fn apps_ep(State(app): State<SharedApp>, _auth: Auth) -> Response {
         Err(error) => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("App-Scan fehlgeschlagen: {error}"),
+        ),
+    }
+}
+
+/// Requestbody fuer `POST /installed-apps/launch`.
+#[derive(Deserialize)]
+pub struct InstalledAppLaunchRequest {
+    #[serde(default)]
+    pub id: String,
+}
+
+/// GET /installed-apps — installierte Programme des PCs (dieselbe Quelle wie
+/// die App-Liste in den Windows-Einstellungen: Registry-Uninstall-Schluessel).
+/// `?refresh=1` umgeht den kurzen Scan-Cache. Nur Lesen.
+pub async fn installed_apps_ep(
+    State(_app): State<SharedApp>,
+    Query(params): Query<Vec<(String, String)>>,
+    _auth: Auth,
+) -> Response {
+    let refresh = first_query(&params, "refresh")
+        .and_then(parse_query_bool)
+        .unwrap_or(false);
+    match tokio::task::spawn_blocking(move || crate::installed::list(refresh)).await {
+        Ok(apps) => Json(json!({
+            "scanned_at": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            "count": apps.len(),
+            "apps": apps,
+        }))
+        .into_response(),
+        Err(error) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Programm-Scan fehlgeschlagen: {error}"),
+        ),
+    }
+}
+
+/// POST /installed-apps/launch — ein Programm aus der zuletzt gescannten Liste
+/// auf dem PC starten. Nur Kennungen aus dem Scan-Ergebnis sind erlaubt (kein
+/// frei waehlbarer Pfad). Braucht Schreibrechte (`admin`).
+pub async fn installed_app_launch(
+    State(app): State<SharedApp>,
+    _auth: WriteAuth,
+    Json(body): Json<InstalledAppLaunchRequest>,
+) -> Response {
+    let id = body.id.trim().to_string();
+    if id.is_empty() {
+        return error_response(StatusCode::UNPROCESSABLE_ENTITY, "Kennung fehlt.".to_string());
+    }
+    let result = tokio::task::spawn_blocking(move || crate::installed::launch(&id)).await;
+    match result {
+        Ok(Ok(program)) => {
+            let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+            log_event(
+                &app,
+                &mut guard,
+                "programm",
+                &format!("{} gestartet", program.name),
+                true,
+            );
+            Json(json!({"ok": true, "name": program.name, "exe": program.exe})).into_response()
+        }
+        Ok(Err(crate::installed::LaunchError::NotFound)) => error_response(
+            StatusCode::NOT_FOUND,
+            "Programm nicht gefunden. Bitte die Liste aktualisieren.".to_string(),
+        ),
+        Ok(Err(crate::installed::LaunchError::NotLaunchable)) => error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Für dieses Programm ist keine Startdatei bekannt.".to_string(),
+        ),
+        Ok(Err(crate::installed::LaunchError::Failed(detail))) => {
+            let mut guard = app.inner.lock().unwrap_or_else(|e| e.into_inner());
+            log_event(
+                &app,
+                &mut guard,
+                "programm",
+                &format!("Start fehlgeschlagen: {detail}"),
+                false,
+            );
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, detail)
+        }
+        Err(error) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Start fehlgeschlagen: {error}"),
         ),
     }
 }

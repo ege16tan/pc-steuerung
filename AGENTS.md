@@ -133,6 +133,7 @@ Status).
   `GET /plugin-catalog`, `GET /plugin-bundles`, `GET /plugin-bundles/{id}`, `POST /plugin-catalog/refresh`,
   `POST /plugins/{id}/install`, `DELETE /plugins/{id}`,
   `GET /games`, `POST /games/scan`, `GET /games/browse`, `GET /game-config`, `POST /game-config`,
+  `GET /installed-apps[?refresh=1]`, `POST /installed-apps/launch`,
   `GET /warnings`, `POST /warnings`.
 - **Mini-Agent** (`src/bin/mini-agent.rs`, Port 8001): `GET /mini/ping` (liefert
   `main_running`, `main_port`, `last_stop_seconds`/`last_stop_remote` sowie
@@ -218,6 +219,16 @@ Status).
   Inhalt als normale Progress-Notification. Texte in
   `res/values/strings_live.xml`. Samsung Now Bar kann die Karte zeigen – abhängig
   von One UI/„Live-Benachrichtigungen“, nicht erzwingbar.
+- **Installierte Programme (01.01.2027):** `src/installed.rs` liest die Uninstall-Schluessel
+  der Registry (HKLM 64/32-Bit, HKCU), filtert Systemkomponenten/Updates/KB-Eintraege
+  und ermittelt je Programm die Startdatei (`DisplayIcon`, sonst Installationsordner).
+  `GET /installed-apps` liefert `scanned_at`, `count`, `apps[]` (`id`, `name`, `version`,
+  `publisher`, `install_location`, `exe`, `launchable`), 30 s gecacht, `?refresh=1` scannt
+  neu. `POST /installed-apps/launch` (`{"id"}`, `WriteAuth`, von localhost mit CSRF)
+  startet nur Programme aus dem Scan-Ergebnis (Allowlist, kein freier Pfad) und loggt
+  `programm`. Android: Kachel/Seite **Programme** (`Programs.kt`, `Route.InstalledApps`)
+  mit Suche, Aktualisieren und Start per Tipp; Eintraege ohne Startdatei zeigen
+  "Keine Startdatei".
 - **Chat-Kachel (15.12.2026, nur Lesen):** Der Agent liest die DSH-Sitzungen
   (`<DSH_HOME|%USERPROFILE%\\.dsh>\\sessions\\<workspace>\\<id>\\session.v4.jsonl.zstd`,
   zstd ueber `ruzstd`) und liefert `GET /chat/sessions` sowie
