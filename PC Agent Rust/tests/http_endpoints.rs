@@ -1017,3 +1017,54 @@ fn auto_logon_setup_task_braucht_csrf_kopfzeile() {
     let denied = agent.post_without_csrf("/auto-logon/setup-task", None);
     expect_status(&denied, 403, "POST /auto-logon/setup-task ohne X-PC-Steuerung");
 }
+
+/// 13) GET /power-plans: Liste aus powercfg (nur lesend) inklusive aktivem Plan.
+#[test]
+fn power_plans_liefert_liste() {
+    let Some(agent) = Agent::start() else { return };
+
+    let response = agent.get("/power-plans");
+    expect_status(&response, 200, "GET /power-plans");
+    let body = response.json();
+    assert!(
+        body["active"].is_string(),
+        "active fehlt oder ist kein Text: {body}"
+    );
+    let plans = body["plans"]
+        .as_array()
+        .unwrap_or_else(|| panic!("plans ist keine Liste: {body}"));
+    assert!(!plans.is_empty(), "plans darf nicht leer sein: {body}");
+    for plan in plans {
+        for key in ["guid", "name", "key"] {
+            assert!(plan[key].is_string(), "Feld '{key}' fehlt: {plan}");
+        }
+        for key in ["active", "custom"] {
+            assert!(
+                plan[key].is_boolean(),
+                "Feld '{key}' ist kein Wahrheitswert: {plan}"
+            );
+        }
+        let guid = plan["guid"].as_str().unwrap_or_default();
+        assert_eq!(guid.len(), 36, "guid unerwartet: {plan}");
+    }
+}
+
+/// 14) POST /power-plan/create: ungueltige Eingaben werden abgewiesen, ohne
+///     einen echten Energieplan anzulegen (keine Systemaenderung im Test).
+#[test]
+fn power_plan_create_validiert_eingaben() {
+    let Some(agent) = Agent::start() else { return };
+
+    let empty_name = agent.post("/power-plan/create", Some(r#"{"name":"   ","base":"balanced"}"#));
+    expect_status(&empty_name, 422, "POST /power-plan/create mit leerem Namen");
+
+    let bad_base = agent.post("/power-plan/create", Some(r#"{"name":"Test","base":"nicht-gueltig"}"#));
+    expect_status(&bad_base, 422, "POST /power-plan/create mit ungueltigem Basisplan");
+
+    let bad_plan = agent.post("/power-plan?name=kein-plan", None);
+    expect_status(&bad_plan, 422, "POST /power-plan mit unbekanntem Namen");
+
+    // Ohne CSRF-Kopfzeile bleibt der Endpunkt fuer localhost gesperrt.
+    let denied = agent.post_without_csrf("/power-plan/create", Some(r#"{"name":"Test","base":"balanced"}"#));
+    expect_status(&denied, 403, "POST /power-plan/create ohne X-PC-Steuerung");
+}

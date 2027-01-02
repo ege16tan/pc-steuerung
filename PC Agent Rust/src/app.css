@@ -384,6 +384,9 @@ h4 { margin: 18px 0 8px; font-size: 13px; font-weight: 680; letter-spacing: .02e
 #plans button::after { content: "Wählen"; font-size: 11.5px; font-weight: 560; color: var(--muted) }
 #plans button.on { background: var(--soft); border-color: var(--accent); color: var(--accent) }
 #plans button.on::after { content: "Aktiv"; color: var(--accent); font-weight: 650 }
+#plans button.plan-create { justify-content: center; border-style: dashed; background: transparent; color: var(--accent); font-weight: 600; text-align: center }
+#plans button.plan-create::after { content: none }
+#plans button.plan-create:hover:enabled { background: var(--soft) }
 
 
 /* Spieloptimierung */
@@ -610,6 +613,10 @@ dialog:not([open]) { display: none }
 dialog::backdrop { background: rgba(6, 15, 32, .55) }
 dialog h2 { font-size: 20px; margin: 5px 0 8px }
 #dlgText { white-space: pre-line; color: var(--muted); font-size: 14px; margin: 0 0 18px; max-width: none }
+#planDialog { width: min(440px, 92vw) }
+#planDlgText { color: var(--muted); font-size: 13.5px; margin: 0 0 4px; max-width: none }
+#planDialog label { margin: 12px 0 }
+#planDlgMsg { margin: 10px 0 0 }
 
 /* ---------- Prozessübersicht (apps.html) ---------- */
 .processes main { max-width: 1280px; margin: 0 auto; padding: 26px clamp(16px, 3vw, 44px) 60px }

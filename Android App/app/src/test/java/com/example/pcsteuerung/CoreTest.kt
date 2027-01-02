@@ -89,6 +89,50 @@ class CoreTest {
     }
 
     @Test
+    fun planDisplayName_usesAgentNameForCustomPlan() {
+        val guid = "11111111-2222-3333-4444-555555555555"
+        assertEquals("Mein Plan", planDisplayName(guid, "Mein Plan"))
+        assertEquals(guid, planDisplayName(guid, ""))
+        // Eingebaute Plaene bleiben fest benannt, auch wenn der Agent einen Namen liefert.
+        assertEquals("Ausbalanciert", planDisplayName("balanced", "Balanced"))
+    }
+
+    @Test
+    fun parsePowerPlans_liestEingebauteUndEigene() {
+        val body = """{"active":"high","active_name":"Höchstleistung","plans":[
+            {"guid":"381b4222-f694-41f0-9685-ff5bb260df2e","name":"Ausbalanciert","key":"balanced","active":false,"custom":false},
+            {"guid":"8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C","name":"Höchstleistung","key":"high","active":true,"custom":false},
+            {"guid":"11111111-2222-3333-4444-555555555555","name":"Mein Plan","key":"","active":false,"custom":true}
+        ]}"""
+        val plans = parsePowerPlans(body)
+        assertEquals(3, plans?.size)
+        assertEquals("balanced", plans?.get(0)?.key)
+        assertEquals("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", plans?.get(1)?.guid)
+        assertTrue(plans?.get(1)?.active == true)
+        assertEquals("Mein Plan", plans?.get(2)?.name)
+        assertTrue(plans?.get(2)?.custom == true)
+        assertEquals("11111111-2222-3333-4444-555555555555", plans?.get(2)?.guid)
+    }
+
+    @Test
+    fun parsePowerPlans_rejectsErrorsAndBrokenJson() {
+        assertNull(parsePowerPlans("HTTP 404: {\"detail\":\"Not Found\"}"))
+        assertNull(parsePowerPlans(""))
+        assertNull(parsePowerPlans("kaputt"))
+        assertNull(parsePowerPlans("{\"active\":\"high\"}"))
+    }
+
+    @Test
+    fun status_usesPlanNameForCustomPlan() {
+        val guid = "11111111-2222-3333-4444-555555555555"
+        val state = parseStatus("""{"power_plan":"$guid","power_plan_name":"Mein Plan","pending_shutdown":0}""")
+        assertEquals(PcStatus.ONLINE, state.status)
+        assertEquals(guid, state.plan)
+        assertEquals("Mein Plan", state.planName)
+        assertEquals("Online · Mein Plan", state.text)
+    }
+
+    @Test
     fun status_parsesOnlineJson() {
         val state = parseStatus("""{"power_plan":"balanced","pending_shutdown":120}""")
         assertEquals(PcStatus.ONLINE, state.status)

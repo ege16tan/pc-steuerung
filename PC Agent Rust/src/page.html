@@ -631,5 +631,14 @@
   <h2 id="dlgTitle"></h2><p id="dlgText"></p>
   <div class="btns"><button id="dlgCancel">Abbrechen</button><button id="dlgOk">Bestätigen</button></div>
 </dialog>
+<dialog id="planDialog" aria-labelledby="planDlgTitle">
+  <span class="eyebrow">Energieplan</span>
+  <h2 id="planDlgTitle">Eigenen Plan erstellen</h2>
+  <p id="planDlgText">Erstellt eine eigene Kopie eines Windows-Energieplans und aktiviert sie.</p>
+  <label>Name <input id="planDlgName" type="text" maxlength="60" placeholder="z. B. Zocken" autocomplete="off"></label>
+  <label>Vorlage <select id="planDlgBase"></select></label>
+  <p id="planDlgMsg" class="field-error" hidden></p>
+  <div class="btns"><button type="button" id="planDlgCancel">Abbrechen</button><button type="button" id="planDlgOk" class="go">Erstellen</button></div>
+</dialog>
 </body>
 </html>

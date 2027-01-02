@@ -104,6 +104,43 @@ fun planLabel(plan: String): String = when (plan) {
 }
 
 /**
+ * Anzeigename eines Energieplans: eingebaute Plaene fest, eigene Plaene mit
+ * dem Namen vom Agenten (sonst die GUID).
+ */
+fun planDisplayName(plan: String, planName: String?): String {
+    if (planLabelRes(plan) != -1) return planLabel(plan)
+    return planName?.trim()?.takeIf { it.isNotEmpty() } ?: planLabel(plan)
+}
+
+/** Liest `GET /power-plans`; `null` bei Fehler oder unlesbarer Antwort. */
+fun parsePowerPlans(body: String): List<PowerPlan>? {
+    if (body.isBlank() || body.startsWith("HTTP ")) return null
+    return try {
+        val root = JSONObject(body)
+        val array = root.optJSONArray("plans") ?: return null
+        val plans = ArrayList<PowerPlan>(array.length())
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val guid = item.optString("guid", "").trim().lowercase()
+            val name = item.optString("name", "").trim()
+            if (guid.isEmpty()) continue
+            plans.add(
+                PowerPlan(
+                    guid = guid,
+                    name = name,
+                    key = item.optString("key", "").trim(),
+                    active = item.optBoolean("active", false),
+                    custom = item.optBoolean("custom", false),
+                )
+            )
+        }
+        plans
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/**
  * Baut das 102-Byte Magic Packet (6 x 0xFF + 16 x MAC-Adresse).
  * Liefert null bei ungueltiger MAC-Adresse.
  */
@@ -139,11 +176,20 @@ fun parseStatus(body: String): AgentState = when {
     else -> try {
         val json = JSONObject(body)
         val plan = json.optString("power_plan", "?")
+        val planName = json.optString("power_plan_name", "").trim()
         val pending = json.optInt("pending_shutdown", 0)
-            val bind = json.optString("bind_address", "").ifBlank { null }
+        val bind = json.optString("bind_address", "").ifBlank { null }
         // Web-UI-Zustand nur lesen, wenn der Agent das Feld liefert (alte Agenten nicht).
         val webUi = if (json.has("webui_enabled")) json.optBoolean("webui_enabled", true) else null
-            AgentState("Online · ${planLabel(plan)}", PcStatus.ONLINE, plan, pending, bindAddress = bind, webUiEnabled = webUi)
+        AgentState(
+            "Online · ${planDisplayName(plan, planName)}",
+            PcStatus.ONLINE,
+            plan,
+            pending,
+            bindAddress = bind,
+            webUiEnabled = webUi,
+            planName = planName,
+        )
     } catch (e: Exception) {
         AgentState("Antwort unlesbar", PcStatus.ERROR, "?", 0)
     }

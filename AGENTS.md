@@ -114,7 +114,7 @@ Status).
 
 - Endpunkte: `GET /status`, `GET /metrics`, `GET /sensors`, `POST /clean-memory`,
   `POST /shutdown?delay=`, `POST /abort`, `POST /hibernate`,
-  `POST /power-plan`, `POST /wake?mac=&port=`, `GET /auto-logon`, `POST /auto-logon`,
+  `POST /power-plan`, `GET /power-plans`, `POST /power-plan/create`, `POST /wake?mac=&port=`, `GET /auto-logon`, `POST /auto-logon`,
   `POST /auto-logon/setup-task`,
   `GET /events`, `GET /log?lines=`,
   `GET /events/stream` (SSE), `GET /users`, `POST /users`, `DELETE /users/{user}`,

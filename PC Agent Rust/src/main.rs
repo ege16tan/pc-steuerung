@@ -244,6 +244,8 @@ async fn run_server(shared: SharedApp, port: u16) {
         .route("/abort", axum::routing::post(routes::abort_ep))
         .route("/hibernate", axum::routing::post(routes::hibernate_ep))
         .route("/power-plan", axum::routing::post(routes::power_plan_ep))
+        .route("/power-plan/create", axum::routing::post(routes::power_plan_create_ep))
+        .route("/power-plans", axum::routing::get(routes::power_plans_ep))
         .route("/wake", axum::routing::post(routes::wake_ep))
         // Wake & Auto-Login (ADR-002): Status lesen, ARM/DISARM setzen.
         // Schreibender Zugriff nur von Loopback (sonst 403) und nur mit

@@ -501,6 +501,17 @@
     <string name="plan_saver">Energiesparen</string>
     <string name="plan_other">Anderer Plan</string>
     <string name="plan_unknown">Unbekannt</string>
+    <string name="plan_custom_description">Eigener Plan</string>
+    <string name="plan_create_button">Eigenen Plan erstellen</string>
+    <string name="plan_create_title">Eigenen Energieplan erstellen</string>
+    <string name="plan_create_hint">Erstellt eine Kopie eines Windows-Energieplans. Die Kopie wird aktiv und kann in Windows angepasst werden.</string>
+    <string name="plan_create_name">Name</string>
+    <string name="plan_create_name_hint">z. B. Zocken</string>
+    <string name="plan_create_base">Vorlage</string>
+    <string name="plan_create_ok">Erstellen</string>
+    <string name="plan_create_cancel">Abbrechen</string>
+    <string name="plan_create_error_empty">Bitte einen Namen angeben.</string>
+    <string name="plan_created">Energieplan „%1$s“ erstellt</string>
 
     <!-- Über die App: Credits, Lizenz, Links -->
     <string name="settings_about_title">Über PC Steuerung</string>

@@ -42,7 +42,7 @@ use serde_json::{json, Value};
 
 use crate::app::{now_epoch, parse_role, remaining_seconds, App, Credentials, DeviceSettings, TokenCredentials, UserEntry};
 use crate::auth::{create_credentials, Auth, WriteAuth};
-use crate::commands::{detect_active_plan_cached, persisted_main_port};
+use crate::commands::{detect_active_plan_info_cached, persisted_main_port};
 use crate::journal::{log_event, tail_lines};
 use crate::live::LiveMessage;
 use crate::page::{APPS_PAGE, APP_CSS, APP_JS, PAGE};
@@ -858,9 +858,9 @@ pub async fn setup(
 pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
     let snap = snapshot(app);
     let seconds = remaining_seconds(snap.pending_at, now_epoch());
-    let power_plan = tokio::task::spawn_blocking(detect_active_plan_cached)
+    let (power_plan, power_plan_name) = tokio::task::spawn_blocking(detect_active_plan_info_cached)
         .await
-        .unwrap_or_else(|_| "unbekannt".to_string());
+        .unwrap_or_else(|_| ("unbekannt".to_string(), String::new()));
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "?".to_string());
     let name = device_name(app);
     let wol = configured_mac(app).is_some();
@@ -869,6 +869,7 @@ pub async fn status_payload(app: &SharedApp) -> serde_json::Value {
         "host": host,
         "device_name": name,
         "power_plan": power_plan,
+        "power_plan_name": power_plan_name,
         "pending_shutdown": seconds,
         "pending_seconds": snap.pending_seconds,
         "bind_address": app.bind_host,
@@ -1081,7 +1082,7 @@ pub async fn power_plan_ep(
         Some(name) => name.to_string(),
         None => return error_response(StatusCode::UNPROCESSABLE_ENTITY, "Name fehlt".to_string()),
     };
-    if !crate::actions::plan_known(&name) {
+    if crate::commands::resolve_plan_guid(&name).is_none() {
         return error_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Ungueltiger Energieplan".to_string(),
@@ -1090,6 +1091,64 @@ pub async fn power_plan_ep(
     match crate::actions::perform_power_plan(&app, &name).await {
         Ok(detail) => Json(json!({ "ok": true, "plan": name, "detail": detail })).into_response(),
         Err(detail) => error_response(StatusCode::INTERNAL_SERVER_ERROR, detail),
+    }
+}
+
+/// GET /power-plans — alle Energieplaene von Windows inklusive eigener Plaene.
+pub async fn power_plans_ep(_auth: Auth) -> Response {
+    match tokio::task::spawn_blocking(crate::commands::power_plans_snapshot).await {
+        Ok(Ok(snapshot)) => Json(snapshot).into_response(),
+        Ok(Err(detail)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, detail),
+        Err(_) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Energieplaene konnten nicht gelesen werden".to_string(),
+        ),
+    }
+}
+
+/// Body fuer `POST /power-plan/create`.
+#[derive(Debug, Deserialize)]
+pub struct CreatePowerPlanRequest {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub base: String,
+}
+
+/// POST /power-plan/create — eigenen Energieplan als Kopie eines Basisplans anlegen.
+pub async fn power_plan_create_ep(
+    State(app): State<SharedApp>,
+    _auth: WriteAuth,
+    Json(body): Json<CreatePowerPlanRequest>,
+) -> Response {
+    let name = match crate::commands::validate_plan_name(&body.name) {
+        Ok(name) => name,
+        Err(message) => return error_response(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    let base = body.base.trim().to_string();
+    if !base.is_empty() && crate::commands::resolve_plan_guid(&base).is_none() {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Ungueltiger Basisplan".to_string(),
+        );
+    }
+    let worker = Arc::clone(&app);
+    let result = tokio::task::spawn_blocking(move || {
+        crate::actions::create_power_plan_sync(worker.as_ref(), &name, &base)
+    })
+    .await;
+    match result {
+        Ok(Ok(plan)) => Json(json!({
+            "ok": true,
+            "detail": format!("Energieplan '{}' erstellt", plan.name),
+            "plan": plan,
+        }))
+        .into_response(),
+        Ok(Err(detail)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, detail),
+        Err(_) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Energieplan konnte nicht erstellt werden".to_string(),
+        ),
     }
 }
 

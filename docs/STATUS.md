@@ -1,6 +1,6 @@
 # Projektstatus
 
-> Stand v0.24.1. Die geplante UI-Überarbeitung (`docs/planung-oberflaeche-neu.md`) ist noch ein Entwurf und nicht umgesetzt.
+> Stand v0.26.0. Die geplante UI-Überarbeitung (`docs/planung-oberflaeche-neu.md`) ist noch ein Entwurf und nicht umgesetzt.
 
 Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orientierung, kein Ersatz für die technischen Details in `AGENTS.md` und den Komponenten-READMEs.
 
@@ -21,13 +21,13 @@ Diese Datei fasst den im Repository belegten Stand zusammen. Sie ist eine Orient
 
 | Komponente | Versionswert im Repository | Quelle |
 |---|---:|---|
-| Rust-Agent | 0.25.1 | `PC Agent Rust/Cargo.toml` |
-| Desktop-App | 0.25.1 | `Desktop App/PcSteuerung.App.csproj` |
-| Android-App | 0.25.1, versionCode 38 | `Android App/app/build.gradle.kts` |
-| Installer | 0.25.1 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
-| Release-Notizen | bis v0.25.1 vorhanden | `docs/releases/` |
+| Rust-Agent | 0.26.0 | `PC Agent Rust/Cargo.toml` |
+| Desktop-App | 0.26.0 | `Desktop App/PcSteuerung.App.csproj` |
+| Android-App | 0.26.0, versionCode 39 | `Android App/app/build.gradle.kts` |
+| Installer | 0.26.0 (wird beim Bau aus der Desktop-App gelesen) | `installer/build-installer.ps1` |
+| Release-Notizen | bis v0.26.0 vorhanden | `docs/releases/` |
 
-Die Versionswerte sind seit 01.01.2027 auf 0.25.1 synchronisiert. Ältere Release-Notizen (bis v0.24.0) halten historische Release-Stände fest.
+Die Versionswerte sind seit 02.01.2027 auf 0.26.0 synchronisiert. Ältere Release-Notizen (bis v0.24.0) halten historische Release-Stände fest.
 
 ## Geprüfte Umgebung (19.12.2026)
 
@@ -43,6 +43,7 @@ Die Versionswerte sind seit 01.01.2027 auf 0.25.1 synchronisiert. Ältere Releas
 
 ## Bekannte offene Doku-/Produktarbeit
 
+- Release v0.26.0 (02.01.2027): Eigene Energiepläne im Energie-Bereich von Android und Web-UI erstellen (`GET /power-plans`, `POST /power-plan/create`); Details in `docs/releases/v0.26.0.md`.
 - Release v0.25.1 (01.01.2027): Android zeigt „VPN aktiv“ auf Start und „Mehr“, nur solange ein VPN läuft; Details in `docs/releases/v0.25.1.md`.
 - Release v0.25.0 (01.01.2027): Kachel und Seite **Programme** – installierte Apps des PCs werden gescannt (`GET /installed-apps`) und lassen sich vom Handy starten (`POST /installed-apps/launch`); Details in `docs/releases/v0.25.0.md`.
 - Release v0.24.1 (28.12.2026): Haupt-Port `47821` mit Legacy-Fallback `8000`, lokale Listener-Einstellungen (`GET/POST /listener-settings`), Stabilitäts- und Performance-Fixes; Details in `docs/releases/v0.24.1.md`.

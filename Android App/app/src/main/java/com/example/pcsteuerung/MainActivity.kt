@@ -287,6 +287,18 @@ class MainActivity : ComponentActivity() {
 
 private const val TAG = "PCSteuerung"
 
+/** Lesbare Fehlermeldung aus einer httpCall-Antwort (JSON-`detail` bei HTTP-Fehlern). */
+private fun actionErrorText(result: String): String {
+    if (!result.startsWith("HTTP ")) return result
+    val jsonStart = result.indexOf('{')
+    if (jsonStart < 0) return result
+    return try {
+        JSONObject(result.substring(jsonStart)).optString("detail", "").trim().ifEmpty { result }
+    } catch (e: Exception) {
+        result
+    }
+}
+
 /**
  * Blockierender HTTP-Aufruf, immer aus Dispatchers.IO heraus verwenden.
  * [body] wird als JSON mitgeschickt (nur fuer POST/PUT noetig, z. B. Routinen).
@@ -1428,6 +1440,9 @@ fun MainApp(
     // das Kachel-Raster, jede Kachel oeffnet genau eine Aktionsseite.
     var route by remember { mutableStateOf<Route>(Route.Home) }
     var state by remember { mutableStateOf(AgentState()) }
+    // Eigene Energieplaene: Liste kommt vom Agenten, nur bei offener Energie-Seite.
+    var powerPlans by remember { mutableStateOf<List<PowerPlan>>(emptyList()) }
+    var powerPlansRefresh by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     // Zuletzt gemeldete Bind-Adresse des Agenten + anstehender Hinweis bei Wechsel.
     var lastBind by remember { mutableStateOf<String?>(null) }
@@ -2620,6 +2635,42 @@ fun MainApp(
         }
     }
 
+    /** Eigenen Energieplan anlegen (Kopie eines Basisplans, wird sofort aktiv). */
+    fun createPowerPlan(name: String, base: String) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                message = "Sende ..."
+                val payload = JSONObject().put("name", name).put("base", base).toString()
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        httpCall(
+                            active.base,
+                            "/power-plan/create",
+                            active.authHeader(),
+                            method = "POST",
+                            body = payload,
+                            extraHeaders = mapOf("X-PC-Steuerung" to "1"),
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Energieplan erstellen fehlgeschlagen", e)
+                        "Nicht erreichbar: ${e.message ?: "Fehler"}"
+                    }
+                }
+                message = if (result.startsWith("HTTP ") || result.startsWith("Nicht")) {
+                    actionErrorText(result)
+                } else {
+                    context.getString(R.string.plan_created, name)
+                }
+                refresh++
+                powerPlansRefresh++
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     /**
      * Aktion an den Mini-Agenten (nur Service starten/schliessen). Die Web-UI
      * wird hier nie umgeschaltet - sie hat ihren eigenen Schalter.
@@ -2781,6 +2832,23 @@ fun MainApp(
             route = Route.Control
             doWake()
             onWakeConsumed()
+        }
+    }
+
+    // Energieplaene inklusive eigener Plaene: nur laden, solange die Seite
+    // "Energie" offen ist (Regel D1: keine Dauerabfrage im Hintergrund).
+    LaunchedEffect(active.id, route, powerPlansRefresh) {
+        if (route != Route.Energy) return@LaunchedEffect
+        val raw = withContext(Dispatchers.IO) {
+            try {
+                httpCall(active.base, "/power-plans", active.authHeader())
+            } catch (e: Exception) {
+                Log.d(TAG, "Energieplaene nicht abrufbar", e)
+                ""
+            }
+        }
+        parsePowerPlans(raw)?.let { loaded ->
+            if (loaded.isNotEmpty()) powerPlans = loaded
         }
     }
 
@@ -3226,11 +3294,14 @@ fun MainApp(
                     ) {
                         PlanTab(
                             activePlan = state.plan,
+                            activePlanName = state.planName,
+                            plans = powerPlans,
                             busy = busy,
                             onSelect = { key, label ->
-                                state = state.copy(plan = key)
+                                state = state.copy(plan = key, planName = label)
                                 runAction("/power-plan?name=$key", "Energieplan: $label")
                             },
+                            onCreate = { name, base -> createPowerPlan(name, base) },
                         )
                     }
 
@@ -3525,9 +3596,7 @@ private fun ControlTab(
 ) {
     val haptics = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
-    val planText = planLabelRes(state.plan).let { res ->
-        if (res != -1) stringResource(res) else planLabel(state.plan)
-    }
+    val planText = planDisplayText(state.plan, state.planName)
     val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -4706,17 +4775,61 @@ private fun pluginNumberErrorText(field: PluginSettingField, error: PluginNumber
         )
     }
 
+/** Eine Zeile der Energieplan-Auswahl (eingebaut oder eigener Plan). */
+private data class PlanRow(
+    val id: String,
+    val label: String,
+    val description: String,
+    val custom: Boolean,
+)
+
+/** Anzeigename eines Energieplans: eingebaute fest, eigene mit Name vom Agenten. */
+@Composable
+private fun planDisplayText(plan: String, planName: String?): String {
+    val resource = planLabelRes(plan)
+    if (resource != -1) return stringResource(resource)
+    return planName?.trim()?.takeIf { it.isNotEmpty() } ?: planLabel(plan)
+}
+
 @Composable
 private fun PlanTab(
     activePlan: String,
+    activePlanName: String,
+    plans: List<PowerPlan>,
     busy: Boolean,
     onSelect: (String, String) -> Unit,
+    onCreate: (String, String) -> Unit,
 ) {
-    val plans = listOf(
-        Triple("high", "Höchstleistung", "Maximale Leistung"),
-        Triple("balanced", "Ausbalanciert", "Leistung nach Bedarf"),
-        Triple("saver", "Energiesparen", "Weniger Stromverbrauch"),
+    val builtinDefs = listOf(
+        Triple("high", stringResource(R.string.plan_high), "Maximale Leistung"),
+        Triple("balanced", stringResource(R.string.plan_balanced), "Leistung nach Bedarf"),
+        Triple("saver", stringResource(R.string.plan_saver), "Weniger Stromverbrauch"),
     )
+    val customDescription = stringResource(R.string.plan_custom_description)
+    // Eigene Plaene ans Ende sortieren; die drei Standardplaene behalten ihre Reihenfolge.
+    val rows: List<PlanRow> = if (plans.isNotEmpty()) {
+        plans.sortedBy { plan ->
+            when (plan.key) {
+                "high" -> 0
+                "balanced" -> 1
+                "saver" -> 2
+                else -> 3
+            }
+        }.map { plan ->
+            val builtin = builtinDefs.firstOrNull { it.first == plan.key }
+            PlanRow(
+                id = plan.key.ifEmpty { plan.guid },
+                label = builtin?.second ?: plan.name.ifBlank { plan.guid },
+                description = builtin?.third ?: customDescription,
+                custom = builtin == null,
+            )
+        }
+    } else {
+        // Ohne Agentliste (alte Agenten/offline): die drei Standardplaene.
+        builtinDefs.map { PlanRow(it.first, it.second, it.third, custom = false) }
+    }
+    val emptyNameError = stringResource(R.string.plan_create_error_empty)
+    var showCreateDialog by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
@@ -4736,18 +4849,18 @@ private fun PlanTab(
                 },
                 label = "activePlan",
             ) { plan ->
-                val label = plans.firstOrNull { it.first == plan }?.second
-                    ?: planLabelRes(plan).let { res -> if (res != -1) stringResource(res) else planLabel(plan) }
+                val label = rows.firstOrNull { it.id == plan }?.label
+                    ?: planDisplayText(plan, activePlanName)
                 Text(label, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
             }
-            val activeDescription = plans.firstOrNull { it.first == activePlan }?.third ?: "Vom System gesetzt"
+            val activeDescription = rows.firstOrNull { it.id == activePlan }?.description ?: "Vom System gesetzt"
             Text(activeDescription, style = MaterialTheme.typography.bodyMedium)
         }
 
         ExpressiveHeading("Plan wählen")
         ExpressiveBox {
-            plans.forEachIndexed { index, (key, label, description) ->
-                val active = key == activePlan
+            rows.forEachIndexed { index, plan ->
+                val active = plan.id == activePlan
                 if (index > 0) {
                     HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
                 }
@@ -4755,7 +4868,7 @@ private fun PlanTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .clickable(enabled = !busy) { onSelect(key, label) }
+                        .clickable(enabled = !busy) { onSelect(plan.id, plan.label) }
                         .then(
                             if (active) Modifier.background(colors.secondaryContainer, RoundedCornerShape(22.dp))
                             else Modifier
@@ -4774,9 +4887,9 @@ private fun PlanTab(
                         }
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(label, style = MaterialTheme.typography.titleMedium)
+                        Text(plan.label, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = if (active) "Aktiv · $description" else description,
+                            text = if (active) "Aktiv · ${plan.description}" else plan.description,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
@@ -4787,12 +4900,102 @@ private fun PlanTab(
                 }
             }
         }
+
+        // Eigener Plan: Kopie eines Basisplans mit eigenem Namen.
+        FilledTonalButton(
+            onClick = { showCreateDialog = true },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.plan_create_button))
+        }
+
         if (busy) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LoadingIndicator(modifier = Modifier.size(22.dp))
                 Text("Energieplan wird umgestellt …", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
+    }
+
+    if (showCreateDialog) {
+        val defaultBase = rows.firstOrNull { it.id == activePlan }?.id
+            ?: rows.firstOrNull { it.id == "balanced" }?.id
+            ?: rows.firstOrNull()?.id
+            ?: "balanced"
+        var name by remember { mutableStateOf("") }
+        var base by remember { mutableStateOf(defaultBase) }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { if (!busy) showCreateDialog = false },
+            title = { Text(stringResource(R.string.plan_create_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        stringResource(R.string.plan_create_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { value ->
+                            name = value.take(60)
+                            error = null
+                        },
+                        label = { Text(stringResource(R.string.plan_create_name)) },
+                        placeholder = { Text(stringResource(R.string.plan_create_name_hint)) },
+                        singleLine = true,
+                        isError = error != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    error?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.plan_create_base),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        rows.forEach { option ->
+                            FilterChip(
+                                selected = base == option.id,
+                                onClick = { base = option.id },
+                                enabled = !busy,
+                                label = { Text(option.label, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        val trimmed = name.trim()
+                        if (trimmed.isEmpty()) {
+                            error = emptyNameError
+                        } else {
+                            showCreateDialog = false
+                            onCreate(trimmed, base)
+                        }
+                    },
+                ) { Text(stringResource(R.string.plan_create_ok)) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { showCreateDialog = false }) {
+                    Text(stringResource(R.string.plan_create_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -5141,9 +5344,7 @@ private fun HomeHeroPanel(
     onOpenControl: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val planText = planLabelRes(state.plan).let { res ->
-        if (res != -1) stringResource(res) else planLabel(state.plan)
-    }
+    val planText = planDisplayText(state.plan, state.planName)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 48.dp, topEnd = 48.dp, bottomEnd = 25.dp, bottomStart = 48.dp),
@@ -5348,7 +5549,7 @@ private fun HomeScreen(
         HomeTileSpec(
             route = Route.Energy,
             title = stringResource(R.string.tile_energy),
-            status = planLabelRes(state.plan).let { if (it == -1) planLabel(state.plan) else stringResource(it) },
+            status = planDisplayText(state.plan, state.planName),
             icon = ExpressiveIcons.Energy,
         ),
         HomeTileSpec(

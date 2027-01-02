@@ -52,4 +52,16 @@ data class AgentState(
     // Web-UI-Zustand aus `GET /status` (`webui_enabled`). Getrennt vom Service:
     // Start/Stop des Service aendert diesen Wert nicht.
     val webUiEnabled: Boolean? = null,
+    // Anzeigename des aktiven Plans aus `GET /status` (`power_plan_name`),
+    // vor allem fuer eigene Energieplaene (deren `plan` ist eine GUID).
+    val planName: String = "",
+)
+
+/** Ein Windows-Energieplan aus `GET /power-plans`; `key` ist bei eingebauten Plaenen gesetzt. */
+data class PowerPlan(
+    val guid: String = "",
+    val name: String = "",
+    val key: String = "",
+    val active: Boolean = false,
+    val custom: Boolean = false,
 )

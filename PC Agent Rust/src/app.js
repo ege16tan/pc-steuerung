@@ -65,6 +65,10 @@ const state = {
   timerSignature: '',
   busy: false,
   ticks: 0,
+  // Energieplaene: null = noch nicht geladen, Liste kommt von /power-plans.
+  powerPlans: null,
+  plansLoading: false,
+  plansUnsupported: false,
   metrics: null,
   cpuHistory: [],
   ramHistory: [],
@@ -636,12 +640,17 @@ function drawTerrain() {
 function mount() {
   drawTerrain();
   const plans = $('plans');
-  plans.innerHTML = Object.keys(PLANS).map((key) =>
-    '<button type="button" class="plan" data-plan="' + key + '">' + PLANS[key] + '</button>'
-  ).join('');
-  plans.querySelectorAll('button[data-plan]').forEach((button) => {
-    button.onclick = () => runAction(() => setPlan(button.dataset.plan));
-  });
+  plans.innerHTML = '';
+  plans.onclick = (event) => {
+    if (event.target.closest('button[data-plan-create]')) { openPlanDialog(); return; }
+    const button = event.target.closest('button[data-plan]');
+    if (button) runAction(() => setPlan(button.dataset.plan));
+  };
+  $('planDlgCancel').onclick = () => $('planDialog').close();
+  $('planDlgOk').onclick = () => submitPlanDialog();
+  $('planDlgName').onkeydown = (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); submitPlanDialog(); }
+  };
 
   $('themePill').onclick = cycleTheme;
   const setColor = color => {
@@ -939,19 +948,14 @@ function render() {
 
   $('statusBig').textContent = connected ? 'Online' : 'Nicht erreichbar';
   $('statusSub').textContent = connected
-    ? 'Energieplan · ' + (PLANS[status.power_plan] || status.power_plan || 'unbekannt') +
+    ? 'Energieplan · ' + (planLabelFor(status.power_plan) || 'unbekannt') +
       (canWrite() ? '' : ' · nur Lesen')
     : 'Kein Kontakt zum Agenten';
   $('statusGlow').style.background = connected ? 'var(--grn)' : 'var(--red)';
 
   $('planName').textContent =
-    (status && (PLANS[status.power_plan] || status.power_plan)) || '–';
-  document.querySelectorAll('#plans button[data-plan]').forEach((button) => {
-    const active = !!status && button.dataset.plan === status.power_plan;
-    button.classList.toggle('on', active);
-    button.setAttribute('aria-pressed', String(active));
-    button.disabled = !canWrite();
-  });
+    (status && planLabelFor(status.power_plan)) || '–';
+  renderPlans();
 
   renderStatusActions();
   renderEvents();
@@ -3611,6 +3615,134 @@ async function scheduleShutdown(seconds) {
   state.timerSignature = '';
 }
 
+/* ---------------- Energieplaene (auch eigene) ---------------- */
+
+let plansSignature = '';
+
+/// Anzeigename: eingebaute Plaene fest, eigene Plaene mit Namen vom Agenten.
+function planLabelFor(id) {
+  if (PLANS[id]) return PLANS[id];
+  const wanted = String(id || '').toLowerCase();
+  const plan = (state.powerPlans || []).find((item) =>
+    String(item.guid || '').toLowerCase() === wanted);
+  if (plan && plan.name) return plan.name;
+  if (state.status && state.status.power_plan === id && state.status.power_plan_name) {
+    return state.status.power_plan_name;
+  }
+  return id || '';
+}
+
+/// Plaene fuer die Oberflaeche: zuerst die Serverliste, sonst die drei Standardplaene.
+function availablePlans() {
+  if (Array.isArray(state.powerPlans) && state.powerPlans.length) {
+    return state.powerPlans.map((plan) => {
+      const key = plan.key || '';
+      const guid = String(plan.guid || '').toLowerCase();
+      return {
+        value: key || guid,
+        guid,
+        label: key ? (PLANS[key] || plan.name || key) : (plan.name || guid),
+        custom: !key,
+      };
+    });
+  }
+  return ['high', 'balanced', 'saver'].map((key) => ({
+    value: key, guid: '', label: PLANS[key], custom: false,
+  }));
+}
+
+function renderPlans() {
+  const box = $('plans');
+  if (!box) return;
+  const plans = availablePlans();
+  const signature = plans.map((plan) => plan.value + '|' + plan.label).join(',') +
+    '|' + (canWrite() ? '1' : '0');
+  if (signature !== plansSignature) {
+    plansSignature = signature;
+    box.innerHTML = plans.map((plan) =>
+      '<button type="button" class="plan" data-plan="' + esc(plan.value) + '">' + esc(plan.label) + '</button>'
+    ).join('') +
+      '<button type="button" class="plan-create" data-plan-create="1">+ Eigenen Plan erstellen</button>';
+  }
+  const status = state.status;
+  box.querySelectorAll('button[data-plan]').forEach((button) => {
+    const active = !!status && button.dataset.plan === status.power_plan;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
+    button.disabled = !canWrite();
+  });
+  const create = box.querySelector('button[data-plan-create]');
+  if (create) create.disabled = !canWrite();
+}
+
+async function loadPowerPlans() {
+  if (state.plansLoading) return;
+  state.plansLoading = true;
+  try {
+    const data = await api('/power-plans');
+    state.powerPlans = Array.isArray(data && data.plans) ? data.plans : [];
+    state.plansUnsupported = false;
+  } catch (error) {
+    // Alte Agenten kennen /power-plans nicht: Standardplaene bleiben sichtbar.
+    if (error && error.status === 404) state.plansUnsupported = true;
+  } finally {
+    state.plansLoading = false;
+    render();
+  }
+}
+
+function openPlanDialog() {
+  if (!guardWrite()) return;
+  const dialog = $('planDialog');
+  if (!dialog || typeof dialog.showModal !== 'function') return;
+  const plans = availablePlans();
+  const baseSelect = $('planDlgBase');
+  baseSelect.innerHTML = plans.map((plan) =>
+    '<option value="' + esc(plan.guid || plan.value) + '">' + esc(plan.label) + '</option>'
+  ).join('');
+  const active = state.status && plans.find((plan) => plan.value === state.status.power_plan);
+  const fallback = plans[0];
+  if (active || fallback) baseSelect.value = (active || fallback).guid || (active || fallback).value;
+  $('planDlgName').value = '';
+  $('planDlgMsg').hidden = true;
+  $('planDlgMsg').textContent = '';
+  $('planDlgOk').disabled = false;
+  dialog.showModal();
+  $('planDlgName').focus();
+}
+
+async function submitPlanDialog() {
+  const dialog = $('planDialog');
+  const nameInput = $('planDlgName');
+  const message = $('planDlgMsg');
+  const name = nameInput.value.trim();
+  if (!name) {
+    message.textContent = 'Bitte einen Namen angeben.';
+    message.hidden = false;
+    nameInput.focus();
+    return;
+  }
+  const okButton = $('planDlgOk');
+  okButton.disabled = true;
+  try {
+    await api('/power-plan/create', {
+      method: 'POST',
+      body: JSON.stringify({ name, base: $('planDlgBase').value }),
+    });
+    dialog.close();
+    showBanner('Energieplan „' + name + '“ erstellt.', 'ok');
+    plansSignature = '';
+    await loadPowerPlans();
+    await tick();
+  } catch (error) {
+    const detail = error && error.message ? error.message : 'unbekannter Fehler';
+    message.textContent = 'Erstellen fehlgeschlagen: ' + detail;
+    message.hidden = false;
+  } finally {
+    okButton.disabled = false;
+  }
+}
+
 async function setPlan(plan) {
   await api('/power-plan?name=' + encodeURIComponent(plan), { method: 'POST' });
 }
@@ -3834,6 +3966,7 @@ async function tick() {
     state.role = status.role === 'viewer' ? 'viewer' : 'admin';
     if (Array.isArray(status.cors_origins)) state.corsOrigins = status.cors_origins;
     state.connected = true;
+    if (state.powerPlans === null && !state.plansUnsupported) loadPowerPlans();
   } catch (error) {
     state.connected = false;
     state.status = null;
@@ -3908,6 +4041,7 @@ function applyState(payload) {
     if (Array.isArray(payload.status.cors_origins)) state.corsOrigins = payload.status.cors_origins;
     state.connected = true;
   }
+  if (state.connected && state.powerPlans === null && !state.plansUnsupported) loadPowerPlans();
   if (payload.metrics) {
     state.metrics = payload.metrics;
     recordMetrics(payload.metrics);
@@ -4163,6 +4297,11 @@ function resetData() {
   state.connected = false;
   state.live = false;
   state.events = [];
+  // Energieplaene gehoeren zum alten Agenten.
+  state.powerPlans = null;
+  state.plansLoading = false;
+  state.plansUnsupported = false;
+  plansSignature = '';
   state.metrics = null;
   state.cpuHistory = [];
   state.ramHistory = [];
